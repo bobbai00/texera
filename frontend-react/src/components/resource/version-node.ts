@@ -22,13 +22,12 @@
 // and name and the version's name, which the catalog says.
 
 import { queryOptions } from "@tanstack/react-query";
-import type { ResourcePath } from "@/lib/resource-path";
 import type { Reader } from "@/lib/sign-in";
-import { publicVersionedResource, type VersionedKind, versionsOf } from "./api";
+import { type NamedVersion, publicVersionedResource, type VersionedKind, versionsOf } from "./api";
 import { getResource, getVersion, kindPath } from "./catalog";
 
 /**
- * The path of a version on a workflow, by its ids: a dataset's or a model's. The signed-in user asks the catalog, the
+ * How a version on a workflow is named, by its ids: a dataset's or a model's. The signed-in user asks the catalog, the
  * resource first and then the version; a guest, whom the catalog does not answer, asks what anyone may read of a public
  * dataset or model. It fails for one the reader may not read, and for any other kind.
  */
@@ -43,7 +42,7 @@ export function versionNodeQuery({ rid, vno }: { rid: number; vno: number }, rea
 }
 
 /** A version as the catalog names it to the signed-in user. */
-async function versionNode(rid: number, vno: number, signal: AbortSignal): Promise<ResourcePath> {
+async function versionNode(rid: number, vno: number, signal: AbortSignal): Promise<NamedVersion> {
   const { data: resource } = await getResource({ path: { rid }, signal, throwOnError: true });
   const { kind } = resource;
   if (kind !== "dataset" && kind !== "model")
@@ -64,7 +63,7 @@ const versionedKinds: readonly VersionedKind[] = ["dataset", "model"];
  * A public version as anyone may read it: a dataset's, or else a model's, as the catalog's id is the id of each (a
  * dataset's did and a model's mid are its rid).
  */
-async function publicVersionNode(rid: number, vno: number): Promise<ResourcePath> {
+async function publicVersionNode(rid: number, vno: number): Promise<NamedVersion> {
   for (const kind of versionedKinds) {
     const resource = await publicVersionedResource({ kind, id: rid });
     if (!resource) continue;

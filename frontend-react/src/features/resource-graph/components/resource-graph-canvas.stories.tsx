@@ -24,7 +24,7 @@ import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { versionNodeQuery } from "@/components/resource/version-node";
 import { FloatingArea } from "@/components/floating/floating-area";
 import type { OperatorProgress, OperatorResult } from "@/lib/execution/client";
-import type { ResourcePath } from "@/lib/resource-path";
+import type { NamedVersion } from "@/components/resource/api";
 import type { PortSchemas } from "@/lib/workflow/compilation";
 import type { OperationNode, VersionNode, WorkflowContent } from "@/lib/workflow/model";
 import type { Collaborator } from "@/lib/workflow/room";
@@ -50,17 +50,13 @@ const penguins = version("penguins", 3, 1);
 const islands = version("islands", 4, 2);
 const sizer = version("sizer", 5, 3);
 /** What the catalog says each version is. */
-const catalog: [VersionNode, ResourcePath][] = [
+const catalog: [VersionNode, NamedVersion][] = [
   [penguins, { kind: "dataset", owner: "texera", name: "penguins", version: "v1" }],
   [islands, { kind: "dataset", owner: "texera", name: "islands", version: "v2" }],
   [sizer, { kind: "model", owner: "texera", name: "penguin-sizer", version: "v3" }],
 ];
-/** The path of each version, which its capsule's title gives. */
-const [penguinsPath, islandsPath, sizerPath] = [
-  "/dataset/texera/penguins/v1",
-  "/dataset/texera/islands/v2",
-  "/model/texera/penguin-sizer/v3",
-];
+/** The name of each version, which its capsule's title gives. */
+const [penguinsName, islandsName, sizerName] = ["penguins · v1", "islands · v2", "penguin-sizer · v3"];
 
 /** An operation under a name of its own, as people name theirs. */
 const named = (each: OperationNode, name: string): OperationNode => ({ ...each, name });
@@ -202,7 +198,7 @@ function overlapping(flow: HTMLElement): string[] {
 const nodeOf = (flow: HTMLElement, id: string) =>
   flow.querySelector<HTMLElement>(`.react-flow__node[data-id="${id}"]`)!;
 /** The capsule of a version, by its path, of which there is one. */
-const capsuleOf = (flow: HTMLElement, path: string) => within(flow).getByTitle(path);
+const capsuleOf = (flow: HTMLElement, name: string) => within(flow).getByTitle(name);
 /** The mark of an operation, by its name, of which there is one. */
 const markOf = (flow: HTMLElement, name: string) => within(flow).getByRole("button", { name });
 /** The tile of a result, by the name of the operation that makes it. */
@@ -272,7 +268,7 @@ export const Chain: Story = {
     const flow = await drawnCanvas(canvasElement);
     await expect(overlapping(flow)).toEqual([]);
 
-    await expect(capsuleOf(flow, penguinsPath)).toHaveTextContent("Dataset · v1");
+    await expect(capsuleOf(flow, penguinsName)).toHaveTextContent("Dataset · v1");
     for (const name of ["Load penguins", "Heavier ones", "First five"]) await expect(markOf(flow, name)).toBeVisible();
     await expect(tileOf(flow, "Load penguins")).toHaveTextContent("344 rows8 columns");
     await expect(tileOf(flow, "Heavier ones")).toHaveTextContent("120 rows8 columns");
@@ -327,8 +323,8 @@ export const Join: Story = {
     const flow = await drawnCanvas(canvasElement);
     await expect(overlapping(flow)).toEqual([]);
 
-    await expect(capsuleOf(flow, penguinsPath)).toBeVisible();
-    await expect(capsuleOf(flow, islandsPath)).toBeVisible();
+    await expect(capsuleOf(flow, penguinsName)).toBeVisible();
+    await expect(capsuleOf(flow, islandsName)).toBeVisible();
     // Both results end at the join, and stand in the order of its inputs, from the top.
     await expect(readLines(flow).filter(line => line.dataset.id?.includes("->join:"))).toHaveLength(2);
     const top = (name: string) => tileOf(flow, name).getBoundingClientRect().top;
@@ -393,9 +389,9 @@ export const OneDatasetReadTwice: Story = {
     const flow = await drawnCanvas(canvasElement);
     await expect(overlapping(flow)).toEqual([]);
 
-    await expect(within(flow).getAllByTitle(penguinsPath)).toHaveLength(1);
+    await expect(within(flow).getAllByTitle(penguinsName)).toHaveLength(1);
     await expect(readLines(flow).filter(line => line.dataset.id?.startsWith("penguins->"))).toHaveLength(2);
-    await expect(capsuleOf(flow, sizerPath)).toHaveTextContent("Model · v3");
+    await expect(capsuleOf(flow, sizerName)).toHaveTextContent("Model · v3");
     await expect(readLines(flow).filter(line => line.dataset.id?.startsWith("sizer->"))).toHaveLength(1);
   },
 };
@@ -542,7 +538,7 @@ export const Changed: Story = {
   play: async ({ canvasElement, args }) => {
     const flow = await drawnCanvas(canvasElement);
     await expect(overlapping(flow)).toEqual([]);
-    await expect(capsuleOf(flow, islandsPath)).toHaveTextContent("Dataset · v2");
+    await expect(capsuleOf(flow, islandsName)).toHaveTextContent("Dataset · v2");
 
     // Each is hidden until the pointer or the keyboard comes into its node: it is pressed from there.
     const addFromPenguins = within(nodeOf(flow, "penguins")).getByRole("button", {

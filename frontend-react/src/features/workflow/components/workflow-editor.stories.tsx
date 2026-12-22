@@ -108,12 +108,12 @@ export const TheWorkflowAndWhatIsOnIt: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement);
     const graph = await drawnCanvas(canvasElement);
-    await expect(within(graph).getAllByTitle("/dataset/texera/penguins/v1")).toHaveLength(1);
+    await expect(within(graph).getAllByTitle("penguins · v1")).toHaveLength(1);
     for (const name of ["CSV File Scan", "Limit", "Sort"]) {
       await expect(within(graph).getByRole("button", { name })).toBeVisible();
     }
     const contents = page.getByRole("region", { name: "On this workflow" });
-    await expect(within(contents).getByTitle("/dataset/texera/penguins/v1")).toBeVisible();
+    await expect(within(contents).getByTitle("penguins · v1")).toBeVisible();
     await expect(within(contents).getByText("Limit")).toBeVisible();
   },
 };

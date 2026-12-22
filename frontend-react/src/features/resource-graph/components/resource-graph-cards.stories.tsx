@@ -27,7 +27,7 @@ import { expect, waitFor, within } from "storybook/test";
 import { versionNodeQuery } from "@/components/resource/version-node";
 import type { ExternalResource, Operation, VersionResource } from "@/lib/resource-graph/graph";
 import type { ResultStatus } from "@/lib/resource-graph/states";
-import type { ResourcePath } from "@/lib/resource-path";
+import type { NamedVersion } from "@/components/resource/api";
 import type { Collaborator } from "@/lib/workflow/room";
 import { backendRequests, recordRequests, smallText } from "@/testing/stories";
 import { externalResource, operation, version } from "@/testing/workflow";
@@ -37,7 +37,7 @@ import { ResourceCapsule } from "./resource-capsule";
 import { ResultTile } from "./result-tile";
 
 /** A version on a workflow, by its ids, with what the catalog says it is. */
-const versionOf = (rid: number, vno: number, path: ResourcePath): { node: VersionResource; path: ResourcePath } => ({
+const versionOf = (rid: number, vno: number, path: NamedVersion): { node: VersionResource; path: NamedVersion } => ({
   node: { kind: "version", id: path.name, node: version(path.name, rid, vno) },
   path,
 });

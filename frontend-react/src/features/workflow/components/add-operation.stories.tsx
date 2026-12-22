@@ -24,7 +24,7 @@ import { versionListQuery } from "@/components/resource/api";
 import { fileTreeQuery } from "@/components/resource/version-files";
 import { versionNodeQuery } from "@/components/resource/version-node";
 import { OperatorMenu } from "@/features/workflow/components/operator-menu";
-import type { ResourcePath } from "@/lib/resource-path";
+import type { NamedVersion } from "@/components/resource/api";
 import { backendRequests, recordRequests, smallText } from "@/testing/stories";
 import { operatorMetadata, version } from "@/testing/workflow";
 import { AddOperation } from "./add-operation";
@@ -35,7 +35,7 @@ const created = Date.UTC(2026, 10, 12, 12);
 const survey = version("survey", 7, 1);
 
 /** What the catalog says the survey's version is. */
-const surveyPath: ResourcePath = { kind: "dataset", owner: "alice@example.com", name: "nhanes-2017", version: "v1" };
+const surveyPath: NamedVersion = { kind: "dataset", owner: "alice@example.com", name: "nhanes-2017", version: "v1" };
 
 /** The survey's version and its files, as the cache holds them: the exam, and the glucose readings in a folder. */
 function withSurvey(): Decorator {

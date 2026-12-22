@@ -32,55 +32,14 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { UserAvatar } from "@/components/user-avatar";
-import { type ResourcePath, resourcePath } from "@/lib/resource-path";
+import type { NamedVersion } from "@/components/resource/api";
 import type { Reader } from "@/lib/sign-in";
 import { resourceLookupQuery, type VersionedResource, versionListQuery } from "./api";
 import { type ResourceKindInfo, resourceKinds, resourcePage } from "./kinds";
 
-/** How a chip that stands above what reads or comes from a resource looks, whatever the resource. */
-const chipLook =
-  "flex h-9 w-50 items-center gap-1.5 rounded-lg border border-dashed bg-card px-2 text-left text-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring";
-
-export interface ResourceChipProps {
-  /** The version that is read, and the file in it, where the path names one. */
-  path: ResourcePath;
-  /** Who opens it, among whose resources it is looked up then: the user's, or, for a guest, the public ones. */
-  reader?: Reader;
-  /** More classes for the chip, as the place it is drawn in needs. */
-  className?: string;
-}
-
-/**
- * A version of a dataset or a model that something reads, such as an operator of a workflow, by the path that names
- * it: in its kind's color, the kind's picture, the resource's name and the version's, with the whole path as its
- * title. It is drawn from the path alone, so it shows for everyone, whatever they may read. A click opens what the path
- * says, and what the backend says of the resource, which is asked only then: its description, what a model was made
- * with and how it is saved, and a link to its page, at that version where the page shows one.
- */
-export function ResourceChip({ path, reader = "user", className }: ResourceChipProps) {
-  const { icon: Icon, tone }: ResourceKindInfo = resourceKinds[path.kind];
-  return (
-    <ResourcePopover
-      path={path}
-      reader={reader}>
-      <button
-        type="button"
-        title={resourcePath(path)}
-        className={cn(chipLook, tone?.border, className)}>
-        <Icon
-          aria-hidden
-          className={cn("size-3.5 shrink-0", tone?.text)}
-        />
-        <span className="min-w-0 truncate font-medium">{path.name}</span>{" "}
-        <span className="max-w-1/2 shrink-0 truncate text-muted-foreground">{path.version}</span>
-      </button>
-    </ResourcePopover>
-  );
-}
-
 export interface ResourcePopoverProps {
   /** The version that is read, and the file in it, where the path names one. */
-  path: ResourcePath;
+  path: NamedVersion;
   /** Who opens it, among whose resources it is looked up then: the user's, or, for a guest, the public ones. */
   reader?: Reader;
   /** What opens it: a button that draws the resource, as a chip does. */
@@ -113,7 +72,7 @@ export function ResourcePopover({ path, reader = "user", children }: ResourcePop
  * resource, once it has answered. How the lookup ends is said in one place, there from the moment it is asked, which a
  * screen reader reads out when it changes: what the resource is, and a link to its page, or why there is none.
  */
-function Details({ path, reader, title }: { path: ResourcePath; reader: Reader; title: string }) {
+function Details({ path, reader, title }: { path: NamedVersion; reader: Reader; title: string }) {
   const { singular, icon: Icon, tone }: ResourceKindInfo = resourceKinds[path.kind];
   const { looking, found, error, line, page } = useLookup(path, reader);
   return (
@@ -192,7 +151,7 @@ interface Lookup {
  * looking; once both have answered, it says what it found, or why there is nothing to open, or that the resource has
  * no version of that name, whose page then opens at its newest; or what went wrong.
  */
-function useLookup(path: ResourcePath, reader: Reader): Lookup {
+function useLookup(path: NamedVersion, reader: Reader): Lookup {
   const { versionPage } = resourceKinds[path.kind];
   const lookup = useQuery(resourceLookupQuery(path, reader));
   const found = lookup.data ?? undefined;

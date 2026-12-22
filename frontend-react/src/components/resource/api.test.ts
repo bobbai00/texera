@@ -23,7 +23,7 @@ import { delay } from "msw";
 import { http, HttpResponse } from "msw/http";
 import { beforeEach, describe, expect, it } from "vitest";
 import { ApiError } from "@/lib/api-client";
-import type { ResourcePath } from "@/lib/resource-path";
+import type { NamedVersion } from "@/components/resource/api";
 import { getSignedInUser, publicKey, type Reader } from "@/lib/sign-in";
 import { admin, newcomer, reader } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
@@ -284,7 +284,7 @@ describe("the query keys", () => {
 });
 
 /** The path of a file of reader's dataset "penguins", as a workflow names it. */
-const penguinsPath: ResourcePath = {
+const penguinsPath: NamedVersion = {
   kind: "dataset",
   owner: reader.email,
   name: "penguins",
@@ -293,7 +293,7 @@ const penguinsPath: ResourcePath = {
 };
 
 /** What a lookup finds of the resource a path names, as a page reads it: or null. */
-const lookUp = (path: ResourcePath, reader: Reader = "user") =>
+const lookUp = (path: NamedVersion, reader: Reader = "user") =>
   new QueryClient().fetchQuery(resourceLookupQuery(path, reader));
 
 /** Records the query of each request to the search: the user's, or with `publicSearch`, the one anyone may ask. */

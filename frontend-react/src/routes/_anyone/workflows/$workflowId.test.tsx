@@ -259,9 +259,7 @@ describe("the workflow editor", () => {
     await openEditor(wid);
 
     expect(operationsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]);
-    expect(await within(canvas()).findByTitle(penguinsFile.replace("/penguins.csv", ""))).toHaveTextContent(
-      "penguinsDataset · v1"
-    );
+    expect(await within(canvas()).findByTitle("penguins · v1")).toHaveTextContent("penguinsDataset · v1");
     expect(tileOf("Limit")).toHaveTextContent("Result of Limit, not executed yet:");
     const contents = screen.getByRole("region", { name: "On this workflow" });
     expect(within(contents).getByRole("region", { name: "Resources" })).toHaveTextContent("penguins");
@@ -785,7 +783,7 @@ describe("a public workflow, for whoever it is not shared with", () => {
 
   /** Opens the version the workflow reads, by its capsule on the canvas, and gives what it says of it. */
   async function openVersion() {
-    clickOnCanvas(await within(await screen.findByLabelText("Workflow canvas")).findByTitle(/\/penguins\/v1$/));
+    clickOnCanvas(await within(await screen.findByLabelText("Workflow canvas")).findByTitle("penguins · v1"));
     return screen.findByRole("dialog", { name: "penguins" });
   }
 
@@ -2369,7 +2367,7 @@ class ProcessTupleOperator(UDFOperatorV2):
     );
     await openEditor(wid);
 
-    expect(await within(canvas()).findByTitle("/model/texera/resnet/v3")).toHaveTextContent("resnetModel · v3");
+    expect(await within(canvas()).findByTitle("resnet · v3")).toHaveTextContent("resnetModel · v3");
     const card = await openCard("Python UDF");
     const reads = within(card).getByRole("region", { name: "Reads" });
     expect(await within(reads).findByText("resnet v3")).toBeVisible();
@@ -2476,12 +2474,12 @@ describe("what an execution kept, and the versions a workflow reads", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Execute" })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: "Execute" }));
     await keptTile("Limit", "3 rows");
-    expect(within(canvas()).getByTitle("/dataset/texera/penguins/v2")).toHaveTextContent("penguinsDataset · v2");
+    expect(within(canvas()).getByTitle("penguins · v2")).toHaveTextContent("penguinsDataset · v2");
 
     await user.click(screen.getByRole("tab", { name: "Versions" }));
     await user.click(await screen.findByRole("button", { name: /9:00:00/ }));
 
-    expect(await within(canvas()).findByTitle("/dataset/texera/penguins/v1")).toHaveTextContent("penguinsDataset · v1");
+    expect(await within(canvas()).findByTitle("penguins · v1")).toHaveTextContent("penguinsDataset · v1");
     expect(keptTiles()).toEqual([]);
   });
 });
@@ -2618,15 +2616,15 @@ describe("putting resources on a workflow, and adding operations that read them"
 
     // Each is on the list and on the canvas.
     const resources = within(contents()).getByRole("region", { name: "Resources" });
-    expect(await within(resources).findByTitle("/dataset/texera/NHANES/v1")).toHaveTextContent("NHANESDataset · v1");
+    expect(await within(resources).findByTitle("NHANES · v1")).toHaveTextContent("NHANESDataset · v1");
     expect(within(resources).getByRole("link", { name: /brainglobe-utils/ })).toBeVisible();
-    expect(await within(canvas()).findByTitle("/dataset/texera/NHANES/v1")).toBeVisible();
+    expect(await within(canvas()).findByTitle("NHANES · v1")).toBeVisible();
 
     // Changes made within a moment of each other are one step to undo; this one is apart.
     await new Promise(resolve => setTimeout(resolve, 350));
     await user.click(within(resources).getByRole("button", { name: "Remove this version" }));
     await waitFor(() => expect(grace.document.content().versions).toEqual([]));
-    expect(within(canvas()).queryByTitle("/dataset/texera/NHANES/v1")).not.toBeInTheDocument();
+    expect(within(canvas()).queryByTitle("NHANES · v1")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(grace.document.content().versions).toMatchObject(onNhanes));

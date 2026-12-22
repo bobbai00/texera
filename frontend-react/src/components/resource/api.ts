@@ -27,7 +27,6 @@
 
 import { infiniteQueryOptions, type QueryClient, queryOptions } from "@tanstack/react-query";
 import { api, ApiError } from "@/lib/api-client";
-import type { ResourcePath } from "@/lib/resource-path";
 import { publicKey, type Reader } from "@/lib/sign-in";
 import {
   type AccessLevel,
@@ -187,8 +186,23 @@ export type ListedKind = Exclude<ResourceKind, "conversation">;
  */
 export type SearchableKind = Exclude<ListedKind, "computing-unit" | "external-resource" | "project" | "environment">;
 
-/** The kinds whose resources have versions, of files, which workflows read by their paths (resource-path.ts). */
-export type VersionedKind = ResourcePath["kind"];
+/** The kinds whose resources have versions, of files, which workflows read by the ids of a version. */
+export type VersionedKind = Extract<ResourceKind, "dataset" | "model">;
+
+/**
+ * A version of a dataset or a model as people name it: by its resource's kind, owner and name, and its own name; and a
+ * file in it, where one is meant. A workflow names a version by its ids instead, which a rename leaves as they are.
+ */
+export interface NamedVersion {
+  kind: VersionedKind;
+  /** The email of the user who owns it. Not every one has an @: the first administrator's is "texera". */
+  owner: string;
+  name: string;
+  /** The name of the version, such as "v1" or "v2 - by island". */
+  version: string;
+  /** The path of a file in the version, such as "islands/biscoe.csv". */
+  file?: string;
+}
 
 /**
  * A model: what every resource has, and what it was made with, such as "PyTorch", and how it is saved, where its
@@ -464,7 +478,7 @@ async function searchResources(
  * and stops asking once whoever asked has gone, as a chip that is closed.
  */
 export function resourceLookupQuery(
-  { kind, owner, name }: Pick<ResourcePath, "kind" | "owner" | "name">,
+  { kind, owner, name }: Pick<NamedVersion, "kind" | "owner" | "name">,
   reader: Reader
 ) {
   return queryOptions({

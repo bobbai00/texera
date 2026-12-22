@@ -21,7 +21,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { delay } from "msw";
 import { http, HttpResponse } from "msw/http";
 import { describe, expect, it } from "vitest";
-import type { ResourcePath } from "@/lib/resource-path";
+import type { NamedVersion } from "@/components/resource/api";
 import { admin, reader } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { addDataset } from "@/testing/mock-api/dataset";
@@ -31,10 +31,10 @@ import { server } from "@/testing/server";
 import type { Reader } from "@/lib/sign-in";
 import { signedInUserFor } from "@/testing/sign-in";
 import { spokenText } from "@/testing/text";
-import { ResourceChip } from "./resource-chip";
+import { ResourcePopover } from "./resource-popover";
 
 /** A file of reader's dataset "penguins", as a workflow names it. */
-const penguins: ResourcePath = {
+const penguins: NamedVersion = {
   kind: "dataset",
   owner: reader.email,
   name: "penguins",
@@ -42,7 +42,7 @@ const penguins: ResourcePath = {
   file: "islands/biscoe.csv",
 };
 /** A version of the admin's model "resnet", as a UDF's parameter names it. */
-const resnet: ResourcePath = { kind: "model", owner: admin.email, name: "resnet", version: "v3" };
+const resnet: NamedVersion = { kind: "model", owner: admin.email, name: "resnet", version: "v3" };
 
 /** Reader's dataset "penguins", public, with a description and two versions. */
 function addPenguins() {
@@ -58,13 +58,17 @@ function addPenguins() {
   });
 }
 
-/** The chip of a path, as the admin, who is signed in, opens it, unless a guest does. */
-function renderChip(path: ResourcePath, reader: Reader = "user") {
+/**
+ * What a version says once what draws it is clicked, here a button that names it, as the admin, who is signed in, opens
+ * it, unless a guest does.
+ */
+function renderPopover(path: NamedVersion, reader: Reader = "user") {
   return renderWithProviders(
-    <ResourceChip
+    <ResourcePopover
       path={path}
-      reader={reader}
-    />,
+      reader={reader}>
+      <button type="button">{`${path.name} ${path.version}`}</button>
+    </ResourcePopover>,
     { signedIn: reader === "user" ? signedInUserFor(admin) : undefined }
   );
 }
@@ -79,36 +83,25 @@ const termsOf = (details: HTMLElement) =>
 const valueOf = (details: HTMLElement, name: string) => within(details).getByText(name).nextElementSibling!;
 
 /** Opens the chip of a version by its name and version, and returns what it opens. */
-async function open(user: ReturnType<typeof renderChip>["user"], name: string) {
+async function open(user: ReturnType<typeof renderPopover>["user"], name: string) {
   await user.click(screen.getByRole("button", { name }));
   return screen.findByRole("dialog", { name: name.split(" ")[0] });
 }
 
-describe("ResourceChip", () => {
-  it("names the version on the chip, in its kind's color, with the whole path as its title, and asks nothing yet", () => {
+describe("ResourcePopover", () => {
+  it("asks nothing until it is opened", () => {
     const searches: Request[] = [];
     server.use(http.get("/api/dashboard/search", ({ request }) => void searches.push(request)));
 
-    renderChip(penguins);
+    renderPopover(penguins);
 
-    const chip = screen.getByRole("button", { name: "penguins v1" });
-    expect(chip).toHaveAccessibleDescription("/dataset/reader@example.com/penguins/v1/islands/biscoe.csv");
-    expect(chip).toHaveClass("border-dashed", "border-kind-dataset", "text-xs");
-    expect(chip.querySelector("svg")).toHaveClass("text-kind-dataset");
+    expect(screen.getByRole("button", { name: "penguins v1" })).toBeInTheDocument();
     expect(searches).toEqual([]);
-  });
-
-  it("draws a model's version in the model's color", () => {
-    renderChip(resnet);
-
-    const chip = screen.getByRole("button", { name: "resnet v3" });
-    expect(chip).toHaveClass("border-kind-model");
-    expect(chip.querySelector("svg")).toHaveClass("text-kind-model");
   });
 
   it("opens what its path says and what the backend says of a dataset, with a link to the file in its version", async () => {
     const { did, versions } = addPenguins();
-    const { user } = renderChip(penguins);
+    const { user } = renderPopover(penguins);
 
     const details = await open(user, "penguins v1");
 
@@ -136,7 +129,7 @@ describe("ResourceChip", () => {
   it("says it is looking while the backend is asked", async () => {
     addPenguins();
     const answer = holdTheSearch();
-    const { user } = renderChip(penguins);
+    const { user } = renderPopover(penguins);
 
     const details = await open(user, "penguins v1");
 
@@ -149,7 +142,7 @@ describe("ResourceChip", () => {
   it("says how the lookup ends where it said it was looking, which a screen reader reads out once it changes", async () => {
     const { did, versions } = addPenguins();
     const answer = holdTheSearch();
-    const { user } = renderChip(penguins);
+    const { user } = renderPopover(penguins);
 
     const details = await open(user, "penguins v1");
 
@@ -168,7 +161,7 @@ describe("ResourceChip", () => {
 
   it("draws the owner as a person, by their initials beside their email", async () => {
     addPenguins();
-    const { user } = renderChip(penguins);
+    const { user } = renderPopover(penguins);
 
     const details = await open(user, "penguins v1");
 
@@ -183,7 +176,7 @@ describe("ResourceChip", () => {
       name: "palmer-archipelago-penguins-by-island-and-year",
       file: "islands/biscoe/2023/measurements-of-every-adult-penguin.csv",
     };
-    const { user } = renderChip(long);
+    const { user } = renderPopover(long);
 
     const details = await open(user, `${long.name} v1`);
 
@@ -194,16 +187,6 @@ describe("ResourceChip", () => {
     }
   });
 
-  it("shows which chip has the keyboard by a ring as strong as the app's other rings", () => {
-    renderChip(penguins);
-
-    // As strong against the canvas as a focus ring needs, in both themes, where a faded one is not.
-    expect(screen.getByRole("button", { name: "penguins v1" })).toHaveClass(
-      "focus-visible:ring-2",
-      "focus-visible:ring-ring"
-    );
-  });
-
   it("opens what a model was made with and how it is saved, with a link to its page at the version it names", async () => {
     const { mid, versions } = addModel(db, {
       name: "resnet",
@@ -211,7 +194,7 @@ describe("ResourceChip", () => {
       format: "safetensors",
       versions: [{ name: "v1" }, { name: "v2" }, { name: "v3" }],
     });
-    const { user } = renderChip(resnet);
+    const { user } = renderPopover(resnet);
 
     const details = await open(user, "resnet v3");
 
@@ -230,7 +213,7 @@ describe("ResourceChip", () => {
 
   it("says it found nothing the user may read, and offers nothing to open", async () => {
     addDataset(db, { name: "penguins", ownerUid: reader.uid });
-    const { user } = renderChip(penguins);
+    const { user } = renderPopover(penguins);
 
     const details = await open(user, "penguins v1");
 
@@ -242,7 +225,7 @@ describe("ResourceChip", () => {
 
   it("opens the dataset's page where it has no version of that name any more, and says so", async () => {
     const { did } = addPenguins();
-    const { user } = renderChip({ ...penguins, version: "v9" });
+    const { user } = renderPopover({ ...penguins, version: "v9" });
 
     const details = await open(user, "penguins v9");
 
@@ -253,7 +236,7 @@ describe("ResourceChip", () => {
 
   it("finds a public one through the search anyone may ask, for a guest", async () => {
     const { did, versions } = addPenguins();
-    const { user } = renderChip(penguins, "guest");
+    const { user } = renderPopover(penguins, "guest");
 
     const details = await open(user, "penguins v1");
 
@@ -270,7 +253,7 @@ describe("ResourceChip", () => {
   ])("says why when %s", async (_, path, message) => {
     addPenguins();
     server.use(http.get(path, () => HttpResponse.json({ code: 500, message }, { status: 500 })));
-    const { user } = renderChip(penguins);
+    const { user } = renderPopover(penguins);
 
     const details = await open(user, "penguins v1");
 
@@ -286,7 +269,7 @@ describe("ResourceChip", () => {
         await delay("infinite");
       })
     );
-    const { user } = renderChip(penguins);
+    const { user } = renderPopover(penguins);
     await open(user, "penguins v1");
     await waitFor(() => expect(asked).toHaveLength(1));
 
@@ -297,16 +280,16 @@ describe("ResourceChip", () => {
 
   it("says why when the search sends an answer that cannot be read", async () => {
     server.use(http.get("/api/dashboard/search", () => HttpResponse.text("{")));
-    const { user } = renderChip(penguins);
+    const { user } = renderPopover(penguins);
 
     const details = await open(user, "penguins v1");
 
     expect(await within(details).findByRole("alert")).toHaveTextContent("could not be read");
   });
 
-  it("closes with Escape, and gives the keyboard back to the chip", async () => {
+  it("closes with Escape, and gives the keyboard back to what opened it", async () => {
     addPenguins();
-    const { user } = renderChip(penguins);
+    const { user } = renderPopover(penguins);
     await open(user, "penguins v1");
 
     await user.keyboard("{Escape}");

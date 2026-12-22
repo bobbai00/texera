@@ -22,10 +22,9 @@ import { cn } from "cn";
 import { type LucideIcon, PackageIcon } from "lucide-react";
 import { PageLink } from "@/components/layout/page-link";
 import { resourceKinds } from "@/components/resource/kinds";
-import { ResourcePopover } from "@/components/resource/resource-chip";
+import { ResourcePopover } from "@/components/resource/resource-popover";
 import { versionNodeQuery } from "@/components/resource/version-node";
 import type { ExternalResource, VersionResource } from "@/lib/resource-graph/graph";
-import { resourcePath } from "@/lib/resource-path";
 import type { Reader } from "@/lib/sign-in";
 
 /** How a capsule looks, whatever it names: as wide and as tall as the layout counts one (`graphSizes.named`). */
@@ -106,7 +105,7 @@ function VersionCapsule({ node, reader, className }: ResourceCapsuleProps & { no
       reader={reader}>
       <button
         type="button"
-        title={resourcePath(path)}
+        title={`${path.name} · ${path.version}`}
         className={cn(capsuleLook, tone?.border, className)}>
         <Said
           icon={icon}
