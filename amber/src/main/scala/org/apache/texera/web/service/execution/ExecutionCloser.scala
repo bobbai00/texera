@@ -35,6 +35,7 @@ import org.apache.texera.web.service.execution.ExecutionClosing.{Ending, Read}
 
 import java.net.URI
 import java.util.concurrent.{Executor, Executors}
+import scala.util.Try
 import scala.util.control.NonFatal
 
 object ExecutionCloser {
@@ -158,26 +159,56 @@ class ExecutionCloser(
 
   /**
     * Counts the rows of each result `execution` keeps, has not counted yet and wrote itself,
-    * whose operator completed in it, as it ended with `outcome`, and keeps each counted result
-    * that its workflow keeps as a version of the workflow's result. A result it reuses was
-    * counted when it was created.
+    * whose operator completed in it, as it ended with `outcome`, keeps each counted result
+    * that its workflow keeps as a version of the workflow's result, and records how each of its
+    * operations ended ([[OperatorExecutions.endings]]). A result it reuses was counted when it
+    * was created.
     */
   private def count(execution: ExecutionRecord, outcome: Short): Unit = {
-    countRows(execution, outcome)
+    // The operators its statistics say completed: read once, and only if a part asks.
+    lazy val done = Try(completed(execution.statisticsUri))
+    countRows(execution, outcome, done.get)
     recordVersions(execution)
+    recordOperations(execution, outcome, done.get)
   }
 
-  private def countRows(execution: ExecutionRecord, outcome: Short): Unit =
+  private def recordOperations(
+      execution: ExecutionRecord,
+      outcome: Short,
+      done: => Set[String]
+  ): Unit =
+    try {
+      val operations = OperatorExecutions.of(execution.eid)
+      if (operations.nonEmpty) {
+        // The errors of every row, the first of each operator's: a run that failed names in
+        // them the operator each error came from.
+        val errors =
+          if (outcome != WorkflowExecutionStatus.Failed) Map.empty[String, String]
+          else
+            rows(execution.logUri)
+              .map(_.operatorErrors)
+              .foldLeft(Map.empty[String, String])((first, more) => more ++ first)
+        OperatorExecutions.end(
+          execution.eid,
+          OperatorExecutions.endings(operations, outcome, done, errors)
+        )
+      }
+    } catch {
+      case NonFatal(failure) =>
+        logger.warn(
+          s"How the operations of execution ${execution.eid} ended could not be recorded.",
+          failure
+        )
+    }
+
+  private def countRows(execution: ExecutionRecord, outcome: Short, done: => Set[String]): Unit =
     try {
       val uncounted =
         KeptResults.of(execution.eid).filter(result => result.rowCount.isEmpty && !result.isReused)
       if (uncounted.nonEmpty) {
         val whole =
           if (outcome == WorkflowExecutionStatus.Completed) uncounted
-          else {
-            val done = completed(execution.statisticsUri)
-            uncounted.filter(result => done.contains(result.port.opId.logicalOpId.id))
-          }
+          else uncounted.filter(result => done.contains(result.port.opId.logicalOpId.id))
         val counts = whole.flatMap(result => rowCount(result.uri).map(result.port -> _)).toMap
         KeptResults.count(execution.eid, counts)
       }

@@ -386,10 +386,13 @@ class ExecutionClosingJobSpec
       warehouse: Option[Integer] = None,
       notification: Option[String] = None
   ): ExecutionRecord = {
+    // Its newest version: a create keeps what it ran as a version of its own.
     val vid = getDSLContext
       .select(WORKFLOW_VERSION.VID)
       .from(WORKFLOW_VERSION)
       .where(WORKFLOW_VERSION.WID.eq(Integer.valueOf(testWid)))
+      .orderBy(WORKFLOW_VERSION.VID.desc())
+      .limit(1)
       .fetchOneInto(classOf[Integer])
     val eid = getDSLContext
       .insertInto(WORKFLOW_EXECUTIONS)
@@ -578,6 +581,7 @@ class ExecutionClosingJobSpec
     val labelsRead = new ConcurrentLinkedQueue[URI]()
     val measured = new ConcurrentLinkedQueue[Long]()
     val emails = new ConcurrentLinkedQueue[EmailMessage]()
+    val statisticsReads = new AtomicInteger()
 
     val closer = new ExecutionCloser(
       label = uri => {
@@ -595,7 +599,10 @@ class ExecutionClosingJobSpec
         deliver(message)
       }),
       emailThread = emailThread,
-      completed = completed
+      completed = uri => {
+        statisticsReads.incrementAndGet()
+        completed(uri)
+      }
     )
     val job = new ExecutionClosingJob(
       settings = jobSettings,
@@ -1256,10 +1263,13 @@ class ExecutionClosingJobSpec
 
     closingOf(execution).map(_.outcome) shouldBe Some(failed)
     KeptResults.of(execution.eid).map(_.rowCount) shouldBe Seq(None)
+    // Nor is how its operations ended known: the statistics that say it are read once, for both.
     lines.collect { case (Level.WARN, line) => line } shouldBe Seq(
       s"The results execution ${execution.eid} keeps could not be counted, so no later " +
-        "execution reuses them."
+        "execution reuses them.",
+      s"How the operations of execution ${execution.eid} ended could not be recorded."
     )
+    fixture.statisticsReads.get() shouldBe 1
     // Measured all the same.
     row(execution).getStoredBytes.longValue() should be > 0L
   }

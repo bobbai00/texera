@@ -25,6 +25,8 @@ import org.apache.texera.dao.jooq.generated.Tables._
 import org.apache.texera.dao.jooq.generated.enums.{ResourceKindEnum, UserWarehouseFlavorEnum}
 import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowExecutionsDao}
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
+import org.apache.texera.web.model.http.request.execution.AskedIn
+import org.jooq.JSON
 import org.jooq.exception.DataAccessException
 import org.jooq.impl.{DSL, DefaultExecuteListenerProvider}
 import org.jooq.{ExecuteContext, ExecuteListener}
@@ -85,8 +87,8 @@ class ExecutionsMetadataPersistServiceSpec
       lastModifiedTime = new Timestamp(System.currentTimeMillis())
     )
 
-    // Seed one version explicitly: insertCreatedExecution runs the workflow's newest version,
-    // and a workflow made here, not by Workflows.create, has none.
+    // Seed one version explicitly, which holds what the executions here run, "{}": a workflow
+    // made here, not by Workflows.create, has none.
     seededVid = ResourceFixtures
       .workflowVersion(getDSLContext, testWid, "{}", new Timestamp(System.currentTimeMillis()))
       .getVid
@@ -116,11 +118,13 @@ class ExecutionsMetadataPersistServiceSpec
       .execute()
     // The workflow's own row goes with its resource row.
     getDSLContext.deleteFrom(RESOURCE).where(RESOURCE.RID.eq(testWid)).execute()
-    // A unit's own row goes with its resource row.
+    // A unit's own row goes with its resource row, and so does a chat's, with its messages.
     getDSLContext
       .deleteFrom(RESOURCE)
       .where(
-        RESOURCE.KIND.eq(ResourceKindEnum.COMPUTING_UNIT).and(RESOURCE.OWNER_UID.eq(testUid))
+        RESOURCE.KIND
+          .in(ResourceKindEnum.COMPUTING_UNIT, ResourceKindEnum.CONVERSATION)
+          .and(RESOURCE.OWNER_UID.eq(testUid))
       )
       .execute()
     getDSLContext.deleteFrom(USER).where(USER.UID.eq(testUid)).execute()
@@ -132,6 +136,7 @@ class ExecutionsMetadataPersistServiceSpec
     val before = System.currentTimeMillis()
     val (id, _) = ExecutionsMetadataPersistService.insertCreatedExecution(
       WorkflowIdentity(testWid.toLong),
+      "{}",
       testUid,
       executionName = "created-execution",
       computingUnitId = seededCuid,
@@ -158,6 +163,7 @@ class ExecutionsMetadataPersistServiceSpec
   it should "keep the column's default name for an empty name" in {
     val (id, _) = ExecutionsMetadataPersistService.insertCreatedExecution(
       WorkflowIdentity(testWid.toLong),
+      "{}",
       testUid,
       executionName = "",
       computingUnitId = seededCuid,
@@ -179,6 +185,7 @@ class ExecutionsMetadataPersistServiceSpec
 
     val (id, _) = ExecutionsMetadataPersistService.insertCreatedExecution(
       WorkflowIdentity(testWid.toLong),
+      "{}",
       testUid,
       executionName = "warehouse-run",
       computingUnitId = seededCuid,
@@ -189,7 +196,7 @@ class ExecutionsMetadataPersistServiceSpec
     workflowExecutionsDao.fetchOneByEid(id.id.toInt).getWhid shouldBe row.getWhid
   }
 
-  it should "tie the execution to the newest version of the workflow, in one INSERT after it" in {
+  it should "name the newest version, which holds what the execution runs, and insert once" in {
     val newer = ResourceFixtures.workflowVersion(
       getDSLContext,
       testWid,
@@ -202,6 +209,7 @@ class ExecutionsMetadataPersistServiceSpec
       id = ExecutionsMetadataPersistService
         .insertCreatedExecution(
           WorkflowIdentity(testWid.toLong),
+          "{}",
           testUid,
           executionName = "newest",
           computingUnitId = seededCuid,
@@ -212,8 +220,9 @@ class ExecutionsMetadataPersistServiceSpec
     }
 
     workflowExecutionsDao.fetchOneByEid(id.id.toInt).getVid shouldBe newer.getVid
-    // The latest version is looked up, then the row is inserted and its id returned.
-    statements.map(_.verb) shouldBe Seq("SELECT", "INSERT")
+    // The workflow is locked and its newest version read, then the row is inserted and its id
+    // returned.
+    statements.map(_.verb) shouldBe Seq("SELECT", "SELECT", "INSERT")
   }
 
   it should "record where the execution writes its replay log with its row" in {
@@ -222,6 +231,7 @@ class ExecutionsMetadataPersistServiceSpec
     val statements = recorder.record {
       created = ExecutionsMetadataPersistService.insertCreatedExecution(
         WorkflowIdentity(testWid.toLong),
+        "{}",
         testUid,
         executionName = "logged",
         computingUnitId = seededCuid,
@@ -234,7 +244,7 @@ class ExecutionsMetadataPersistServiceSpec
     // <root>/<wid>/<eid>/, as the root resolves it (java.net.URI drops the empty authority).
     replayLog shouldBe Some(new URI(s"file:/tmp/texera-spec-replay-logs/$testWid/${id.id}/"))
     workflowExecutionsDao.fetchOneByEid(id.id.toInt).getLogLocation shouldBe replayLog.get.toString
-    statements.map(_.verb) shouldBe Seq("SELECT", "INSERT", "UPDATE")
+    statements.map(_.verb) shouldBe Seq("SELECT", "SELECT", "INSERT", "UPDATE")
   }
 
   it should "leave no row when the location of its replay log cannot be recorded" in {
@@ -252,6 +262,7 @@ class ExecutionsMetadataPersistServiceSpec
       a[DataAccessException] should be thrownBy
         ExecutionsMetadataPersistService.insertCreatedExecution(
           WorkflowIdentity(testWid.toLong),
+          "{}",
           testUid,
           executionName = "unlogged",
           computingUnitId = seededCuid,
@@ -274,6 +285,7 @@ class ExecutionsMetadataPersistServiceSpec
 
     val (id, _) = ExecutionsMetadataPersistService.insertCreatedExecution(
       WorkflowIdentity(testWid.toLong),
+      "{}",
       testUid,
       executionName = "history-run",
       computingUnitId = seededCuid,
@@ -294,6 +306,7 @@ class ExecutionsMetadataPersistServiceSpec
     a[DataAccessException] should be thrownBy
       ExecutionsMetadataPersistService.insertCreatedExecution(
         WorkflowIdentity(testWid.toLong),
+        "{}",
         testUid,
         executionName = "nowhere",
         computingUnitId = Int.MaxValue,
@@ -302,5 +315,99 @@ class ExecutionsMetadataPersistServiceSpec
       )
 
     workflowExecutionsDao.fetchByVid(seededVid).size() shouldBe before
+  }
+
+  it should "keep what the execution runs as a version of its own, when it is more than the newest" in {
+    val ran =
+      """{"operations":[{"id":"scan","operatorType":"CSVFileScan","position":{"x":0,"y":0}}]}"""
+    val (id, _) = ExecutionsMetadataPersistService.insertCreatedExecution(
+      WorkflowIdentity(testWid.toLong),
+      ran,
+      testUid,
+      executionName = "unsaved",
+      computingUnitId = seededCuid,
+      warehouseId = None,
+      replayLogRoot = None
+    )
+
+    val vid = workflowExecutionsDao.fetchOneByEid(id.id.toInt).getVid
+    vid should not be seededVid
+    val kept =
+      getDSLContext.selectFrom(WORKFLOW_VERSION).where(WORKFLOW_VERSION.VID.eq(vid)).fetchOne()
+    kept.getWid shouldBe testWid
+    kept.getContent shouldBe ran
+
+    // Run again with its operation moved, it names the same version.
+    val moved = ran.replace("\"x\":0", "\"x\":40")
+    val (again, _) = ExecutionsMetadataPersistService.insertCreatedExecution(
+      WorkflowIdentity(testWid.toLong),
+      moved,
+      testUid,
+      executionName = "moved",
+      computingUnitId = seededCuid,
+      warehouseId = None,
+      replayLogRoot = None
+    )
+    workflowExecutionsDao.fetchOneByEid(again.id.toInt).getVid shouldBe vid
+  }
+
+  it should "name the chat message the agent answered and who approved the run" in {
+    val cid = chatWithMessage()
+
+    val (id, _) = ExecutionsMetadataPersistService.insertCreatedExecution(
+      WorkflowIdentity(testWid.toLong),
+      "{}",
+      testUid,
+      executionName = "asked",
+      computingUnitId = seededCuid,
+      warehouseId = None,
+      replayLogRoot = None,
+      askedIn = Some(AskedIn(cid, 1)),
+      approverUid = Some(testUid)
+    )
+
+    val stored = workflowExecutionsDao.fetchOneByEid(id.id.toInt)
+    stored.getCid shouldBe cid
+    stored.getMessageSeq shouldBe 1
+    stored.getApproverUid shouldBe testUid
+  }
+
+  it should "keep the execution when its chat is deleted, naming no message" in {
+    val cid = chatWithMessage()
+    val (id, _) = ExecutionsMetadataPersistService.insertCreatedExecution(
+      WorkflowIdentity(testWid.toLong),
+      "{}",
+      testUid,
+      executionName = "asked",
+      computingUnitId = seededCuid,
+      warehouseId = None,
+      replayLogRoot = None,
+      askedIn = Some(AskedIn(cid, 1))
+    )
+
+    getDSLContext.deleteFrom(RESOURCE).where(RESOURCE.RID.eq(cid)).execute()
+
+    val stored = workflowExecutionsDao.fetchOneByEid(id.id.toInt)
+    stored.getCid shouldBe null
+    stored.getMessageSeq shouldBe null
+  }
+
+  /** A chat of the test's user that holds one message of theirs. @return its cid */
+  private def chatWithMessage(): Integer = {
+    val cid = ResourceFixtures.conversation(getDSLContext, testUid)
+    getDSLContext
+      .insertInto(CONVERSATION)
+      .set(CONVERSATION.CID, cid)
+      .set(CONVERSATION.MODEL_TYPE, "claude")
+      .execute()
+    getDSLContext
+      .insertInto(MESSAGE)
+      .set(MESSAGE.CID, cid)
+      .set(MESSAGE.SEQ, Integer.valueOf(1))
+      .set(MESSAGE.ROLE, "user")
+      .set(MESSAGE.CONTENT, JSON.valueOf("\"Execute it\""))
+      .set(MESSAGE.SENDER_UID, Integer.valueOf(testUid))
+      .execute()
+    cid
   }
 }

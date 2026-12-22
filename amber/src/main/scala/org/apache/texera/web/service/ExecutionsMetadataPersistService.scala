@@ -25,7 +25,8 @@ import org.apache.texera.dao.SqlServer.withTransaction
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.jooq.generated.Tables.WORKFLOW_EXECUTIONS
 import org.apache.texera.dao.jooq.generated.enums.OutputModeEnum
-import org.apache.texera.web.resource.dashboard.user.workflow.WorkflowVersionResource._
+import org.apache.texera.web.model.http.request.execution.AskedIn
+import org.apache.texera.web.resource.dashboard.user.workflow.WorkflowVersionResource.keep
 
 import java.net.URI
 import java.sql.Timestamp
@@ -42,36 +43,54 @@ object ExecutionsMetadataPersistService {
       .createDSLContext()
 
   /**
-    * Inserts the row of a new execution of the latest version of workflow `workflowId`, before
-    * the execution's plan is made.
+    * Inserts the row of a new execution of workflow `workflowId`, before the execution's plan is
+    * made, naming the version of the workflow that holds `ran`, what the execution runs: the
+    * newest, unless `ran` is more than it with its nodes moved, which is then kept as a new
+    * version (design/workflow-graph.md, "Step 4"; [[keep]]).
     *
     * The row is open, starts now, and reads as Created until a unit has started the execution. An
     * empty `executionName` keeps the column's default name. With a `replayLogRoot` the execution
     * writes its replay log to `<root>/<wid>/<eid>/`, which is recorded in the transaction that
     * inserts the row: no row is left without the location its plan names.
     *
+    * @param ran                the workflow the execution runs, as JSON text
+    * @param uid                who asked for it
     * @param warehouseId        the user_warehouse the execution writes into; None for the shared
     *                           default warehouse
     * @param replayLogRoot      where runs keep their replay logs; None when they keep none
     * @param notification       where the email about how the run ended goes, as JSON
     *                           `{"email", "workflowName", "workflowUrl"}`; None sends none
+    * @param askedIn            the chat message the agent answered by asking for the execution
+    * @param approverUid        who approved the execution the agent asked for
     * @return the execution's id, and where it writes its replay log
     */
   def insertCreatedExecution(
       workflowId: WorkflowIdentity,
+      ran: String,
       uid: Integer,
       executionName: String,
       computingUnitId: Integer,
       warehouseId: Option[Int],
       replayLogRoot: Option[URI],
-      notification: Option[String] = None
-  ): (ExecutionIdentity, Option[URI]) = {
-    val vid = getLatestVersion(Math.toIntExact(workflowId.id))
+      notification: Option[String] = None,
+      askedIn: Option[AskedIn] = None,
+      approverUid: Option[Int] = None
+  ): (ExecutionIdentity, Option[URI]) =
     withTransaction(context) { transaction =>
+      val vid = keep(transaction, Math.toIntExact(workflowId.id), ran)
       val insert = transaction
         .insertInto(WORKFLOW_EXECUTIONS)
         .set(WORKFLOW_EXECUTIONS.VID, vid)
         .set(WORKFLOW_EXECUTIONS.UID, uid)
+        .set(
+          WORKFLOW_EXECUTIONS.CID,
+          askedIn.map(asked => Integer.valueOf(asked.conversation)).orNull
+        )
+        .set(
+          WORKFLOW_EXECUTIONS.MESSAGE_SEQ,
+          askedIn.map(asked => Integer.valueOf(asked.seq)).orNull
+        )
+        .set(WORKFLOW_EXECUTIONS.APPROVER_UID, approverUid.map(Integer.valueOf).orNull)
         .set(WORKFLOW_EXECUTIONS.CUID, computingUnitId)
         .set(WORKFLOW_EXECUTIONS.STARTING_TIME, new Timestamp(System.currentTimeMillis()))
         .set(WORKFLOW_EXECUTIONS.WHID, warehouseId.map(Integer.valueOf).orNull)
@@ -89,7 +108,6 @@ object ExecutionsMetadataPersistService {
       }
       (ExecutionIdentity(eid.longValue()), replayLog)
     }
-  }
 
   /** The stored form of an output mode: `output_mode_enum` in sql/texera_ddl.sql mirrors it. */
   def outputModeEnumOf(mode: OutputMode): OutputModeEnum =

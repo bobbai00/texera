@@ -33,20 +33,33 @@ case class ReplayExecutionInfo(
 )
 
 /**
+  * The message of a chat that a run is asked for in: the agent asks for a run for the person whose
+  * message it answers (design/workflow-graph.md, "Step 4").
+  *
+  * @param conversation the chat, by its rid
+  * @param seq          the message's place in the chat, counted from 1
+  */
+case class AskedIn(conversation: Int, seq: Int)
+
+/**
   * The body of `POST /api/executions`: an execution of workflow `wid` to create, to run on
   * computing unit `computingUnitId`.
   *
   * @param executionName empty for the default name
   * @param workflow      the workflow as it stands in its room, unsaved edits included, with the
   *                      settings it runs under (design/workflow-graph.md, "How A Run Is Asked
-  *                      For"). The Dashboard hands it to the compiling service as it is, and
-  *                      reads nothing in it.
+  *                      For"). The Dashboard keeps it as a version of the workflow, which the
+  *                      execution names as what it ran, and hands it to the compiling service as
+  *                      it is.
   * @param warehouseId   the user_warehouse row the run writes into: required while per-user
   *                      warehouses are enabled, refused while they are disabled
   *                      ([[org.apache.texera.web.service.execution.ExecutionWarehouse]])
   * @param target        the result the run executes up to ("Execute To"): only the operation
   *                      that makes it and the operations upstream of it are compiled. None for
   *                      the whole workflow.
+  * @param askedIn       the chat message the agent answers by asking for the run; None for a run
+  *                      a person asks for themselves
+  * @param approverUid   who approved the run the agent asks for, when someone was asked to
   */
 case class CreateExecutionRequest(
     wid: Long,
@@ -57,5 +70,8 @@ case class CreateExecutionRequest(
     @JsonDeserialize(contentAs = classOf[java.lang.Integer])
     warehouseId: Option[Int],
     replayFromExecution: Option[ReplayExecutionInfo],
-    target: Option[String] = None
+    target: Option[String] = None,
+    askedIn: Option[AskedIn] = None,
+    @JsonDeserialize(contentAs = classOf[java.lang.Integer])
+    approverUid: Option[Int] = None
 )

@@ -31,23 +31,28 @@ import org.apache.texera.amber.core.workflow.{
   ReplaySource
 }
 import org.apache.texera.amber.engine.architecture.scheduling.ResultReuse
+import org.apache.texera.amber.util.JSONUtils.objectMapper
 import org.apache.texera.amber.core.workflowruntimestate.WorkflowFatalError
 import org.apache.texera.common.config.{ApplicationConfig, StorageConfig}
 import org.apache.texera.dao.{SqlServer, WorkflowExecutionStatus}
 import org.apache.texera.dao.jooq.generated.Tables.{
+  MESSAGE,
   WORKFLOW_COMPUTING_UNIT,
   WORKFLOW_EXECUTIONS,
   WORKFLOW_VERSION
 }
+import org.apache.texera.dao.jooq.generated.enums.ResourceKindEnum
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.resource.{
   AccessLevel,
   ComputingUnitNodes,
   ComputingUnits,
+  ResourceAccess,
   Results,
   WorkflowContents
 }
 import org.apache.texera.web.model.http.request.execution.{
+  AskedIn,
   CreateExecutionRequest,
   ReplayExecutionInfo
 }
@@ -175,7 +180,9 @@ object ExecutionCreator {
       target: Option[String],
       emailNotificationEnabled: Boolean,
       warehouseId: Option[Int],
-      replay: Option[ReplayExecutionInfo]
+      replay: Option[ReplayExecutionInfo],
+      askedIn: Option[AskedIn],
+      approverUid: Option[Int]
   )
 
   /**
@@ -229,11 +236,17 @@ final class WorkflowNotCompiled(
   *     workflow is not read here: what is wrong with it is the compiling service's to say.
   *  1. The user must be able to read the workflow and run workflows on the unit (403, also for a
   *     unit that does not exist), and the unit must not be terminated (409).
+  *  1. A run the agent asks for names the chat message it answers, which must be the user's own
+  *     in a chat they may write in, and whoever approved it, who must be able to write in that
+  *     chat; a run asked for in no chat is approved by no one (400).
   *  1. The warehouse the run writes into and the replay log it replays, which is one of the
   *     user's own executions of the workflow, are checked (400).
   *  1. The execution's row is inserted, as Created, with where it writes its replay log when
   *     replay logs are kept, and where the email about how its run ended goes when the request
-  *     asks for one. No row is left by a request refused before this.
+  *     asks for one. It names the version of the workflow that holds what the request sent, the
+  *     newest unless that is more than the newest with its nodes moved, which is then kept as a
+  *     new version (design/workflow-graph.md, "Step 4"), and the chat message and the approver
+  *     the request names. No row is left by a request refused before this.
   *  1. Off the request's thread, the closing job's look is taken at each of the user's earlier
   *     executions of the workflow that is still open, on whatever unit, and one whose log shows
   *     how it ended is closed, without waiting for the job ([[OpenExecutionLook.closeIfEnded]]):
@@ -273,6 +286,9 @@ final class WorkflowNotCompiled(
   *     execution computes every result itself.
   *  1. A plan larger than a computing unit takes ([[PhysicalPlanCodec.MaxPlanBytes]]) closes the
   *     row as failed, "its plan is too large" (400).
+  *  1. The operations of the plan are recorded, a row each, with whether the execution reads
+  *     saved results of it in place of executing it ([[OperatorExecutions.record]]), once the
+  *     results it keeps are: the record of each operation of the run, which its close completes.
   *  1. The results the execution keeps are recorded, a row each ([[KeptResults.keep]]), with
   *     the key of its port: those its plan stores, and each saved result it reads. The result
   *     service lists and reads the execution's results by them, and a later execution finds
@@ -384,6 +400,7 @@ class ExecutionCreator(
     val checked = checkedRequest(request)
     val wid = WorkflowIdentity(checked.wid)
     requireAllowed(checked, uid)
+    requireAskedIn(checked, uid)
     val warehouse =
       try {
         ExecutionWarehouse.resolveLakekeeperWarehouseName(
@@ -401,12 +418,15 @@ class ExecutionCreator(
 
     val (eid, replayLog) = ExecutionsMetadataPersistService.insertCreatedExecution(
       wid,
+      objectMapper.writeValueAsString(checked.workflow),
       uid,
       checked.executionName,
       checked.computingUnitId,
       checked.warehouseId,
       replayLogRoot,
-      notification
+      notification,
+      checked.askedIn,
+      checked.approverUid
     )
     logger.info(
       s"Execution ${eid.id} of workflow ${checked.wid} is created for user $uid on computing " +
@@ -433,13 +453,15 @@ class ExecutionCreator(
         compileDeadline
       )
       awaitClosed(earlierClosed, eid)
+      val graph = WorkflowContents.graphOf(checked.workflow)
       val keeps =
         Results.keptAs(
           SqlServer.getInstance().createDSLContext(),
           Integer.valueOf(Math.toIntExact(wid.id)),
-          WorkflowContents.graphOf(checked.workflow)
+          graph
         )
-      plannedFrom(made, wid, eid, uid, warehouse, hints, replay, replayLog, keeps)
+      val operations = graph.operations.map(_.id).toSet
+      plannedFrom(made, wid, eid, uid, warehouse, hints, replay, replayLog, keeps, operations)
     }
     // Before the unit is handed the plan: a worker opens a file where the unit has its folder
     // of the file space mounted, and fails when the file is not there.
@@ -725,6 +747,8 @@ class ExecutionCreator(
     * @param keeps what each result the workflow keeps is to it, by the operation and the output
     *              port that make it ([[Results.keptAs]]): what the execution keeps of it is
     *              recorded as that
+    * @param operations the ids of the workflow's operations, of which those the plan has are
+    *                   recorded ([[OperatorExecutions.record]])
     * @throws PlanTooLarge if the plan is larger than a computing unit takes
     */
   private def plannedFrom(
@@ -736,7 +760,8 @@ class ExecutionCreator(
       hints: Option[CostHints],
       replay: Option[ReplaySource],
       replayLog: Option[URI],
-      keeps: Map[(String, Int), Results.KeptAs]
+      keeps: Map[(String, Int), Results.KeptAs],
+      operations: Set[String]
   ): Planned = {
     val compiled = PhysicalPlanCodec.decode(PhysicalPlanCodec.fromJson(made))
     val context = compiled.context
@@ -799,6 +824,10 @@ class ExecutionCreator(
           .filterNot(table => reuse.read.contains(table.port))
           .map(table => ResultToKeep(table, keys.get(table.port), keptAs = keptAs(table.port)))
         if (KeptResults.keep(wid.id, eid.id, kept)) {
+          OperatorExecutions.record(
+            eid.id,
+            OperatorExecutions.inPlan(compiled.plan, operations, reuse.skipped)
+          )
           if (read.nonEmpty) {
             logger.info(
               s"Execution ${eid.id} of workflow ${wid.id} reads the saved results of " +
@@ -974,7 +1003,9 @@ class ExecutionCreator(
       target = Option(request.target).flatten,
       emailNotificationEnabled = request.emailNotificationEnabled,
       warehouseId = Option(request.warehouseId).flatten,
-      replay = replay
+      replay = replay,
+      askedIn = Option(request.askedIn).flatten,
+      approverUid = Option(request.approverUid).flatten
     )
   }
 
@@ -1000,6 +1031,46 @@ class ExecutionCreator(
         s"Computing unit $cuid is terminated.",
         Response.Status.CONFLICT
       )
+    }
+  }
+
+  /**
+    * Refuses (400) a chat message or an approver that `request` may not name. The agent asks for a
+    * run for the person whose message it answers, so the message must be one user `uid` sent, in a
+    * chat they may write in. Whoever approved the run must be able to write in that chat, as only
+    * those may pick what the agent asks; and only a run asked for in a chat is approved by anyone.
+    */
+  private def requireAskedIn(request: CheckedRequest, uid: Integer): Unit = {
+    def refuse(message: String): Nothing = throw new BadRequestException(message)
+    val ctx = SqlServer.getInstance().createDSLContext()
+    def writes(person: Integer, cid: Int): Boolean =
+      ResourceAccess.levelOf(
+        ctx,
+        Integer.valueOf(cid),
+        person,
+        ResourceKindEnum.CONVERSATION
+      ) >= AccessLevel.Write
+    request.askedIn match {
+      case None =>
+        if (request.approverUid.nonEmpty) {
+          refuse("Only a run the agent asks for in a chat is approved by someone.")
+        }
+      case Some(AskedIn(cid, seq)) =>
+        if (!writes(uid, cid)) refuse(s"You may not write in chat $cid.")
+        val theirs = ctx.fetchExists(
+          MESSAGE,
+          MESSAGE.CID
+            .eq(Integer.valueOf(cid))
+            .and(MESSAGE.SEQ.eq(Integer.valueOf(seq)))
+            .and(MESSAGE.ROLE.eq("user"))
+            .and(MESSAGE.SENDER_UID.eq(uid))
+        )
+        if (!theirs) refuse(s"Message $seq of chat $cid is not one you sent.")
+        request.approverUid.foreach { approver =>
+          if (!writes(Integer.valueOf(approver), cid)) {
+            refuse(s"User $approver may not write in chat $cid, so they did not approve the run.")
+          }
+        }
     }
   }
 

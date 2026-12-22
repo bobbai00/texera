@@ -69,25 +69,39 @@ object WorkflowVersionResource {
       (Workflows.reaches(wid, uid) || Workflows.find(wid).forall(_.publishedContent == null))
 
   /**
-    * Records that the workflow's content is now `content`, with the lineage of a new version, what
-    * the content names ([[WorkflowLineage.record]]), in one transaction. A workflow without a
-    * version gets its first. After that, a save is a new version only where it is more than the
-    * newest one with its nodes moved ([[WorkflowContents.sameButPlaces]]). A save
-    * that only moves nodes writes no version: a version is never changed once it is written,
-    * because an execution's record names the version that ran (design/workflow-graph.md, "The
-    * Record Of What Ran"). The workflow's own content keeps the places as they were last saved.
+    * Records that the workflow's content is now `content`, in one transaction ([[keep]]). The
+    * workflow's own content keeps the places as they were last saved.
     */
-  def insertVersion(ctx: DSLContext, wid: Integer, content: String): Unit = {
+  def insertVersion(ctx: DSLContext, wid: Integer, content: String): Unit =
+    SqlServer.withTransaction(ctx)(keep(_, wid, content))
+
+  /**
+    * The version of workflow `wid` that holds `content`: a new one, with its lineage, what the
+    * content names ([[WorkflowLineage.record]]), unless the newest holds it already but for the
+    * places of its nodes ([[WorkflowContents.sameButPlaces]]). A workflow without a version gets
+    * its first. A version is never changed once it is written, because an execution names the
+    * version that ran: a save keeps its content so, and so does an execution, what it was sent
+    * (design/workflow-graph.md, "The Record Of What Ran").
+    *
+    * It holds the workflow's lock until the transaction ends ([[Versions.lock]]), so of two that
+    * keep the same content at once, the second finds the first's version.
+    *
+    * @param ctx the transaction to keep it in
+    * @return the version's vid
+    */
+  def keep(ctx: DSLContext, wid: Integer, content: String): Integer = {
     val current = objectMapper.readTree(content)
-    SqlServer.withTransaction(ctx) { tx =>
-      val onlyMoved = newestOf(tx, wid).exists(newest =>
+    Versions.lock(ctx, wid)
+    newestOf(ctx, wid)
+      .filter(newest =>
         WorkflowContents.sameButPlaces(objectMapper.readTree(newest.getContent), current)
       )
-      if (!onlyMoved) {
-        val version = insertNewVersion(tx, wid, content)
-        WorkflowLineage.record(tx, version.getVid, current)
+      .map(_.getVid)
+      .getOrElse {
+        val version = insertNewVersion(ctx, wid, content)
+        WorkflowLineage.record(ctx, version.getVid, current)
+        version.getVid
       }
-    }
   }
 
   /**

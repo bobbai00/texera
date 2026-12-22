@@ -86,7 +86,9 @@ import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
 import org.apache.texera.common.config.{ApplicationConfig, StorageConfig}
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures, SiteSettings, WorkflowExecutionStatus}
 import org.apache.texera.dao.jooq.generated.Tables.{
+  CONVERSATION,
   ENVIRONMENT_BUILD,
+  MESSAGE,
   OPERATOR_PORT_EXECUTIONS,
   RESOURCE,
   RESOURCE_ACCESS,
@@ -105,6 +107,7 @@ import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowExecut
 import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowExecutions}
 import org.apache.texera.resource.Environments
 import org.apache.texera.web.model.http.request.execution.{
+  AskedIn,
   CreateExecutionRequest,
   ReplayExecutionInfo,
   SavedResultsRequest
@@ -152,6 +155,7 @@ import org.apache.texera.web.service.execution.{
   FixtureCompilingService,
   KeptResults,
   OpenExecutionLook,
+  OperatorExecutions,
   OperatorUpdates,
   RecordingCatalogAccess,
   RecordingComputingUnits,
@@ -164,6 +168,7 @@ import org.apache.texera.web.service.execution.{
   WorkflowCompilingServiceClient
 }
 import org.apache.texera.web.{TexeraWebApplication, TexeraWebConfiguration}
+import org.jooq.JSON
 import org.jooq.exception.DataAccessException
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.flatspec.AnyFlatSpec
@@ -439,10 +444,13 @@ class ExecutionResourceSpec
       whid: Option[Integer] = None
   ): Unit = {
     val closed = !open && WorkflowExecutionStatus.Ended.contains(status)
+    // Its newest version: a create keeps what it ran as a version of its own.
     val vid = getDSLContext
       .select(WORKFLOW_VERSION.VID)
       .from(WORKFLOW_VERSION)
       .where(WORKFLOW_VERSION.WID.eq(Integer.valueOf(wid)))
+      .orderBy(WORKFLOW_VERSION.VID.desc())
+      .limit(1)
       .fetchOneInto(classOf[Integer])
     getDSLContext
       .insertInto(WORKFLOW_EXECUTIONS)
@@ -1461,6 +1469,83 @@ class ExecutionResourceSpec
     row(execution.eid).getUid shouldBe readerUid
     row(execution.eid).getCuid shouldBe readerCuid
     creator.resolvedFor.toSet shouldBe Set(Integer.valueOf(readerUid))
+  }
+
+  it should "name the version of the workflow that holds what it ran, kept as a new one when the newest does not" in {
+    val sent = request()
+
+    val first = created(post(sent))
+
+    val vid = row(first.eid).getVid
+    val kept = getDSLContext
+      .select(WORKFLOW_VERSION.WID, WORKFLOW_VERSION.CONTENT)
+      .from(WORKFLOW_VERSION)
+      .where(WORKFLOW_VERSION.VID.eq(vid))
+      .fetchOne()
+    kept.value1() shouldBe Integer.valueOf(testWid.toInt)
+    objectMapper.readTree(kept.value2()) shouldBe sent.workflow
+    // The same workflow run again is the same version.
+    row(created(post(sent)).eid).getVid shouldBe vid
+  }
+
+  it should "record each operation of its plan, with whether it reads saved results in its place" in {
+    val execution = created(post(request()))
+
+    OperatorExecutions.of(execution.eid) shouldBe Map("scan" -> false, "search" -> false)
+  }
+
+  it should "name the chat message the agent answered, and who approved the run" in {
+    val cid = chatWithMessageOf(creatorUid)
+    ResourceFixtures.share(getDSLContext, cid, readerUid, PrivilegeEnum.WRITE)
+
+    val execution = created(
+      post(request().copy(askedIn = Some(AskedIn(cid, 1)), approverUid = Some(readerUid)))
+    )
+
+    val stored = row(execution.eid)
+    stored.getCid shouldBe cid
+    stored.getMessageSeq shouldBe 1
+    stored.getApproverUid shouldBe readerUid
+  }
+
+  it should "refuse a chat message that is not the user's own, in a chat they may write in, and an approver who may not write there" in {
+    val cid = chatWithMessageOf(creatorUid)
+    val asked = Some(AskedIn(cid, 1))
+    val readers = request(cuid = readerCuid).copy(askedIn = asked)
+
+    // The reader may not write in the chat, and then may, but the message is not theirs.
+    refused(400)(post(readers, uid = readerUid)) should include(s"chat $cid")
+    ResourceFixtures.share(getDSLContext, cid, readerUid, PrivilegeEnum.WRITE)
+    refused(400)(post(readers, uid = readerUid)) should include("not one you sent")
+    // A message the chat does not hold.
+    refused(400)(post(request().copy(askedIn = Some(AskedIn(cid, 9))))) should include(
+      "not one you sent"
+    )
+    // Someone who may not write in the chat did not approve the run, and only a run asked for
+    // in a chat is approved by anyone.
+    refused(400)(post(request().copy(askedIn = asked, approverUid = Some(strangerUid))))
+    refused(400)(post(request().copy(approverUid = Some(readerUid)))) should include(
+      "approved"
+    )
+  }
+
+  /** A chat of `owner`'s that holds one message, which they sent. @return its cid */
+  private def chatWithMessageOf(owner: Int): Integer = {
+    val cid = ResourceFixtures.conversation(getDSLContext, Integer.valueOf(owner))
+    getDSLContext
+      .insertInto(CONVERSATION)
+      .set(CONVERSATION.CID, cid)
+      .set(CONVERSATION.MODEL_TYPE, "claude")
+      .execute()
+    getDSLContext
+      .insertInto(MESSAGE)
+      .set(MESSAGE.CID, cid)
+      .set(MESSAGE.SEQ, Integer.valueOf(1))
+      .set(MESSAGE.ROLE, "user")
+      .set(MESSAGE.CONTENT, JSON.valueOf("\"Execute it\""))
+      .set(MESSAGE.SENDER_UID, Integer.valueOf(owner))
+      .execute()
+    cid
   }
 
   it should "keep where the email about the run goes in the execution's row, when the request asks for one" in {

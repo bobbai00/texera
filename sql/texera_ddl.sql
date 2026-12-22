@@ -49,6 +49,7 @@ SET search_path TO texera_db, public;
 DROP TABLE IF EXISTS result_source CASCADE;
 DROP TABLE IF EXISTS result_version CASCADE;
 DROP TABLE IF EXISTS result CASCADE;
+DROP TABLE IF EXISTS operator_executions CASCADE;
 DROP TABLE IF EXISTS operator_port_executions CASCADE;
 DROP TABLE IF EXISTS operator_port_cache CASCADE;
 DROP TABLE IF EXISTS user_config CASCADE;
@@ -652,11 +653,23 @@ CREATE INDEX idx_environment_build_base ON environment_build (base_bid) WHERE ba
 -- workflow_executions
 -- What the Dashboard service keeps of an execution. What its run does is not here: a computing
 -- unit keeps a run's state, statistics, console and results in the lake, and writes no row.
+--   vid           the version of the workflow the run sent: the Dashboard keeps what a run sends
+--                 as a version, unless the newest holds it already (design/workflow-graph.md,
+--                 "Step 4")
+--   uid           who asked for it: the person, from the app, or the person whose message the
+--                 agent answered when it asked
+--   cid,          the chat message the agent answered when it asked for the run, by the chat and
+--   message_seq   the message's place in it; NULL for a run a person asked for themselves
+--   approver_uid  who approved the run the agent asked for, in manual mode; NULL for one nobody
+--                 was asked about
 CREATE TABLE IF NOT EXISTS workflow_executions
 (
     eid                 SERIAL PRIMARY KEY,
     vid                 INT NOT NULL,
     uid                 INT NOT NULL,
+    cid                 INT,
+    message_seq         INT,
+    approver_uid        INT,
     cuid                INT,
     starting_time       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,   -- when it was created
     bookmarked          BOOLEAN DEFAULT FALSE,
@@ -674,8 +687,12 @@ CREATE TABLE IF NOT EXISTS workflow_executions
     stored_bytes        BIGINT,            -- what its tables in the lake hold: measured at its close, and when its results expire
     results_expired_at  TIMESTAMP,         -- when its results were dropped; its log and statistics stay
     notification        TEXT,              -- {"email","workflowName","workflowUrl"}; NULL sends no email
+    CHECK ((cid IS NULL) = (message_seq IS NULL)),
     FOREIGN KEY (vid) REFERENCES workflow_version(vid) ON DELETE CASCADE,
     FOREIGN KEY (uid) REFERENCES "user"(uid) ON DELETE CASCADE,
+    -- A chat that is deleted takes its messages with it: the run then names none.
+    FOREIGN KEY (cid, message_seq) REFERENCES message(cid, seq) ON DELETE SET NULL,
+    FOREIGN KEY (approver_uid) REFERENCES "user"(uid) ON DELETE SET NULL,
     FOREIGN KEY (cuid) REFERENCES workflow_computing_unit(cuid) ON DELETE CASCADE,
     FOREIGN KEY (whid) REFERENCES user_warehouse(whid) ON DELETE SET NULL
 );
@@ -947,6 +964,33 @@ CREATE TABLE operator_port_executions
 CREATE INDEX idx_operator_port_executions_cache_key ON operator_port_executions (cache_key_hash, global_port_id)
     WHERE result_count IS NOT NULL;
 CREATE INDEX idx_operator_port_executions_result_uri ON operator_port_executions (result_uri);
+
+-- operator_executions
+-- The record of each operation a run had (design/workflow-graph.md, "Step 4"): a row for each
+-- operation of the plan an execution was created with, written by the Dashboard service when it
+-- creates the execution, and completed when it closes it. An operation the plan did not have,
+-- outside what a run up to one result needs, has none. The rest of the record is kept where it
+-- is: the operation as it ran is its node in the workflow version the execution names; what it
+-- read is that version's reads (lineage), and where the rows of the results it read came from,
+-- the rows of the ports that made them (operator_port_executions); what it made, the rows of its
+-- own ports; what it ran in, execution_environment.
+--   operator_id  the operation's id in the workflow
+--   reused       whether the run read saved results of it in place of executing it
+--   outcome      how it ended, in the codes of workflow_executions.outcome: 3 completed, 4 failed,
+--                5 stopped; NULL while the execution is open, and when how it ended could
+--                not be read
+--   error        why it failed, in the engine's words
+CREATE TABLE IF NOT EXISTS operator_executions
+(
+    workflow_execution_id INT NOT NULL,
+    operator_id           VARCHAR(200) NOT NULL,
+    reused                BOOLEAN NOT NULL DEFAULT FALSE,
+    outcome               SMALLINT,
+    error                 TEXT,
+    PRIMARY KEY (workflow_execution_id, operator_id),
+    CHECK (outcome IS NULL OR outcome IN (3, 4, 5)),
+    FOREIGN KEY (workflow_execution_id) REFERENCES workflow_executions(eid) ON DELETE CASCADE
+);
 
 -- result
 -- A resource of the kind RESULT (rid is its rid): a result that a workflow keeps

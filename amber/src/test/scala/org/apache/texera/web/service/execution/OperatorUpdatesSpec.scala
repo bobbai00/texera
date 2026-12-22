@@ -214,10 +214,13 @@ class OperatorUpdatesSpec
 
   /** Inserts execution `eid` of the workflow by the creator. */
   private def insertExecution(eid: Int, cuid: Option[Int] = Some(unitCuid)): Unit = {
+    // Its newest version: a create keeps what it ran as a version of its own.
     val vid = getDSLContext
       .select(WORKFLOW_VERSION.VID)
       .from(WORKFLOW_VERSION)
       .where(WORKFLOW_VERSION.WID.eq(Integer.valueOf(testWid)))
+      .orderBy(WORKFLOW_VERSION.VID.desc())
+      .limit(1)
       .fetchOneInto(classOf[Integer])
     getDSLContext
       .insertInto(WORKFLOW_EXECUTIONS)
