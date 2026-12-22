@@ -19,7 +19,7 @@
 
 import { useNodesInitialized, useReactFlow, useStore, useStoreApi } from "@xyflow/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import type { Insets } from "@/components/floating/geometry";
+import type { Insets, Size } from "@/components/floating/geometry";
 import type { GraphOpening } from "@/lib/resource-graph/canvas";
 import { firstViewport } from "@/lib/resource-graph/view";
 import type { Point } from "@/lib/workflow/model";
@@ -34,8 +34,8 @@ const fitGap = 64;
 const readableZoom = 12 / 14;
 /** The room kept between an open card and a panel, when the canvas slides it out from under one. */
 const slideGap = 32;
-/** The narrowest a card is drawn, however little of the canvas the docked panels leave: 18rem. */
-const narrowestCard = 288;
+/** The least room a card is drawn in, however little of the canvas the docked panels leave: its header and a field. */
+const leastCardRoom: Size = { width: 288, height: 160 };
 
 export interface CanvasViewOptions {
   /** How much of each side of the canvas the panels docked there cover. */
@@ -55,9 +55,9 @@ export interface CanvasViewOptions {
 /**
  * Where the canvas looks, between the panels docked over it: at the graph once, as soon as its nodes are measured, at a
  * card as it opens, slid out from under a panel, and at what the page says to show, which is selected too. Gives the
- * room kept around the graph where it is fitted into view, as the canvas's fit button fits it too, and how wide a card
- * may be drawn: as wide as the part of the canvas no docked panel covers, less the gaps kept clear of its edges, so that
- * it is slid there whole and none of it is left under a panel.
+ * room kept around the graph where it is fitted into view, as the canvas's fit button fits it too, and the room a card
+ * is drawn in at most: the part of the canvas no docked panel covers, less the gaps kept clear of its edges, so that it
+ * is slid there whole and none of it is left under a panel.
  */
 export function useCanvasView({ insets, opened, front, shown, places, report }: CanvasViewOptions) {
   // What is fitted into view goes in the part of the canvas no docked panel covers, with room around it.
@@ -67,7 +67,14 @@ export function useCanvasView({ insets, opened, front, shown, places, report }: 
   }, [insets]);
   const store = useStoreApi<GraphNode>();
   const width = useStore(state => state.width);
-  const cardRoom = Math.max(width - insets.left - insets.right - 2 * slideGap, narrowestCard);
+  const height = useStore(state => state.height);
+  const cardRoom = useMemo(
+    () => ({
+      width: Math.max(width - insets.left - insets.right - 2 * slideGap, leastCardRoom.width),
+      height: Math.max(height - insets.top - insets.bottom - 2 * slideGap, leastCardRoom.height),
+    }),
+    [width, height, insets]
+  );
   const { getViewport, setViewport, getNodes, getNodesBounds, fitView } = useReactFlow<GraphNode>();
   // The graph is shown once, as soon as its nodes are measured, before it is painted, between the panels: whole where
   // its cards can still be read so, and otherwise from its left end, where it is read from, at the size they can. The
@@ -106,27 +113,34 @@ export function useCanvasView({ insets, opened, front, shown, places, report }: 
     },
     [store, getViewport, setViewport, insets]
   );
-  // A card that opens is brought into view with what opened it: it is drawn in front of the canvas, apart from its
-  // node, and is named by the node. It is drawn once its node is measured, which a node added with its card open, as
-  // an operation the user adds, is only after the card opened.
+  // A card that opens is brought into view with what opened it, or, where the two do not fit, alone: it is drawn in
+  // front of the canvas, apart from its node, and is named by the node. It is drawn once its node is measured, which a
+  // node added with its card open, as an operation the user adds, is only after the card opened.
   const openedDrawn = useStore(
     state => opened !== undefined && state.nodeLookup.get(opened.id)?.measured.width !== undefined
   );
   useEffect(() => {
     const canvas = store.getState().domNode;
     if (opened === undefined || !openedDrawn || !canvas || !front) return;
-    const drawnThere = [...canvas.querySelectorAll<HTMLElement>(".react-flow__node"), ...front.children]
-      .filter(each => each instanceof HTMLElement && each.dataset.id === opened.id)
-      .map(each => each.getBoundingClientRect());
-    if (drawnThere.length === 0) return;
+    const boxesOf = (elements: Iterable<Element>) =>
+      [...elements]
+        .filter(each => each instanceof HTMLElement && each.dataset.id === opened.id)
+        .map(each => each.getBoundingClientRect());
+    const card = boxesOf(front.children);
+    const both = [...boxesOf(canvas.querySelectorAll(".react-flow__node")), ...card];
+    if (both.length === 0) return;
     const from = canvas.getBoundingClientRect();
-    slideIntoView(
-      Math.min(...drawnThere.map(each => each.left)) - from.left,
-      Math.min(...drawnThere.map(each => each.top)) - from.top,
-      Math.max(...drawnThere.map(each => each.right)) - from.left,
-      Math.max(...drawnThere.map(each => each.bottom)) - from.top
-    );
-  }, [opened, openedDrawn, front, store, slideIntoView]);
+    const around = (boxes: DOMRect[]) => ({
+      left: Math.min(...boxes.map(each => each.left)) - from.left,
+      top: Math.min(...boxes.map(each => each.top)) - from.top,
+      right: Math.max(...boxes.map(each => each.right)) - from.left,
+      bottom: Math.max(...boxes.map(each => each.bottom)) - from.top,
+    });
+    const whole = around(both);
+    const fits = whole.right - whole.left <= cardRoom.width && whole.bottom - whole.top <= cardRoom.height;
+    const { left, top, right, bottom } = fits || card.length === 0 ? whole : around(card);
+    slideIntoView(left, top, right, bottom);
+  }, [opened, openedDrawn, front, store, slideIntoView, cardRoom]);
 
   // What is to be shown becomes what is selected, and is brought into view, whole. Only a change of what is to be shown
   // does this: a panel that opens or closes after it reselects nothing.

@@ -18,6 +18,7 @@
  */
 
 import { createContext, type ReactNode } from "react";
+import type { Size } from "@/components/floating/geometry";
 import type { ExecutionUpTo, GraphOpening } from "@/lib/resource-graph/canvas";
 import type { Reader } from "@/lib/sign-in";
 import type { OperationNode } from "@/lib/workflow/model";
@@ -40,8 +41,8 @@ export interface NodeActions {
 export interface GraphCanvas extends NodeActions {
   /** The layer in front of the canvas that an open card is drawn in, once it is there. */
   front: HTMLElement | null;
-  /** How wide an open card is drawn at most, in pixels on the screen: none of it is left under a docked panel. */
-  cardRoom?: number;
+  /** The room an open card is drawn in at most, in pixels on the screen: none of it is left under a docked panel. */
+  cardRoom?: Size;
   opened?: GraphOpening;
   /** Opens a card, or, without one, closes the one that is open. */
   onOpen: (opened: GraphOpening | undefined) => void;

@@ -27,6 +27,7 @@ import {
   useRef,
 } from "react";
 import { createPortal } from "react-dom";
+import type { Size } from "@/components/floating/geometry";
 import { undoing } from "./keys";
 
 /** The room between a node and the card it opens, which the card's stem crosses. In pixels on the screen. */
@@ -42,8 +43,11 @@ export interface UnderNodeProps {
   y: number;
   /** What opened it on the node, which the keyboard goes back to once it is gone. */
   opener: RefObject<HTMLElement | null>;
-  /** The widest it is drawn, in pixels on the screen: what it holds is as wide as it would be, or as this. */
-  room?: number;
+  /**
+   * The most room it takes, in pixels on the screen: what it holds is as large as it would be, or as this, and scrolls
+   * in it as far as it lets itself be made smaller.
+   */
+  room?: Size;
   children: ReactNode;
 }
 
@@ -86,8 +90,12 @@ export function UnderNode({ front, nodeId, x, y, opener, room, children }: Under
     <div
       ref={box}
       data-id={nodeId}
-      className="pointer-events-auto absolute top-0 left-0"
-      style={{ transform: `translate(${left}px, ${top}px) translate(-50%, 0)`, maxWidth: room }}
+      className="pointer-events-auto absolute top-0 left-0 flex flex-col"
+      style={{
+        transform: `translate(${left}px, ${top}px) translate(-50%, 0)`,
+        maxWidth: room?.width,
+        maxHeight: room?.height,
+      }}
       onKeyDown={(event: KeyboardEvent) => {
         if (!undoing(event) && !modifiers.has(event.key)) event.stopPropagation();
       }}

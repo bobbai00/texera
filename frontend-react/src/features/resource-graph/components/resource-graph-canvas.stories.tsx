@@ -19,7 +19,7 @@
 
 import type { Decorator, Meta, StoryObj } from "@storybook/react-vite";
 import { useQueryClient } from "@tanstack/react-query";
-import { ShapesIcon, SparklesIcon } from "lucide-react";
+import { ShapesIcon, SparklesIcon, SquareTerminalIcon } from "lucide-react";
 import { useState } from "react";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { versionNodeQuery } from "@/components/resource/version-node";
@@ -166,6 +166,8 @@ const outputsOf = (counts: Record<string, number | number[]>): PortSchemas =>
 const result = (operationId: string) => <p className="p-3 text-sm">What {operationId} kept</p>;
 /** What the card of an operation holds, in place of the editor's settings to read. */
 const settings = (each: OperationNode) => <p className="text-sm">The settings of {each.name}</p>;
+/** Settings as many as a Python UDF has: taller than what the panels leave of the canvas between them. */
+const manySettings = (each: OperationNode) => <p className="h-150 text-sm">The many settings of {each.name}</p>;
 
 const grace: Collaborator = { clientId: 7, name: "Grace", color: 2, selection: ["filter"] };
 
@@ -230,8 +232,8 @@ function CanvasOnAPage(props: Omit<ResourceGraphCanvasProps, "opened" | "onOpen"
 }
 
 /**
- * The canvas between two panels docked over it, as on a laptop: what they leave of it is narrower than a card, and just
- * wider than the third of it under which the canvas makes no room for them.
+ * The canvas between panels docked over it, as on a laptop: what they leave of it is narrower than a card, and just
+ * wider than the third of it under which the canvas makes no room for them, and lower than a card of many settings.
  */
 function CanvasBetweenPanels({
   adding,
@@ -241,6 +243,7 @@ function CanvasBetweenPanels({
   const [content, setContent] = useState(props.content);
   const operators = useFloatingPanel({ id: "story-operators", dock: "left", size: { width: 280 } });
   const agent = useFloatingPanel({ id: "story-agent", dock: "right", size: { width: 400 } });
+  const execution = useFloatingPanel({ id: "story-execution", dock: "bottom", size: { width: 520, height: 260 } });
   return (
     <FloatingArea
       className="h-150 w-270 rounded-lg border"
@@ -257,6 +260,12 @@ function CanvasBetweenPanels({
             title="Agent"
             icon={SparklesIcon}>
             <p className="p-3">The chat with the agent.</p>
+          </FloatingPanel>
+          <FloatingPanel
+            panel={execution}
+            title="Execution"
+            icon={SquareTerminalIcon}>
+            <p className="p-3">Why the execution failed.</p>
           </FloatingPanel>
         </>
       }>
@@ -530,7 +539,7 @@ export const OperationOpens: Story = {
  * leave, and slid there: none of it is under a panel, where its button that closes it would be out of reach.
  */
 export const CardBetweenPanels: Story = {
-  args: Chain.args,
+  args: { ...Chain.args, settings: manySettings },
   render: args => <CanvasBetweenPanels {...args} />,
   play: async ({ canvasElement }) => {
     const flow = await drawnCanvas(canvasElement);
@@ -545,7 +554,7 @@ export const CardBetweenPanels: Story = {
  * operation, which is only after the card opened.
  */
 export const AddedCardBetweenPanels: Story = {
-  args: Chain.args,
+  args: { ...Chain.args, settings: manySettings },
   render: args => (
     <CanvasBetweenPanels
       {...args}
@@ -572,15 +581,19 @@ export const AddedCardBetweenPanels: Story = {
   },
 };
 
-/** An operation's card is wholly between the panels, and its button that closes it is not covered. */
+/**
+ * An operation's card is wholly between the panels, what it holds scrolling in it, and its button that closes it is not
+ * covered.
+ */
 async function expectCardBetweenPanels(canvasElement: HTMLElement, name: string) {
   const card = await within(canvasElement).findByRole("region", { name });
-  const [left, right] = ["Operators", "Agent"].map(title =>
+  const [left, right, below] = ["Operators", "Agent", "Execution"].map(title =>
     within(canvasElement).getByRole("region", { name: title }).getBoundingClientRect()
   );
   // Slid there from under the panel on the right, where it opened.
   await waitFor(() => expect(card.getBoundingClientRect().right).toBeLessThanOrEqual(right.left));
   await expect(card.getBoundingClientRect().left).toBeGreaterThanOrEqual(left.right);
+  await expect(card.getBoundingClientRect().bottom).toBeLessThanOrEqual(below.top);
   const close = within(card).getByRole("button", { name: `Close ${name}` });
   const { x, y, width, height } = close.getBoundingClientRect();
   await expect(document.elementFromPoint(x + width / 2, y + height / 2)?.closest("button")).toBe(close);
