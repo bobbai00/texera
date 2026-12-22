@@ -338,11 +338,12 @@ The stories of the workflow canvas and of the editor draw them from literal data
 that enters no room, and check in Chrome what jsdom cannot see: where nodes and cards are drawn, what is seen, and
 that no text is under 12px. Each checks that it asked the backend nothing, not even for a socket.
 
-The tests in `e2e/workflow/`, `e2e/compute/` and `e2e/public/` are of building a workflow, the
-columns each operator is offered, executing, pausing, resuming and stopping an execution, writing a Python UDF and its
-parameters, two people editing one workflow, an execution watched from a second browser, the canvas's menu and
-comments, a workflow's history and
-executions, sharing a workflow with someone, computing units, and public workflows. They run against the backend of `yarn stack:up` too: before the tests,
+The tests in `e2e/workflow/`, `e2e/compute/` and `e2e/public/` are of building a workflow of operations that read
+versions and results, the columns each operation is offered, executing, up to a result too, the results of an earlier
+execution, pausing, resuming and stopping an execution, writing a Python UDF and its parameters, the folders of the
+versions a UDF reads, the Python environment it runs in, two people editing one workflow, an execution watched from a
+second browser, the canvas's menu and comments, the docked panels, a workflow's history and executions, sharing a
+workflow with someone, computing units, and public workflows. They run against the backend of `yarn stack:up` too: before the tests,
 `e2e/support/global-setup.ts` makes the test user a computing unit, "End-to-end tests", and where the deployment
 asks for one a warehouse for the results, both of which it keeps. To run them
 against another Texera, with the app on a dev server:
@@ -359,7 +360,8 @@ set too, or they are skipped.
 1. `diabetes-demo.spec.ts` is the demo of `bin/texera-2-0/examples/diabetes`, in this app's Agent panel, in two
    stories. In the first, in two browsers, the agent finds the team's models and data, builds and executes the
    workflow that applies one to the other while the canvas shows it, and a second person, who is on the workflow,
-   finds the chat once it is shared with them from its panel, asks, and adds an operator. In the second, a file is brought to the chat: the agent applies the model that fits it, says
+   finds the chat once it is shared with them from its panel, asks, and adds an operation. In the second, a file is
+   brought to the chat: the agent applies the model that fits it, says
    what is published, from PubMed, and keeps the file as a dataset. It needs the demo's data, which that folder's
    `load.py` loads, and skips itself without it. It takes about eight minutes and the stronger model. It is the
    project `demo`, which waits for the other tests: its agent executes one workflow after another on the one engine,
@@ -370,16 +372,18 @@ set too, or they are skipped.
    asks how many neurons there are and which brain region has the most. The agent starts the workflow, the page moves
    to it with the chat on the right, and the agent builds and executes it. He shares the chat with Alice from the chat
    itself, and nothing else. She finds the chat among her chats, marked as his, and the workflow it made among her
-   workflows, opens it with the chat as he left it, asks the agent for a bar chart, executes the workflow and opens
-   the chart, and adds an operator. It needs that folder's demo, which its `load.py` loads, and skips itself without it.
+   workflows, opens it with the chat as he left it, asks the agent for a bar chart, executes the workflow up to the
+   chart and opens it, and adds an operation. It needs that folder's demo, which its `load.py` loads, and skips itself
+   without it.
    It is the project `brain-imaging-demo`, which waits for `demo`.
 3. `external-resource-demo.spec.ts` turns a repository into a workflow on that demo's data. Bob, in a new chat, asks the
    agent to use brainglobe-utils' summary of cells by brain region on Mouse-brain-spots, with the regions' volumes in
-   Brain-regions. The agent adds the repository, whose card shows, starts the workflow, and the page moves to it: chips
-   of brainglobe-utils stand above the operators made of its functions, and one opens the repository's page on its
-   file, at the commit Texera refers to. Back in the editor, Bob asks the agent about the operator made of
-   `calculate_densities`, from the canvas's menu, for the density of both sides together: that operator's code changes,
-   no other operator does, and its chip stays. It needs the demo with Brain-regions, and GitHub, and skips itself
+   Brain-regions. The agent adds the repository, whose card shows, starts the workflow, and the page moves to it: the
+   repository is on the canvas at its commit, with a line to each operation made of one of its functions, whose card
+   names the file and the function and opens the repository's page on that file, at that commit. Back in the editor,
+   Bob asks the agent about the operation made of `calculate_densities`, from the canvas's menu, for each side's
+   density: that operation's settings change, it still reads its function, and only an operation that feeds it may
+   change too. It needs the demo with Brain-regions, which `prepare.py` no longer makes, and GitHub, and skips itself
    without the demo. It deletes the chat, the workflow and the external resource it made. It is the project
    `external-resource-demo`, which waits for `brain-imaging-demo`.
 

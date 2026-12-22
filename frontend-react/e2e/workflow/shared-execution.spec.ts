@@ -27,22 +27,20 @@ test("an execution is shared: whoever has the workflow open watches it, and whoe
 }) => {
   const workflow = await backend.createWorkflow(backend.workflowName("watch"));
   await editor.open(workflow);
-  await editor.addOperator("Text Input");
-  await (await editor.select("Text Input")).getByLabel("Text *").fill("ada\ngrace\nlinus");
-  await editor.addOperator("Limit");
-  await editor.link("Text Input", "Limit");
-  await (await editor.select("Limit")).getByLabel("Limit *").fill("2");
+  const text = await editor.addOperation("Text Input");
+  await text.getByLabel("Text *").fill("ada\ngrace\nlinus");
+  const limit = await editor.addOperation("Limit", { resultOf: "Text Input" });
+  await limit.getByLabel("Limit *").fill("2");
   await editor.keepResult("Limit");
   await secondEditor.open(workflow);
-  await expect(secondEditor.operator("Limit")).toBeVisible();
+  await expect(secondEditor.operation("Limit")).toBeVisible();
 
   await editor.execute();
 
-  // The second browser did not start the execution, and shows it all the same: each operator, and the result, which
-  // the chip under the operator's card shows. How many rows the limit took is the engine's to say.
+  // The second browser did not start the execution, and shows it all the same: the rows each result has, and the
+  // rows of the one that was kept.
   await expect(secondEditor.executionState).toHaveText("Completed");
-  await expect(secondEditor.operator("Text Input")).toContainText(/Completed3 rows/);
-  await expect(secondEditor.operator("Limit")).toContainText(/Completed[\d,]+ → 2 rows/);
+  await expect(secondEditor.resultTile("Text Input")).toContainText("3 rows");
   await secondEditor.openResult("Limit", "2 rows");
   await expect(secondEditor.resultCell("ada")).toBeVisible();
   await expect(secondEditor.resultCell("grace")).toBeVisible();
@@ -50,13 +48,11 @@ test("an execution is shared: whoever has the workflow open watches it, and whoe
 
   // Opening the workflow after the execution has ended shows how it ended.
   await secondEditor.page.reload();
-  await secondEditor.showOperators();
   await expect(secondEditor.executionState).toHaveText("Completed");
-  await expect(secondEditor.operator("Limit")).toContainText(/Completed[\d,]+ → 2 rows/);
+  await expect(secondEditor.keptResult("Limit", "2 rows")).toBeVisible();
 
-  // An execution started in the second browser is the first one's too. Nothing changed, so it may reuse the rows the
-  // first one kept: then the limit takes none and puts out the two it kept.
+  // An execution started in the second browser is the first one's too.
   await secondEditor.execute();
   await expect(editor.executionState).toHaveText("Completed");
-  await expect(editor.operator("Limit")).toContainText(/Completed(?:[\d,]+ → )?2 rows/);
+  await expect(editor.keptResult("Limit", "2 rows")).toBeVisible();
 });

@@ -65,16 +65,18 @@ class ProcessTupleOperator(UDFOperatorV2):
         yield tuple_
 `;
 
-/** Puts lines of text, then a Python UDF with `code` that adds `column` of `type`, on the canvas. */
+/**
+ * Puts lines of text, then a Python UDF that reads them with `code` that adds `column` of `type`, on the canvas, and
+ * gives the UDF's card, open.
+ */
 async function addUdf(editor: WorkflowEditor, lines: string, code: string, column: string, type: string) {
-  await editor.addOperator("Text Input");
-  await (await editor.select("Text Input")).getByLabel("Text *").fill(lines);
-  await editor.addOperator("Python UDF");
-  await editor.link("Text Input", "Python UDF");
-  const udf = await editor.select("Python UDF");
+  const text = await editor.addOperation("Text Input");
+  await text.getByLabel("Text *").fill(lines);
+  await editor.addOperation("Python UDF", { resultOf: "Text Input" });
   await editor.openCode("Python UDF");
   await editor.replaceCode("Python UDF", code);
   await editor.closeCode("Python UDF");
+  const udf = await editor.openCard("Python UDF");
   const columns = udf.getByRole("list", { name: "Extra output column(s)" });
   await columns.locator("xpath=..").getByRole("button", { name: "Add" }).click();
   await columns.getByLabel("Attribute Name *").fill(column);
@@ -102,11 +104,10 @@ test.describe("Python environments", () => {
     await expect(picker).toHaveText("Default");
     await editor.execute("Failed");
 
-    await editor.select("Python UDF");
+    await editor.openCard("Python UDF");
     await editor.choose(picker, environment.name);
     await editor.keepResult("Python UDF");
     await editor.execute();
-    await expect(editor.operator("Python UDF")).toContainText(/Completed1 → 1 row/);
     await editor.openResult("Python UDF", "1 row");
     await expect(editor.resultCell("0.9.0")).toBeVisible();
 
@@ -114,14 +115,12 @@ test.describe("Python environments", () => {
     // another, so the result the last execution kept is not reused: the UDF takes its row again.
     await backend.addBuiltVersion(environment.rid, ["tabulate==0.8.10"]);
     await editor.execute();
-    await expect(editor.operator("Python UDF")).toContainText(/Completed1 → 1 row/);
     await editor.openResult("Python UDF", "1 row");
     await expect(editor.resultCell("0.8.10")).toBeVisible();
 
     // Each execution says what the UDF ran in, newest first: the second version, the first, each linked to its page,
     // and Default.
-    await editor.openHistory();
-    await page.getByRole("tab", { name: "Executions" }).click();
+    await page.getByRole("tablist", { name: "Workspace" }).getByRole("tab", { name: "Executions" }).click();
     const executions = page.getByRole("list", { name: "Executions" }).getByRole("listitem");
     await expect(executions).toHaveCount(3);
     const ranIn = async (execution: number) => {
@@ -154,7 +153,6 @@ test.describe("Python environments", () => {
     await editor.keepResult("Python UDF");
 
     await editor.execute();
-    await expect(editor.operator("Python UDF")).toContainText(/Completed1 → 1 row/);
     await editor.openResult("Python UDF", "1 row");
     // Refused by the mount itself, a read-only file system (EROFS), at the root of the builds and inside the build
     // the UDF runs in: not by a file's mode, which the account a unit runs as could change.
@@ -165,15 +163,13 @@ test.describe("Python environments", () => {
     const workflow = await backend.createWorkflow(backend.workflowName("plotting"));
     await editor.open(workflow);
     await addUdf(editor, "ada\ngrace", counting, "letters", "integer");
-    await editor.addOperator("Bar Chart");
-    await editor.link("Python UDF", "Bar Chart");
-
-    const chart = await editor.select("Bar Chart");
+    const chart = await editor.addOperation("Bar Chart", { resultOf: "Python UDF" });
     await editor.choose(chart.getByRole("combobox", { name: "Value Column *" }), "letters");
     await editor.choose(chart.getByRole("combobox", { name: "Fields *" }), "line");
     await expect(chart.getByRole("combobox", { name: "Environment" })).toHaveText("Plotting, which it needs");
+    await editor.keepResult("Bar Chart");
 
     await editor.execute();
-    await expect(editor.operator("Bar Chart")).toContainText(/Completed2 → 1 row/);
+    await expect(editor.keptResult("Bar Chart", "Visualization")).toBeVisible();
   });
 });

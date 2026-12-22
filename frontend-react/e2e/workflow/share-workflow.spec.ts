@@ -64,10 +64,10 @@ test("user shares a workflow with another user, who finds it among their workflo
   await expect(listedFor(theirs)).toBeVisible();
   await expect(theirs.getByRole("list", { name: "Workflows" })).not.toContainText("through the chat");
   await listedFor(theirs).click();
-  await readerEditor.showOperators();
-  await readerEditor.addOperator("Limit");
+  await readerEditor.addOperation("Limit");
   await readerEditor.saved();
-  expect((await backend.workflowContent(workflow)).operators.map(operator => operator.operatorType)).toContain("Limit");
+  const changed = await backend.workflowContent(workflow);
+  expect(changed.operations.map(operation => operation.operatorType)).toContain("Limit");
 
   // The owner takes it back: it is gone from the other's list.
   await dialog.getByRole("button", { name: `Remove ${reader.email}` }).click();

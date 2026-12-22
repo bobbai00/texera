@@ -20,6 +20,9 @@
 import { admin, reader } from "../support/backend.ts";
 import { expect, test } from "../support/fixtures.ts";
 
+/** What the disc of an operation says of who else is at it: whoever opened its card, or selected it. */
+const withPerson = (name: string) => new RegExp(`with ${name}`);
+
 test("two people edit one workflow: each sees what the other does, and one follows the other into their code", async ({
   editor,
   readerEditor,
@@ -28,32 +31,31 @@ test("two people edit one workflow: each sees what the other does, and one follo
   const workflow = await backend.createWorkflow(backend.workflowName("together"));
   await backend.shareWorkflow(workflow, reader.email, "WRITE");
   await editor.open(workflow);
-  await editor.addOperator("Text Input");
-  await editor.addOperator("Python UDF");
-  await editor.link("Text Input", "Python UDF");
+  await editor.addOperation("Text Input");
+  await editor.addOperation("Python UDF", { resultOf: "Text Input" });
+  await editor.closeCard("Python UDF");
 
   // Whoever comes next gets what the room holds, and each is shown that the other is there.
   await readerEditor.open(workflow);
-  await expect(readerEditor.operator("Python UDF")).toBeVisible();
+  await expect(readerEditor.operation("Python UDF")).toBeVisible();
   await expect(editor.follow(reader.username)).toBeVisible();
   await expect(readerEditor.follow(admin.username)).toBeVisible();
 
   // What one adds, the other sees, with the pointer of the one who is doing it.
-  await readerEditor.addOperator("Limit");
-  await expect(editor.operator("Limit")).toBeVisible();
-  await readerEditor.operator("Limit").hover();
+  await readerEditor.addOperation("Limit");
+  await expect(editor.operation("Limit")).toBeVisible();
+  await readerEditor.closeCard("Limit");
+  await readerEditor.operation("Limit").hover();
   await expect(editor.canvas.getByRole("img", { name: `Pointer of ${reader.username}` })).toBeVisible();
 
-  // The admin follows the reader: what the reader selects is selected, and their code opens and closes with them. A
-  // card is each person's own: following closes the admin's, and opens none of the reader's.
+  // The admin follows the reader: what the reader opens is selected, and their code opens and closes with them. A card
+  // is each person's own: the reader's does not open on the admin's screen. Nothing is done on the admin's screen while
+  // they follow, but typing: anything else would be going their own way.
   await editor.follow(reader.username).click();
-  await expect(readerEditor.operator("Python UDF")).not.toContainText(`${admin.username} is editing`);
-  await readerEditor.select("Python UDF");
-  await expect(editor.operator("Python UDF")).toContainText(`${reader.username} is editing`);
-  await expect(readerEditor.operator("Python UDF").getByRole("list", { name: "Selected by" })).toContainText(
-    admin.username
-  );
-  await expect(editor.properties("Python UDF")).toBeHidden();
+  await readerEditor.openCard("Python UDF");
+  await expect(editor.operation("Python UDF")).toHaveAccessibleDescription(withPerson(reader.username));
+  await expect(readerEditor.operation("Python UDF")).toHaveAccessibleDescription(withPerson(admin.username));
+  await expect(editor.card("Python UDF")).toBeHidden();
   await readerEditor.openCode("Python UDF");
   await expect(editor.code("Python UDF")).toBeVisible();
   await expect(editor.code("Python UDF").getByRole("list", { name: "Also in this code" })).toContainText(
@@ -70,23 +72,25 @@ test("two people edit one workflow: each sees what the other does, and one follo
 
   await readerEditor.closeCode("Python UDF");
   await expect(editor.code("Python UDF")).toBeHidden();
-  await readerEditor.select("Text Input");
-  await expect(editor.operator("Text Input")).toContainText(`${reader.username} is editing`);
-  await expect(readerEditor.operator("Text Input").getByRole("list", { name: "Selected by" })).toContainText(
-    admin.username
-  );
+  await readerEditor.openCard("Text Input");
+  await expect(editor.operation("Text Input")).toHaveAccessibleDescription(withPerson(reader.username));
+  await expect(readerEditor.operation("Text Input")).toHaveAccessibleDescription(withPerson(admin.username));
 
   // Opening a card oneself is going one's own way again.
-  await editor.select("Limit");
+  await editor.openCard("Limit");
   await expect(editor.follow(reader.username)).toHaveAttribute("aria-pressed", "false");
-  await readerEditor.select("Python UDF");
-  await expect(editor.properties("Limit")).toBeVisible();
+  await readerEditor.openCard("Python UDF");
+  await expect(editor.card("Limit")).toBeVisible();
 
   // The service saves what the two of them made: nobody's browser does.
   await editor.saved();
   const saved = await backend.workflowContent(workflow);
-  expect(saved.operators.map(operator => operator.operatorType)).toEqual(["Limit", "PythonUDFV2", "TextInput"]);
-  const code = saved.operators.find(operator => operator.operatorType === "PythonUDFV2")!.operatorProperties.code;
+  expect(saved.operations.map(operation => operation.operatorType).sort()).toEqual([
+    "Limit",
+    "PythonUDFV2",
+    "TextInput",
+  ]);
+  const code = saved.operations.find(operation => operation.operatorType === "PythonUDFV2")!.settings.code;
   expect(code).toContain("# from the reader");
   expect(code).toContain("# from the admin");
 });
@@ -99,18 +103,19 @@ test("someone who may only view a workflow sees it change, and has nothing to ch
   const workflow = await backend.createWorkflow(backend.workflowName("view-only"));
   await backend.shareWorkflow(workflow, reader.email, "READ");
   await editor.open(workflow);
-  await editor.addOperator("Python UDF");
+  await editor.addOperation("Python UDF");
   await editor.closeCard("Python UDF");
 
   await readerEditor.open(workflow);
   await expect(readerEditor.toolbar.getByRole("status")).toHaveText("View only");
-  await expect(readerEditor.page.getByRole("searchbox", { name: "Search operators" })).toBeHidden();
-  await expect(readerEditor.operator("Python UDF")).toBeVisible();
+  await expect(
+    readerEditor.page.getByRole("tablist", { name: "Workspace" }).getByRole("tab", { name: "Operators" })
+  ).toHaveCount(0);
+  await expect(readerEditor.operation("Python UDF")).toBeVisible();
 
   // The code can be read, with what the owner types into it, but not written.
-  await readerEditor.select("Python UDF");
-  await readerEditor.properties("Python UDF").getByRole("button", { name: "View the Python code" }).click();
-  await editor.select("Python UDF");
+  await (await readerEditor.openCard("Python UDF")).getByRole("button", { name: "View the Python code" }).click();
+  await editor.openCard("Python UDF");
   await editor.openCode("Python UDF");
   await editor.typeCode("Python UDF", "# only the owner writes\n");
   await expect(readerEditor.codeText("Python UDF")).toContainText("# only the owner writes");
@@ -118,6 +123,6 @@ test("someone who may only view a workflow sees it change, and has nothing to ch
   await readerEditor.page.keyboard.type("# not allowed");
   await expect(readerEditor.codeText("Python UDF")).not.toContainText("# not allowed");
 
-  await editor.addOperator("Limit");
-  await expect(readerEditor.operator("Limit")).toBeVisible();
+  await editor.addOperation("Limit");
+  await expect(readerEditor.operation("Limit")).toBeVisible();
 });

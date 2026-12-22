@@ -26,13 +26,12 @@ test("user finds an execution in the workflow's history, names and bookmarks it,
 }) => {
   const workflow = await backend.createWorkflow(backend.workflowName("executions"));
   await editor.open(workflow);
-  await editor.addOperator("Text Input");
-  await (await editor.select("Text Input")).getByLabel("Text *").fill("ada\ngrace");
+  const text = await editor.addOperation("Text Input");
+  await text.getByLabel("Text *").fill("ada\ngrace");
   await editor.saved();
   await editor.execute();
 
-  await editor.openHistory();
-  await page.getByRole("tab", { name: "Executions" }).click();
+  await page.getByRole("tablist", { name: "Workspace" }).getByRole("tab", { name: "Executions" }).click();
   const execution = page.getByRole("list", { name: "Executions" }).getByRole("listitem").first();
   await expect(execution).toContainText(/Completed · by texera/);
 
@@ -45,7 +44,7 @@ test("user finds an execution in the workflow's history, names and bookmarks it,
   await page.getByRole("button", { name: "Bookmarked", exact: true }).click();
   await expect(page.getByRole("list", { name: "Executions" }).getByRole("listitem")).toHaveCount(1);
 
-  // What each operator did is kept with the execution.
+  // What each operation did is kept with the execution.
   await execution.getByRole("button", { name: "Statistics" }).click();
   await expect(execution.getByRole("table", { name: "Statistics" }).getByRole("row").nth(1)).toContainText(
     "Text Input"
@@ -53,5 +52,5 @@ test("user finds an execution in the workflow's history, names and bookmarks it,
 
   await execution.getByRole("button", { name: "Open its version" }).click();
   await expect(editor.versionBar).toBeVisible();
-  await expect(editor.operator("Text Input")).toBeVisible();
+  await expect(editor.operation("Text Input")).toBeVisible();
 });

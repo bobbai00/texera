@@ -26,34 +26,29 @@ test("user executes part of a workflow, and still sees what an earlier execution
   test.setTimeout(240_000);
   const workflow = await backend.createWorkflow(backend.workflowName("earlier-results"));
   await editor.open(workflow);
-  await editor.addOperator("Text Input");
-  await (await editor.select("Text Input")).getByLabel("Text *").fill("ada\ngrace\nlinus");
-  await editor.addOperator("Limit");
-  await editor.link("Text Input", "Limit");
-  await (await editor.select("Limit")).getByLabel("Limit *").fill("2");
+  const text = await editor.addOperation("Text Input");
+  await text.getByLabel("Text *").fill("ada\ngrace\nlinus");
+  const limit = await editor.addOperation("Limit", { resultOf: "Text Input" });
+  await limit.getByLabel("Limit *").fill("2");
   await editor.keepResult("Limit");
   await editor.execute();
-  await expect(editor.resultChip("Limit", "2 rows")).toBeVisible();
+  await expect(editor.keptResult("Limit", "2 rows")).toBeVisible();
 
   // Executed up to the text input, the next execution leaves the limit out. The limit and what it reads are as they
-  // were, so the rows the earlier execution kept of it still hold: its chip stays, as an earlier execution's.
-  await editor.select("Text Input");
-  const upTo = editor.operator("Text Input").getByRole("button", { name: "Execute up to Text Input" });
-  // It can be pressed once the execution before has ended.
-  await expect(upTo).not.toHaveAttribute("aria-disabled", "true", { timeout: 60_000 });
-  await upTo.click();
-  const earlier = editor.earlierResultChip("Limit", "2 rows");
+  // were, so the rows the earlier execution kept of it still hold: its tile stays, as an earlier execution's.
+  await editor.executeUpTo("Text Input");
+  const earlier = editor.earlierResult("Limit", "2 rows");
   await expect(earlier).toBeVisible({ timeout: 120_000 });
-  await expect(editor.resultChip("Limit", "2 rows")).toBeHidden();
 
   // It opens on the rows that execution kept, and says whose they are.
+  await editor.showAll();
   await earlier.click();
   await expect(editor.result).toContainText(/From an earlier execution/);
   await expect(editor.resultCell("ada")).toBeVisible();
   await expect(editor.resultCell("grace")).toBeVisible();
   await expect(editor.resultCell("linus")).toBeHidden();
 
-  // A change to the limit makes them no longer hold, and the chip goes.
-  await (await editor.select("Limit")).getByLabel("Limit *").fill("1");
+  // A change to the limit makes them no longer hold, and the tile is no earlier execution's any more.
+  await (await editor.openCard("Limit")).getByLabel("Limit *").fill("1");
   await expect(earlier).toBeHidden({ timeout: 30_000 });
 });

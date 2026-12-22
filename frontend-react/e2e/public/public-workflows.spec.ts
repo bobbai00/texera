@@ -43,8 +43,8 @@ test("user makes a workflow public, after which another user finds it under Publ
   const { page } = editor;
   const workflow = await backend.createWorkflow(backend.workflowName("public"));
   await editor.open(workflow);
-  await editor.addOperator("Text Input");
-  await (await editor.select("Text Input")).getByLabel("Text *").fill("ada");
+  const text = await editor.addOperation("Text Input");
+  await text.getByLabel("Text *").fill("ada");
   await editor.saved();
 
   // Made public from its sharing, it says so in the list, and is under "Public", not under "Private".
@@ -70,22 +70,21 @@ test("user makes a workflow public, after which another user finds it under Publ
   await expect(row).toContainText("Public");
   await expect(row.getByRole("button", { name: `More actions for ${workflow.name}` })).toBeVisible();
 
-  // Another user finds it under "Public", the newest there, and opens its public copy, whose operators open to read.
+  // Another user finds it under "Public", the newest there, and opens its public copy, whose operations open to read.
   const theirs = readerEditor.page;
   await theirs.goto("workflows");
   await theirs.getByRole("radio", { name: "Public" }).click();
   await rowOf(theirs, workflow.name).getByRole("link", { name: workflow.name, exact: true }).click();
   await expect(theirs.getByRole("heading", { level: 1, name: workflow.name })).toBeVisible({ timeout: 20_000 });
   await expect(theirs.getByText(publicCopy)).toBeVisible();
-  const text = (await readerEditor.select("Text Input")).getByLabel("Text *");
-  await expect(text).toHaveValue("ada");
-  await expect(text).toBeDisabled();
+  const theirText = (await readerEditor.openCard("Text Input")).getByLabel("Text *");
+  await expect(theirText).toHaveValue("ada");
+  await expect(theirText).toBeDisabled();
 
   // They copy it into a workflow of their own, which opens in its editor.
   await theirs.getByRole("button", { name: "Make a copy" }).click();
   await expect(theirs).not.toHaveURL(new RegExp(`/workflows/${workflow.wid}$`));
-  await readerEditor.showOperators();
-  await expect(readerEditor.operator("Text Input")).toBeVisible();
+  await expect(readerEditor.operation("Text Input")).toBeVisible();
   const copy = Number(/\/workflows\/(\d+)$/.exec(theirs.url())![1]);
   const asReader = await Backend.signIn(playwright.request, reader);
   try {

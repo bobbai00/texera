@@ -22,21 +22,26 @@ import { expect, test } from "../support/fixtures.ts";
 test("user moves and widens the workspace panel, and finds it as they left it", async ({ editor, backend, page }) => {
   const workflow = await backend.createWorkflow(backend.workflowName("panels"));
   await editor.open(workflow);
-  const docked = await editor.panelBox("Operators");
+  // The panel is named by the view it shows: first, what is on the workflow. It is as tall as the canvas, so it moves
+  // across.
+  const view = "On this workflow";
+  const docked = await editor.panelBox(view);
 
-  await editor.movePanel("Operators", 120, 80);
-  await editor.widenPanel("Operators", 60);
-  const moved = { x: docked.x + 120, y: docked.y + 80, width: docked.width + 60 };
-  await expect.poll(() => editor.panelBox("Operators")).toEqual(moved);
+  await editor.movePanel(view, 120, 0);
+  await editor.widenPanel(view, 60);
+  const moved = { x: docked.x + 120, y: docked.y, width: docked.width + 60 };
+  await expect.poll(() => editor.panelBox(view)).toEqual(moved);
 
   // The browser keeps the panel as the user left it.
   await page.reload();
-  await editor.showOperators();
-  await expect.poll(() => editor.panelBox("Operators")).toEqual(moved);
+  await expect.poll(() => editor.panelBox(view)).toEqual(moved);
 
   // Docked again, the panel goes back to its place, as wide as the user made it.
-  await editor.panel("Operators").getByRole("button", { name: "Dock Operators" }).click();
-  await expect.poll(() => editor.panelBox("Operators")).toEqual({ ...docked, width: docked.width + 60 });
+  await editor
+    .panel(view)
+    .getByRole("button", { name: `Dock ${view}` })
+    .click();
+  await expect.poll(() => editor.panelBox(view)).toEqual({ ...docked, width: docked.width + 60 });
 });
 
 test("user drags the icons of the workspace rail into another order, and finds them so after reloading", async ({
@@ -46,18 +51,24 @@ test("user drags the icons of the workspace rail into another order, and finds t
 }) => {
   const workflow = await backend.createWorkflow(backend.workflowName("rail"));
   await editor.open(workflow);
-  expect(await editor.railOrder()).toEqual(["Operators", "Versions", "Executions", "Settings"]);
+  expect(await editor.railOrder()).toEqual(["On this workflow", "Operators", "Versions", "Executions", "Settings"]);
 
   await editor.dragRailIcon("Settings", "Operators");
-  await expect.poll(() => editor.railOrder()).toEqual(["Settings", "Operators", "Versions", "Executions"]);
+  const settingsSecond = ["On this workflow", "Settings", "Operators", "Versions", "Executions"];
+  await expect.poll(() => editor.railOrder()).toEqual(settingsSecond);
 
   await page.reload();
-  await editor.showOperators();
-  expect(await editor.railOrder()).toEqual(["Settings", "Operators", "Versions", "Executions"]);
+  await expect(editor.canvas).toBeVisible();
+  expect(await editor.railOrder()).toEqual(settingsSecond);
 
-  // The rail of a minimized panel is dragged the same way, and the drag does not show the panel.
-  await page.getByRole("button", { name: /^Minimize (Operators|Versions|Executions|Settings)$/ }).click();
+  // The rail of a minimized panel is dragged the same way, and the drag does not show the panel. The panel is named by
+  // the view it shows, which the drags may have changed.
+  await page
+    .getByRole("button", { name: /^Minimize (On this workflow|Operators|Versions|Executions|Settings)$/ })
+    .click();
   await editor.dragRailIcon("Versions", "Settings");
-  await expect.poll(() => editor.railOrder()).toEqual(["Versions", "Settings", "Operators", "Executions"]);
+  await expect
+    .poll(() => editor.railOrder())
+    .toEqual(["On this workflow", "Versions", "Settings", "Operators", "Executions"]);
   await expect(page.getByRole("tabpanel")).toBeHidden();
 });

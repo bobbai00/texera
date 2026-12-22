@@ -27,38 +27,37 @@ test("user looks back at an earlier version, sees what each save changed, and re
   const workflow = await backend.createWorkflow(backend.workflowName("history"));
   await editor.open(workflow);
   // Each save is a version: what changed within a moment of the last change is saved with it.
-  await editor.addOperator("Text Input");
+  await editor.addOperation("Text Input");
   await editor.saved();
-  await editor.addOperator("Limit");
-  await editor.link("Text Input", "Limit");
+  await editor.addOperation("Limit", { resultOf: "Text Input" });
   await editor.saved();
 
   const versions = await editor.openHistory();
   await expect(versions.getByRole("button")).toHaveText([
-    /saved now.*Added Limit · Added a link/,
+    /saved now.*Added Limit · Added a read/,
     /Added Text Input/,
     /Created the workflow/,
   ]);
 
-  // A version is shown in place of the workflow, with what its save changed marked.
+  // A version is shown in place of the workflow, with what its save changed.
+  const added = page.getByRole("region", { name: "What changed" }).getByRole("region", { name: "Added" });
   await versions.getByRole("button", { name: /Added Limit/ }).click();
   await expect(editor.versionBar).toBeVisible();
   await expect(page).toHaveURL(/\?version=\d+$/);
-  await expect(editor.operator("Limit")).toContainText("Added");
+  await expect(added).toContainText("Limit");
   await editor.versionBar.getByRole("button", { name: "The version before" }).click();
-  await expect(editor.operator("Text Input")).toContainText("Added");
-  await expect(editor.operator("Limit")).toBeHidden();
+  await expect(added).toContainText("Text Input");
+  await expect(editor.operation("Limit")).toBeHidden();
 
   // Restoring it is a change like any other: it is saved, and can be undone.
   await editor.versionBar.getByRole("button", { name: "Restore" }).click();
   await expect(editor.versionBar).toBeHidden();
-  await expect(editor.operator("Limit")).toBeHidden();
+  await expect(editor.operation("Limit")).toBeHidden();
   await editor.saved();
-  expect((await backend.workflowContent(workflow)).operators.map(operator => operator.operatorType)).toEqual([
-    "TextInput",
-  ]);
+  const restored = await backend.workflowContent(workflow);
+  expect(restored.operations.map(operation => operation.operatorType)).toEqual(["TextInput"]);
   await page.getByRole("status").filter({ hasText: "is restored" }).getByRole("button", { name: "Undo" }).click();
-  await expect(editor.operator("Limit")).toBeVisible();
+  await expect(editor.operation("Limit")).toBeVisible();
   await editor.saved();
-  expect((await backend.workflowContent(workflow)).links).toHaveLength(1);
+  expect((await backend.workflowContent(workflow)).reads).toHaveLength(1);
 });

@@ -29,19 +29,17 @@ class ProcessTupleOperator(UDFOperatorV2):
         yield tuple_
 `;
 
-test("user writes a Python UDF: the operators after it get its new column, and the result its values", async ({
+test("user writes a Python UDF: the operations after it get its new column, and the result its values", async ({
   editor,
   backend,
 }) => {
   const workflow = await backend.createWorkflow(backend.workflowName("python"));
   await editor.open(workflow);
-  await editor.addOperator("Text Input");
-  await (await editor.select("Text Input")).getByLabel("Text *").fill("ada\ngrace");
-  await editor.addOperator("Python UDF");
-  await editor.link("Text Input", "Python UDF");
+  const text = await editor.addOperation("Text Input");
+  await text.getByLabel("Text *").fill("ada\ngrace");
+  await editor.addOperation("Python UDF", { resultOf: "Text Input" });
 
   // The code is written in an editor of its own, and typed into like any text.
-  const udf = await editor.select("Python UDF");
   await editor.openCode("Python UDF");
   await editor.replaceCode("Python UDF", shouting);
   await editor.page.keyboard.type("# typed by hand");
@@ -50,15 +48,14 @@ test("user writes a Python UDF: the operators after it get its new column, and t
   await editor.closeCode("Python UDF");
 
   // The UDF says which column it adds.
+  const udf = await editor.openCard("Python UDF");
   const columns = udf.getByRole("list", { name: "Extra output column(s)" });
   await columns.locator("xpath=..").getByRole("button", { name: "Add" }).click();
   await columns.getByLabel("Attribute Name *").fill("shout");
   await editor.choose(columns.getByRole("combobox", { name: "Attribute Type *" }), "string");
 
-  // The operator after the UDF is offered the column the UDF adds, beside the one it was given.
-  await editor.addOperator("Filter");
-  await editor.link("Python UDF", "Filter");
-  const filter = await editor.select("Filter");
+  // The operation that reads the UDF's result is offered the column the UDF adds, beside the one it was given.
+  const filter = await editor.addOperation("Filter", { resultOf: "Python UDF" });
   await filter.getByRole("button", { name: "Add" }).click();
   const predicate = filter.getByRole("list", { name: "Predicates *" }).getByRole("listitem");
   const attribute = predicate.getByRole("combobox", { name: "Attribute *" });
@@ -70,17 +67,14 @@ test("user writes a Python UDF: the operators after it get its new column, and t
 
   await editor.execute();
 
-  await expect(editor.operator("Python UDF")).toContainText(/Completed2 → 2 rows/);
-  // One row is a row, and the state's line is the last of the card's text.
-  await expect(editor.operator("Filter")).toContainText(/Completed2 → 1 row$/);
+  await expect(editor.resultTile("Python UDF")).toContainText("2 rows");
   await editor.openResult("Filter", "1 row");
   await expect(editor.resultCell("ADA")).toBeVisible();
 
   // The code is saved with the workflow: it is there when the workflow is opened again.
   await editor.saved();
   await editor.page.reload();
-  await editor.showOperators();
-  await editor.select("Python UDF");
+  await editor.openCard("Python UDF");
   await editor.openCode("Python UDF");
   await expect(editor.codeText("Python UDF")).toContainText("# typed by hand");
 });

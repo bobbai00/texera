@@ -34,13 +34,11 @@ test("user pauses an execution, resumes it, and stops it before it ends", async 
   const { page, toolbar, executionState } = editor;
   const workflow = await backend.createWorkflow(backend.workflowName("pause"));
   await editor.open(workflow);
-  await editor.addOperator("Text Input");
+  const text = await editor.addOperation("Text Input");
   // Two hundred lines take the UDF far longer than the test.
   const lines = Array.from({ length: 200 }, (_, line) => `line ${line}`).join("\n");
-  await (await editor.select("Text Input")).getByLabel("Text *").fill(lines);
-  await editor.addOperator("Python UDF");
-  await editor.link("Text Input", "Python UDF");
-  await editor.select("Python UDF");
+  await text.getByLabel("Text *").fill(lines);
+  await editor.addOperation("Python UDF", { resultOf: "Text Input" });
   await editor.openCode("Python UDF");
   await editor.replaceCode("Python UDF", slow);
   await editor.closeCode("Python UDF");
@@ -59,8 +57,7 @@ test("user pauses an execution, resumes it, and stops it before it ends", async 
   await expect(toolbar.getByRole("button", { name: "Execute" })).toBeEnabled();
 
   // What the unit recorded of the execution says so too, and why, once the Dashboard Service has closed it.
-  await editor.openHistory();
-  await page.getByRole("tab", { name: "Executions" }).click();
+  await page.getByRole("tablist", { name: "Workspace" }).getByRole("tab", { name: "Executions" }).click();
   const execution = page.getByRole("list", { name: "Executions" }).getByRole("listitem").first();
   await expect(execution).toContainText(/Killed(: killed by the user)? · by texera/);
 });

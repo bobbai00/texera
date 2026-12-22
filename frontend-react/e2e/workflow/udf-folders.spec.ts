@@ -154,27 +154,28 @@ class GenerateOperator(UDFSourceOperator):
             yield {"host": socket.gethostname() + " read " + file.read().strip()}
 `;
 
-/** Puts lines of text, then a Python UDF with `code`, on the canvas, and returns the UDF's properties. */
+/** Puts lines of text, then a Python UDF that reads them with `code`, on the canvas, and gives the UDF's card, open. */
 async function addUdf(editor: WorkflowEditor, lines: string, code: string) {
-  await editor.addOperator("Text Input");
-  await (await editor.select("Text Input")).getByLabel("Text *").fill(lines);
-  await editor.addOperator("Python UDF");
-  await editor.link("Text Input", "Python UDF");
-  const udf = await editor.select("Python UDF");
+  const text = await editor.addOperation("Text Input");
+  await text.getByLabel("Text *").fill(lines);
+  await editor.addOperation("Python UDF", { resultOf: "Text Input" });
   await editor.openCode("Python UDF");
   await editor.replaceCode("Python UDF", code);
   await editor.closeCode("Python UDF");
-  return udf;
+  return editor.openCard("Python UDF");
 }
 
 /** A model with one version, "v1 - weights", of two files. */
-async function modelWithWeights(backend: Backend, task: string): Promise<{ model: Model; version: string }> {
+async function modelWithWeights(backend: Backend, task: string): Promise<Model> {
   const model = await backend.createModel(backend.datasetName(task));
   await backend.uploadModelFile(model, textFile("weights.txt", "0.25 0.5 0.25\n"));
   await backend.uploadModelFile(model, textFile("config.json", '{"classes": 3}\n'));
   await backend.createModelVersion(model, "weights");
-  return { model, version: `/model/${model.ownerEmail}/${model.name}/v1 - weights` };
+  return model;
 }
+
+/** Why an execution of a workflow that reads a version its user may not read is refused. */
+const mayNotRead = "which does not exist or which you may not read";
 
 /** The path of a dataset's first version, which was made with `description`. */
 function firstVersion(dataset: Dataset, description: string): string {
@@ -194,7 +195,7 @@ test.describe("the folders of the datasets and models a UDF reads", () => {
     await backend.uploadFile(dataset, textFile("labels.csv", "setosa,versicolor,virginica\n"));
     await backend.uploadFile(dataset, textFile("raw/notes.txt", "measured in 1936\n"));
     await backend.createVersion(dataset, "flowers");
-    const { model, version: weights } = await modelWithWeights(backend, "folders");
+    const model = await modelWithWeights(backend, "folders");
     // A dataset the user may read as well, which no parameter of the UDF names.
     const other = await backend.createDataset(backend.datasetName("elsewhere"));
     await backend.uploadFile(other, textFile("labels.csv", "not for this operator\n"));
@@ -214,26 +215,22 @@ test.describe("the folders of the datasets and models a UDF reads", () => {
     const workflow = await backend.createWorkflow(backend.workflowName("folders"));
     await editor.open(workflow);
     const udf = await addUdf(editor, questions.join("\n"), reading);
-
-    // The version of a dataset is picked from the user's datasets, and the version of a model is given by its path.
-    await udf.getByRole("button", { name: "data dataset" }).click();
-    const dialog = editor.page.getByRole("dialog", { name: "Choose a dataset version" });
-    await dialog.getByRole("searchbox", { name: "Search datasets" }).fill(dataset.name);
-    await dialog.getByRole("button", { name: dataset.name }).click();
-    await dialog.getByRole("button", { name: "Choose this version" }).click();
-    await expect(dialog).toBeHidden();
-    await expect(udf.getByRole("button", { name: "data dataset" })).toHaveAttribute(
-      "title",
-      firstVersion(dataset, "flowers")
-    );
-    await udf.getByRole("textbox", { name: "weights model" }).fill(weights);
     await udf.getByRole("textbox", { name: "file string" }).fill(`${firstVersion(dataset, "flowers")}/labels.csv`);
     await udf.getByRole("textbox", { name: "elsewhere string" }).fill(`${firstVersion(other, "other")}/labels.csv`);
+
+    // The version of the dataset and the version of the model are put on the workflow, and each is read into the
+    // parameter that takes it: the first into the one picked of the two, the second into the one left.
+    await editor.putVersion(dataset.name, "v1 - flowers");
+    await editor.read(`${dataset.name} v1 - flowers`, "Python UDF", { port: "data" });
+    await editor.putVersion(model.name, "v1 - weights", "Models");
+    await editor.read(`${model.name} v1 - weights`, "Python UDF");
+    const reads = (await editor.openCard("Python UDF")).getByRole("region", { name: "Reads" });
+    await expect(reads).toContainText(dataset.name);
+    await expect(reads).toContainText(model.name);
     await editor.keepResult("Python UDF");
 
     await editor.execute();
 
-    await expect(editor.operator("Python UDF")).toContainText(/Completed10 → 10 rows/);
     await editor.openResult("Python UDF", "10 rows");
     const answer = (question: string) => editor.result.getByRole("cell", { name: new RegExp(`^${question}: `) });
     // Each version is a folder of the unit's own folder of the file space, at its place there: its kind, the id of
@@ -263,25 +260,31 @@ test.describe("the folders of the datasets and models a UDF reads", () => {
 
   test("a person who may not read a model cannot run code that reads it, and loses its folder once it is taken back", async ({
     backend,
+    editor,
     readerEditor,
     playwright,
   }) => {
-    const { model, version: weights } = await modelWithWeights(backend, "shared-folder");
+    const model = await modelWithWeights(backend, "shared-folder");
     const asReader = await Backend.signIn(playwright.request, reader);
     // A warehouse for the reader's results, kept as the tests' own is, and a unit of the reader's own, which this
     // test ends: the folder is the unit's.
     await asReader.ensureWarehouse();
     const unit = await asReader.testUnit();
     try {
-      const workflow = await asReader.createWorkflow(asReader.workflowName("shared-folder"));
+      // A workflow of the owner's that reads the model, which the owner shares with the reader, but not the model.
+      const workflow = await backend.createWorkflow(backend.workflowName("shared-folder"));
+      await editor.open(workflow);
+      await addUdf(editor, "folder\ntext", readingWeights);
+      await editor.putVersion(model.name, "v1 - weights", "Models");
+      await editor.read(`${model.name} v1 - weights`, "Python UDF");
+      await editor.keepResult("Python UDF");
+      await editor.saved();
+      await backend.shareWorkflow(workflow, reader.email, "WRITE");
       await readerEditor.open(workflow);
-      const udf = await addUdf(readerEditor, "folder\ntext", readingWeights);
-      await udf.getByRole("textbox", { name: "weights model" }).fill(weights);
-      await readerEditor.keepResult("Python UDF");
 
       // The model is not the reader's to read: the execution is not created, and no unit is given the model.
       await readerEditor.execute("Failed");
-      await expect(readerEditor.execution).toContainText(`Model file ${weights} not found.`);
+      await expect(readerEditor.execution).toContainText(mayNotRead);
 
       // Once it is shared with them, the same workflow runs, and reads the model in the reader's unit.
       await backend.shareModel(model, reader.email, "READ");
@@ -301,7 +304,7 @@ test.describe("the folders of the datasets and models a UDF reads", () => {
       const probed = async (expected: "there" | "gone") => {
         attempt += 1;
         await (
-          await readerEditor.select("Python UDF")
+          await readerEditor.openCard("Python UDF")
         )
           .getByRole("textbox", { name: "attempt string" })
           .fill(String(attempt));
@@ -316,7 +319,7 @@ test.describe("the folders of the datasets and models a UDF reads", () => {
       await expect(() => probed("gone")).toPass({ timeout: 3 * 60_000, intervals: [5_000] });
       await readerEditor.open(workflow);
       await readerEditor.execute("Failed");
-      await expect(readerEditor.execution).toContainText(`Model file ${weights} not found.`);
+      await expect(readerEditor.execution).toContainText(mayNotRead);
     } finally {
       await asReader.terminateUnit(unit.cuid);
       await asReader.dispose();
@@ -331,28 +334,28 @@ test.describe("the folders of the datasets and models a UDF reads", () => {
       backend,
       page,
     }) => {
-      const { version: weights } = await modelWithWeights(backend, "node-folders");
+      const model = await modelWithWeights(backend, "node-folders");
       const unit = await backend.startUnitWithWorkers(backend.workflowName("node-folders"), 2);
       try {
         const workflow = await backend.createWorkflow(backend.workflowName("node-folders"));
         await editor.open(workflow);
-        await editor.addOperator("1-out Python UDF");
-        const source = await editor.select("1-out Python UDF");
+        await editor.addOperation("1-out Python UDF");
         await editor.openCode("1-out Python UDF");
         await editor.replaceCode("1-out Python UDF", readingOnEachNode);
         await editor.closeCode("1-out Python UDF");
-        await source.getByRole("textbox", { name: "weights model" }).fill(weights);
+        const source = await editor.openCard("1-out Python UDF");
         await source.getByLabel("Worker count *").fill("3");
         const columns = source.getByRole("list", { name: "Columns" });
         await columns.locator("xpath=..").getByRole("button", { name: "Add" }).click();
         await columns.getByLabel("Attribute Name *").fill("host");
         await editor.choose(columns.getByRole("combobox", { name: "Attribute Type *" }), "string");
+        await editor.putVersion(model.name, "v1 - weights", "Models");
+        await editor.read(`${model.name} v1 - weights`, "1-out Python UDF");
         await editor.keepResult("1-out Python UDF");
         await editor.choose(page.getByRole("combobox", { name: "Computing unit" }), unit.name);
 
         await editor.execute();
 
-        await expect(editor.operator("1-out Python UDF")).toContainText(/Completed.*3 rows/);
         await editor.openResult("1-out Python UDF", "3 rows");
         // Worker i runs on node i of the three: the main node and both worker nodes read the same file.
         for (const host of [

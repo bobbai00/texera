@@ -17,20 +17,22 @@
  * under the License.
  */
 
+import type { OperationNode, Read, WorkflowContent } from "../../src/lib/contract/gen/types.gen.ts";
 import { AgentChat } from "../support/apps/agent-chat.ts";
 import { ExternalResourcePage } from "../support/apps/external-resource.ts";
 import { WorkflowEditor } from "../support/apps/workflow-editor.ts";
-import { Backend, type Derivation, type Workflow, type WorkflowContent } from "../support/backend.ts";
+import { Backend, type Workflow } from "../support/backend.ts";
 import { expect, signedIn, test } from "../support/fixtures.ts";
 
 // A repository on GitHub turned into a workflow, through a real model, on the data of bin/texera-2-0/examples/
 // brain-imaging. Bob names brainglobe-utils to the agent in a new chat and asks for its summary of cells by brain
 // region on his spots, with the regions' volumes. The agent adds the repository as an external resource, pinned at its
-// commit, which its card in the chat shows, starts a workflow, and the page moves to it. Operators it made of the
-// repository's functions carry chips of where they came from: a chip opens the repository's page on that file, at
-// that commit. Back in the editor, Bob asks the agent about the operator that computes the densities, from the
-// canvas's menu, and the agent changes that operator, which keeps its chip, and an operator before it only when the
-// change needs it, never one after it.
+// commit, which its card in the chat shows, starts a workflow, and the page moves to it. The repository is on the
+// canvas at that commit, and each operation made of one of its functions reads the function from it: the operation's
+// card names the file and the function, and opens the repository's page on that file, at that commit. Back in the
+// editor, Bob asks the agent about the operation that computes the densities, from the canvas's menu, and the agent
+// changes that operation, which still reads its function, and an operation before it only when the change needs it,
+// never one after it.
 //
 // It needs the lab's demo, which examples/brain-imaging/load.py loads as bob, with the regions' volumes in
 // Brain-regions, a model to ask, ANTHROPIC_API_KEY, where the stack starts and where the tests run, and GitHub, which
@@ -55,27 +57,38 @@ const REQUEST =
   "Mouse-brain-spots, with the region volumes in Brain-regions.";
 const FEEDBACK = "Also give each side's density, taking half of the region's volume for each side.";
 
-type Operator = WorkflowContent["operators"][number];
+/** The reads of a workflow from the repository, an external resource on it: each into the code of an operation. */
+const fromRepository = (content: WorkflowContent): Read[] =>
+  content.reads.filter(read =>
+    content.externalResources.some(each => each.id === read.resource && each.name === repository)
+  );
 
-/** What an operator was made from of the repository's module, by the functions it names. */
-const fromModule = (operator: Operator): Derivation[] =>
-  (operator.derivedFrom ?? []).filter(each => each.name === repository && each.path === module);
+/** What an operation read of the repository's module: the functions its code was made of. */
+const fromModule = (content: WorkflowContent, operation: OperationNode): Read[] =>
+  fromRepository(content).filter(read => read.operation === operation.id && read.file === module);
 
-/** The name an operator goes by on the canvas: the one the agent gave it. */
-const nameOf = (operator: Operator) => operator.customDisplayName ?? operator.operatorType;
+/** What an operation's code was made of, whatever the reads that say so are called. */
+const madeOf = (content: WorkflowContent, operation: OperationNode) =>
+  fromModule(content, operation).map(({ resource, file, symbol }) => ({ resource, file, symbol }));
 
-/** The operators of a workflow that lead to one, through its links: those whose results reach it. */
-function before(id: string, content: WorkflowContent): Set<string> {
-  const previous = new Map<string, string[]>();
-  for (const link of content.links as { source: { operatorID: string }; target: { operatorID: string } }[]) {
-    previous.set(link.target.operatorID, [...(previous.get(link.target.operatorID) ?? []), link.source.operatorID]);
-  }
+/** The name an operation goes by on the canvas: the one the agent gave it. */
+const nameOf = (operation: OperationNode) => operation.name ?? operation.operatorType;
+
+/** The steps of a workflow's flow: from an operation to one that reads its result. */
+const steps = (content: WorkflowContent): [string, string][] =>
+  content.reads.flatMap(read => {
+    const result = content.results.find(each => each.id === read.resource);
+    return result ? [[result.operation, read.operation] as [string, string]] : [];
+  });
+
+/** Every operation reached from one, a step at a time, where `next` says where each step from an operation leads. */
+function reached(id: string, next: [string, string][]): Set<string> {
   const seen = new Set<string>();
   const visit = (at: string) => {
-    for (const each of previous.get(at) ?? []) {
-      if (!seen.has(each)) {
-        seen.add(each);
-        visit(each);
+    for (const [, to] of next.filter(([from]) => from === at)) {
+      if (!seen.has(to)) {
+        seen.add(to);
+        visit(to);
       }
     }
   };
@@ -83,30 +96,24 @@ function before(id: string, content: WorkflowContent): Set<string> {
   return seen;
 }
 
+/** The operations of a workflow that lead to one: those whose results reach it. */
+const before = (id: string, content: WorkflowContent): Set<string> =>
+  reached(
+    id,
+    steps(content).map(([from, to]) => [to, from])
+  );
+
 /**
- * Of some operators of a workflow, the one furthest along the flow: none of the others is after it. A function of the
- * repository may be built of several operators, such as a join that brings in what it reads and the step that computes
- * from it, and what it gives is the last one's.
+ * Of some operations of a workflow, the one furthest along the flow: none of the others is after it. A function of the
+ * repository may be built of several operations, such as a join that brings in what it reads and the step that
+ * computes from it, and what it gives is the last one's.
  */
-function lastOf(operators: Operator[], content: WorkflowContent): Operator | undefined {
-  const next = new Map<string, string[]>();
-  for (const link of content.links as { source: { operatorID: string }; target: { operatorID: string } }[]) {
-    next.set(link.source.operatorID, [...(next.get(link.source.operatorID) ?? []), link.target.operatorID]);
-  }
-  const after = (id: string, seen = new Set<string>()): Set<string> => {
-    for (const each of next.get(id) ?? []) {
-      if (!seen.has(each)) {
-        seen.add(each);
-        after(each, seen);
-      }
-    }
-    return seen;
-  };
-  const ids = new Set(operators.map(operator => operator.operatorID));
-  return operators.find(operator => ![...after(operator.operatorID)].some(id => ids.has(id)));
+function lastOf(operations: OperationNode[], content: WorkflowContent): OperationNode | undefined {
+  const ids = new Set(operations.map(operation => operation.id));
+  return operations.find(operation => ![...reached(operation.id, steps(content))].some(id => ids.has(id)));
 }
 
-test("a repository turned into a workflow: the agent adds it, operators made of its functions say so on the canvas, feedback on one changes that one and what feeds it, and the lineage page draws it all", async ({
+test("a repository turned into a workflow: the agent adds it, operations made of its functions read them from it on the canvas, feedback on one changes that one and what feeds it, and the lineage page draws it all", async ({
   browser,
   playwright,
   baseURL,
@@ -143,7 +150,7 @@ test("a repository turned into a workflow: the agent adds it, operators made of 
     // The agent adds the repository, starts the workflow, and the page moves to it, the chat with it on the right of the
     // canvas. Its answer gives the repository as a card, which links to the repository's page.
     await expect(page).toHaveURL(/\/workflows\/\d+\?chat=/, { timeout: 600_000 });
-    await editor.showOperators();
+    await expect(editor.canvas).toBeVisible();
     workflow = await asBob.workflow(Number(/workflows\/(\d+)/.exec(page.url())![1]));
     await chat.answered();
     await chat.answerQuestion(/unit/i);
@@ -156,45 +163,46 @@ test("a repository turned into a workflow: the agent adds it, operators made of 
       new RegExp(`/external-resources/${utils!.rid}$`)
     );
 
-    // At least two of its operators were made of different functions of the module, and each says so above its card.
+    // At least two of its operations were made of different functions of the module: each reads its function from the
+    // repository, which is on the workflow at the commit Texera refers to it at.
     const built = await asBob.workflowContent(workflow);
-    const derived = built.operators.filter(operator => fromModule(operator).length > 0);
-    const functions = new Set(derived.flatMap(operator => fromModule(operator).map(each => each.symbol)));
+    const derived = built.operations.filter(operation => fromModule(built, operation).length > 0);
+    const functions = new Set(derived.flatMap(operation => fromModule(built, operation).map(read => read.symbol)));
     expect(derived.length).toBeGreaterThanOrEqual(2);
     expect(functions.size).toBeGreaterThanOrEqual(2);
-    for (const derivation of derived.flatMap(fromModule)) {
-      expect(derivation.rid).toBe(utils!.rid);
-      expect(derivation.revision).toBe(utils!.revision);
+    for (const read of fromRepository(built)) {
+      const node = built.externalResources.find(each => each.id === read.resource);
+      expect([node?.rid, node?.revision]).toEqual([utils!.rid, utils!.revision]);
     }
+    // The canvas draws the repository at that commit, and a line from it to each operation that reads it.
     await editor.showAll();
-    const chips = editor.madeFrom(repository);
-    await expect(chips.first()).toBeVisible({ timeout: 30_000 });
-    expect(await chips.count()).toBeGreaterThanOrEqual(2);
-    const said = await chips.allInnerTexts();
-    expect(new Set(said.map(text => text.replace(/\s+/g, " ").trim())).size).toBeGreaterThanOrEqual(2);
-    for (const title of await chips.evaluateAll(links => links.map(link => link.getAttribute("title") ?? ""))) {
-      if (title.startsWith(module)) expect(title).toContain(utils!.revision);
-    }
+    await expect(editor.canvas.getByTitle(`${repository}, at commit ${utils!.revision}`)).toBeVisible();
+    const repositoryLines = editor.canvas.getByLabel(new RegExp(` reads ${repository}$`));
+    await expect(repositoryLines).toHaveCount(fromRepository(built).length);
 
-    // A chip opens the repository's page on the file, at the commit Texera refers to it at, scrolled to the function.
+    // The card of the operation made of calculate_densities names the file and the function it read, which open the
+    // repository's page on the file, at the commit Texera refers to it at, scrolled to the function.
     const densities = lastOf(
-      derived.filter(operator => fromModule(operator).some(each => each.symbol === "calculate_densities")),
+      derived.filter(operation => fromModule(built, operation).some(read => read.symbol === "calculate_densities")),
       built
     );
-    expect(densities, "an operator made of calculate_densities").toBeDefined();
-    const densitiesChip = chips.filter({ hasText: "calculate_densities" }).first();
-    await densitiesChip.click();
+    expect(densities, "an operation made of calculate_densities").toBeDefined();
+    const name = nameOf(densities!);
+    const densitiesFile = (await editor.openCard(name))
+      .getByRole("region", { name: "Reads" })
+      .getByRole("link", { name: "analysis.py · calculate_densities" });
+    await expect(densitiesFile).toHaveAttribute("title", module);
+    await densitiesFile.click();
     await expect(page).toHaveURL(
       new RegExp(`/external-resources/${utils!.rid}\\?file=${encodeURIComponent(module)}&symbol=calculate_densities$`)
     );
     await expect(resourcePage.code("analysis.py")).toContainText("def calculate_densities", { timeout: 30_000 });
     await expect(resourcePage.commit(utils!.revision)).toHaveText(utils!.revision.slice(0, 7));
 
-    // Back in the editor, he asks the agent about that operator, from the canvas's menu on it, which puts it with his
+    // Back in the editor, he asks the agent about that operation, from the canvas's menu on it, which puts it with his
     // next message.
     await page.goBack();
-    await editor.showOperators();
-    const name = nameOf(densities!);
+    await expect(editor.canvas).toBeVisible();
     await editor.askAgentAbout(name);
     await expect(chat.about(name)).toBeVisible();
     await expect(chat.box).toBeFocused();
@@ -203,30 +211,29 @@ test("a repository turned into a workflow: the agent adds it, operators made of 
     await chat.answered();
     await chat.answerQuestion(/unit/i);
 
-    // That operator's settings changed, its code or its formulas, whichever it has, and it still says what it was made
-    // from, on the canvas too.
+    // That operation's settings changed, its code or its formulas, whichever it has, and it still reads the functions it
+    // was made of.
     const after = await asBob.workflowContent(workflow);
-    const now = after.operators.find(operator => operator.operatorID === densities!.operatorID);
-    expect(now, "the operator that was asked about is still there").toBeDefined();
-    expect(now!.operatorProperties, `${name} changed`).not.toEqual(densities!.operatorProperties);
-    expect(fromModule(now!)).toEqual(fromModule(densities!));
-    // Any other operator that changed feeds that one, and changed only to give it what it needs: nothing after it, or
+    const now = after.operations.find(operation => operation.id === densities!.id);
+    expect(now, "the operation that was asked about is still there").toBeDefined();
+    expect(now!.settings, `${name} changed`).not.toEqual(densities!.settings);
+    expect(madeOf(after, now!)).toEqual(madeOf(built, densities!));
+    // Any other operation that changed feeds that one, and changed only to give it what it needs: nothing after it, or
     // off the way to it, changed.
-    const feeding = before(densities!.operatorID, after);
-    for (const was of built.operators.filter(operator => operator.operatorID !== densities!.operatorID)) {
-      const is = after.operators.find(operator => operator.operatorID === was.operatorID);
-      if (JSON.stringify(is?.operatorProperties) === JSON.stringify(was.operatorProperties)) continue;
+    const feeding = before(densities!.id, after);
+    for (const was of built.operations.filter(operation => operation.id !== densities!.id)) {
+      const is = after.operations.find(operation => operation.id === was.id);
+      if (JSON.stringify(is?.settings) === JSON.stringify(was.settings)) continue;
       expect(
-        feeding.has(was.operatorID),
-        `${nameOf(was)}, which does not feed ${name}, changed: ${JSON.stringify(was.operatorProperties)} -> ${JSON.stringify(is?.operatorProperties)}`
+        feeding.has(was.id),
+        `${nameOf(was)}, which does not feed ${name}, changed: ${JSON.stringify(was.settings)} -> ${JSON.stringify(is?.settings)}`
       ).toBe(true);
     }
-    // The canvas draws a chip for each function an operator was made from: as many of calculate_densities as the
-    // workflow has, the asked operator's among them. A join that brings in what the function reads may have one too.
-    const madeOfDensities = after.operators.flatMap(fromModule).filter(each => each.symbol === "calculate_densities");
+    // The canvas still draws a line from the repository to each operation that reads it, the asked one among them.
     await editor.showAll();
-    await expect(editor.madeFrom(repository).filter({ hasText: "calculate_densities" })).toHaveCount(
-      madeOfDensities.length
+    await expect(repositoryLines).toHaveCount(fromRepository(after).length);
+    await expect(editor.canvas.getByLabel(`${name} reads ${repository}`, { exact: true })).toHaveCount(
+      fromRepository(after).filter(read => read.operation === now!.id).length
     );
 
     // The workflow's lineage, from the editor's toolbar: the repository it was made from, with the functions, the data

@@ -55,11 +55,11 @@ test.describe("a computing unit of several nodes", () => {
 
       const workflow = await backend.createWorkflow(backend.workflowName("nodes"));
       await editor.open(workflow);
-      await editor.addOperator("1-out Python UDF");
-      const source = await editor.select("1-out Python UDF");
+      await editor.addOperation("1-out Python UDF");
       await editor.openCode("1-out Python UDF");
       await editor.replaceCode("1-out Python UDF", hosts);
       await editor.closeCode("1-out Python UDF");
+      const source = await editor.openCard("1-out Python UDF");
       await source.getByLabel("Worker count *").fill("3");
       const columns = source.getByRole("list", { name: "Columns" });
       await columns.locator("xpath=..").getByRole("button", { name: "Add" }).click();
@@ -70,7 +70,6 @@ test.describe("a computing unit of several nodes", () => {
 
       await editor.execute();
 
-      await expect(editor.operator("1-out Python UDF")).toContainText(/Completed.*3 rows/);
       await editor.openResult("1-out Python UDF", "3 rows");
       // Worker i runs on node i of the three, in the order the cluster lists them: one on each.
       for (const host of [

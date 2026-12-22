@@ -39,17 +39,15 @@ test("user declares a parameter of a Python UDF, gives it a value, and the engin
 }) => {
   const workflow = await backend.createWorkflow(backend.workflowName("parameters"));
   await editor.open(workflow);
-  await editor.addOperator("Text Input");
-  await (await editor.select("Text Input")).getByLabel("Text *").fill("ada\ngrace");
-  await editor.addOperator("Python UDF");
-  await editor.link("Text Input", "Python UDF");
-  await editor.select("Python UDF");
+  const text = await editor.addOperation("Text Input");
+  await text.getByLabel("Text *").fill("ada\ngrace");
+  await editor.addOperation("Python UDF", { resultOf: "Text Input" });
   await editor.openCode("Python UDF");
   await editor.replaceCode("Python UDF", greeting);
   await editor.closeCode("Python UDF");
 
   // Declaring the parameter writes it into the code's open().
-  const udf = editor.properties("Python UDF");
+  const udf = await editor.openCard("Python UDF");
   await udf.getByRole("button", { name: "Add a parameter" }).click();
   const form = udf.getByRole("form", { name: "New parameter" });
   await form.getByRole("textbox", { name: "Name" }).fill("greeting");
@@ -64,11 +62,11 @@ test("user declares a parameter of a Python UDF, gives it a value, and the engin
   await expect(editor.resultCell("hello grace")).toBeVisible();
   await editor.saved();
   const saved = await backend.workflowContent(workflow);
-  const operator = saved.operators.find(each => each.operatorType === "PythonUDFV2")!;
-  expect(operator.operatorProperties.code).toContain(
+  const operation = saved.operations.find(each => each.operatorType === "PythonUDFV2")!;
+  expect(operation.settings.code).toContain(
     'self.greeting = self.UiParameter(name="greeting", type=AttributeType.STRING).value'
   );
-  expect(operator.operatorProperties.uiParameters).toEqual([
+  expect(operation.settings.uiParameters).toEqual([
     { attribute: { attributeName: "greeting", attributeType: "string" }, value: "hello" },
   ]);
 });

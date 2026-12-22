@@ -20,46 +20,41 @@
 import { textFile } from "../support/backend.ts";
 import { expect, test } from "../support/fixtures.ts";
 
-test("user picks a file of a dataset for an operator to read, and executes it", async ({ editor, backend }) => {
+test("user puts a version of a dataset on a workflow, has an operation read one of its files, and executes it", async ({
+  editor,
+  backend,
+}) => {
   const dataset = await backend.createDataset(backend.datasetName("scan"));
   await backend.uploadFile(dataset, textFile("flowers.csv", "species,sepal_length\nsetosa,5.1\nvirginica,6.3\n"));
+  await backend.uploadFile(dataset, textFile("trees.csv", "species,height\noak,20\n"));
   await backend.createVersion(dataset, "flowers");
   const workflow = await backend.createWorkflow(backend.workflowName("scan"));
   await editor.open(workflow);
-  await editor.addOperator("CSV File Scan");
-  const scan = await editor.select("CSV File Scan");
 
-  // The file is not typed: it is picked from the user's datasets, the newest version first.
-  await scan.getByRole("button", { name: "File *" }).click();
-  const dialog = editor.page.getByRole("dialog", { name: "Choose a file" });
-  await dialog.getByRole("searchbox", { name: "Search datasets" }).fill(dataset.name);
-  await dialog.getByRole("button", { name: dataset.name }).click();
-  await dialog.getByRole("button", { name: "flowers.csv" }).click();
-  await expect(dialog).toBeHidden();
-  // The field shows the file by its name, under its dataset and version.
-  const path = `/dataset/${dataset.ownerEmail}/${dataset.name}/v1 - flowers/flowers.csv`;
-  const file = scan.getByRole("button", { name: "File *" });
-  await expect(file).toHaveText(`flowers.csv${dataset.name} · v1 - flowers`);
-  await expect(file).toHaveAttribute("title", path);
-  // Above the card, a chip names the version the operator reads, and opens to the dataset, at that version.
-  const chip = editor.resourceChip(dataset.name, "v1 - flowers");
-  await expect(chip).toHaveAttribute("title", path);
-  await chip.click();
+  // The version is picked from the user's datasets, and stands on the canvas, where it opens what the catalog says of
+  // it, with a link to the dataset at that version.
+  await editor.putVersion(dataset.name, "v1 - flowers");
+  await editor.showAll();
+  await editor.version(dataset.name, "v1 - flowers").click();
   const about = editor.page.getByRole("dialog", { name: dataset.name });
   await expect(about.getByRole("link", { name: "Open" })).toHaveAttribute(
     "href",
-    new RegExp(`/datasets/${dataset.did}\\?version=\\d+&file=flowers\\.csv$`)
+    new RegExp(`/datasets/${dataset.did}\\?version=\\d+$`)
   );
   await editor.page.keyboard.press("Escape");
   await expect(about).toBeHidden();
 
-  // The operator after it is offered the columns of the file.
-  await editor.addOperator("Limit");
-  await editor.link("CSV File Scan", "Limit");
-  await (await editor.select("Limit")).getByLabel("Limit *").fill("1");
-  await editor.addOperator("Projection");
-  await editor.link("Limit", "Projection");
-  const projection = await editor.select("Projection");
+  // An operation reads one of its files, chosen where the operation is added, and its card says which.
+  const scan = await editor.addOperation("CSV File Scan", {
+    version: `${dataset.name} v1 - flowers`,
+    file: "flowers.csv",
+  });
+  await expect(scan.getByRole("region", { name: "Reads" })).toContainText("flowers.csv");
+
+  // The operation after it is offered the columns of the file.
+  const limit = await editor.addOperation("Limit", { resultOf: "CSV File Scan" });
+  await limit.getByLabel("Limit *").fill("1");
+  const projection = await editor.addOperation("Projection", { resultOf: "Limit" });
   await projection.getByRole("button", { name: "Add" }).click();
   const attribute = projection.getByRole("list", { name: "Attributes" }).getByRole("combobox", { name: "Attribute *" });
   await expect.poll(() => editor.options(attribute)).toEqual(["species", "sepal_length"]);
@@ -68,13 +63,21 @@ test("user picks a file of a dataset for an operator to read, and executes it", 
 
   await editor.execute();
 
-  await expect(editor.operator("CSV File Scan")).toContainText(/Completed2 rows/);
+  await expect(editor.resultTile("CSV File Scan")).toContainText("2 rows");
   await editor.openResult("Projection", "1 row");
   await expect(editor.resultCell("setosa")).toBeVisible();
   await expect(editor.resultCell("virginica")).toBeHidden();
 
-  // Opening the picker again shows the dataset and the version that are chosen.
-  await (await editor.select("CSV File Scan")).getByRole("button", { name: "File *" }).click();
-  await expect(dialog.getByRole("heading", { name: dataset.name })).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "flowers.csv" })).toBeVisible();
+  // The scan reads the file from the version on the workflow.
+  await editor.saved();
+  const saved = await backend.workflowContent(workflow);
+  const scanned = saved.operations.find(operation => operation.operatorType === "CSVFileScan");
+  expect(saved.reads).toContainEqual(
+    expect.objectContaining({
+      resource: saved.versions[0]?.id,
+      operation: scanned?.id,
+      port: "setting:fileName",
+      file: "flowers.csv",
+    })
+  );
 });

@@ -34,8 +34,9 @@ test("user opens a workflow again later, and finds their last execution with its
   test.setTimeout(240_000);
   const workflow = await backend.createWorkflow(backend.workflowName("last-execution"));
   await editor.open(workflow);
-  await editor.addOperator("Text Input");
-  await (await editor.select("Text Input")).getByLabel("Text *").fill("ada\ngrace");
+  const text = await editor.addOperation("Text Input");
+  await text.getByLabel("Text *").fill("ada\ngrace");
+  await editor.keepResult("Text Input");
   await editor.saved();
   await editor.execute();
   await editor.openResult("Text Input", "2 rows");
@@ -49,9 +50,9 @@ test("user opens a workflow again later, and finds their last execution with its
   await page.waitForTimeout(unitLetsGoMs);
   await editor.open(workflow);
 
-  // The execution is shown as the services recorded it: how it ended, what its operator did, and what it kept.
+  // The execution is shown as the services recorded it: how it ended, and what it kept.
   await expect(editor.executionState).toHaveText("Completed", { timeout: 20_000 });
-  await expect(editor.operator("Text Input")).toContainText(/Completed2 rows/);
+  await expect(editor.keptResult("Text Input", "2 rows")).toBeVisible();
   await editor.openResult("Text Input", "2 rows");
   await expect(fromTheRecord).toBeVisible();
   await expect(editor.resultCell("ada")).toBeVisible();

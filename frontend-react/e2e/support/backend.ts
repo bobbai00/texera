@@ -18,6 +18,7 @@
  */
 
 import type { APIRequest, APIRequestContext } from "@playwright/test";
+import type { WorkflowContent } from "../../src/lib/contract/gen/types.gen.ts";
 
 /** The front of the test backend (e2e/stack/): it serves the API, and this app at /alpha/. */
 export const gateway = process.env.E2E_GATEWAY ?? "http://127.0.0.1:18080";
@@ -129,7 +130,6 @@ export interface ExternalResource {
   createdIn?: { rid: number; name: string };
 }
 
-/** Who a resource is shared with, as the catalog says it for every kind (GET /api/v1/{kind}/{rid}/access). */
 /** An environment of the catalog, with what the tests read of its newest version. */
 export interface Environment {
   rid: number;
@@ -137,6 +137,7 @@ export interface Environment {
   latest: { vno: number; requirements: string[] };
 }
 
+/** Who a resource is shared with, as the catalog says it for every kind (GET /api/v1/{kind}/{rid}/access). */
 export interface ResourceAccess {
   owner: { uid: number; name: string; email?: string };
   /** The people it is shared with itself. Its owner is not one, nor is whoever has it through a chat. */
@@ -145,28 +146,6 @@ export interface ResourceAccess {
   follows?: { rid: number; kind: string; name: string }[];
   /** For something a chat made: that chat. */
   through?: { rid: number; name: string };
-}
-
-/** What an operator was made from: a file of an external resource at a commit, and the function in it. */
-export interface Derivation {
-  rid: number;
-  name: string;
-  revision: string;
-  path: string;
-  symbol?: string;
-}
-
-/** The parts of a saved workflow that the tests check. */
-export interface WorkflowContent {
-  operators: {
-    operatorID: string;
-    operatorType: string;
-    customDisplayName?: string;
-    operatorProperties: Record<string, unknown>;
-    derivedFrom?: Derivation[];
-  }[];
-  links: unknown[];
-  commentBoxes: { commentBoxID: string; comments: { content: string; creatorName: string }[] }[];
 }
 
 /**
@@ -312,11 +291,13 @@ export class Backend {
    * chat, as its agent does. It goes into no project otherwise.
    */
   async createWorkflow(name: string, { project, chat }: { project?: number; chat?: number } = {}): Promise<Workflow> {
-    const content = {
-      operators: [],
-      operatorPositions: {},
-      links: [],
-      commentBoxes: [],
+    const content: WorkflowContent = {
+      versions: [],
+      externalResources: [],
+      results: [],
+      operations: [],
+      reads: [],
+      notes: [],
       settings: { dataTransferBatchSize: 400 },
     };
     const headers = {
@@ -352,12 +333,6 @@ export class Backend {
   async workflowContent({ wid }: Workflow): Promise<WorkflowContent> {
     const response = await this.api.get(`/api/workflow/${wid}`);
     return JSON.parse(((await response.json()) as { content: string }).content) as WorkflowContent;
-  }
-
-  /** The Jupyter notebook a workflow was made of, if it was, and which of its cells each operator came from. */
-  async notebookOf({ wid }: Workflow): Promise<{ exists: boolean; notebook?: unknown; mapping?: unknown }> {
-    const response = await this.api.post("/api/notebook-migration/fetch-notebook-and-mapping", { data: { wid } });
-    return (await response.json()) as { exists: boolean; notebook?: unknown; mapping?: unknown };
   }
 
   /**
@@ -633,6 +608,18 @@ export class Backend {
     const response = await this.api.get(`/api/${kind}/list`);
     const listed = (await response.json()) as Record<string, { name: string } | undefined>[];
     return listed.some(each => each[kind]?.name === name);
+  }
+
+  /**
+   * The name of the dataset or the model of that id, which a version on a workflow names it by, if this user may read
+   * it: their own, or one shared with them.
+   */
+  async nameOf(kind: "dataset" | "model", id: number): Promise<string | undefined> {
+    const response = await this.api.get(`/api/${kind}/list`);
+    if (kind === "dataset") {
+      return ((await response.json()) as DashboardDataset[]).find(({ dataset }) => dataset.did === id)?.dataset.name;
+    }
+    return ((await response.json()) as DashboardModel[]).find(({ model }) => model.mid === id)?.model.name;
   }
 
   /** A dataset of that name that this user may read, their own or one shared with them, if there is one. */

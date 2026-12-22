@@ -25,14 +25,15 @@ import { AgentChat } from "../support/apps/agent-chat.ts";
 import { WorkflowEditor } from "../support/apps/workflow-editor.ts";
 import { Backend } from "../support/backend.ts";
 import { expect, signedIn, test } from "../support/fixtures.ts";
+import { operationNames, resultReads, versionReadBy } from "../support/workflow-content.ts";
 
 // The demo of bin/texera-2-0/examples/diabetes, in the workflow editor, through a real model and in two browsers.
 // A research team keeps its data and its models in Texera. Alice opens a workflow and asks the agent what models
 // there are for screening people for diabetes, and what data she could use one on. She picks one of each from the
-// agent's cards and has it build the workflow that applies the model to the data: each operator arrives on her canvas
-// as the agent adds it, with the dataset and the model it reads above it, and the execution's results under it. Bob,
-// who is on the workflow, has it open too, and sees nothing of her chat until she shares the chat with him from its
-// panel: then he finds it as she left it, asks the agent about the result, and adds an operator that she sees arrive.
+// agent's cards and has it build the workflow that applies the model to the data: each operation arrives on her
+// canvas as the agent adds it, with the versions of the dataset and of the model it reads, and its results. Bob, who
+// is on the workflow, has it open too, and sees nothing of her chat until she shares the chat with him from its
+// panel: then he finds it as she left it, asks the agent about the result, and adds an operation that she sees arrive.
 //
 // It needs the team's data, which examples/diabetes/load.py loads as alice with bob on the team, and a model to ask:
 // ANTHROPIC_API_KEY, where the stack starts and where the tests run.
@@ -127,7 +128,8 @@ test("the demo: the agent finds the team's models and data, builds and executes 
     // Alice opens the workflow: an empty canvas, and the agent beside it.
     await hers.editor.open(workflow);
     await expect(hers.chat.panel).toBeVisible();
-    await expect(hers.editor.canvas.getByRole("group")).toHaveCount(0);
+    // What the empty canvas says is drawn over it, not in it.
+    await expect(hers.page.getByText(/^Nothing is on this workflow yet/)).toBeVisible();
 
     // She asks what models there are: the agent recommends the one that fits, as a card.
     await hers.chat.ask(MODELS);
@@ -158,19 +160,22 @@ test("the demo: the agent finds the team's models and data, builds and executes 
     await hers.chat.answered();
     await hers.chat.answerQuestion(/unit/i);
 
-    // The workflow is on her canvas as the agent built it, with what each scan reads above it.
+    // The workflow is on her canvas as the agent built it: the scans read a version of the dataset and one of the
+    // model, and what the code makes of both is read on.
     const built = await team.workflowContent(workflow);
-    const fileOf = (type: string) =>
-      built.operators.find(operator => operator.operatorType === type)?.operatorProperties.fileName;
-    expect(fileOf("CSVFileScan")).toEqual(expect.stringContaining(`/dataset/${alice.email}/${dataset}/`));
-    expect(fileOf("FileScan")).toEqual(expect.stringContaining(`/model/${alice.email}/${model}/`));
-    expect(built.operators.map(operator => operator.operatorType)).toContain("DualInputPortsPythonUDFV2");
-    expect(built.links.length).toBeGreaterThanOrEqual(3);
-    // Each operator is on the canvas under the name the agent gave it.
-    const names = built.operators.map(operator => operator.customDisplayName ?? operator.operatorType);
-    for (const name of names) await expect(hers.editor.operator(name).first()).toBeVisible();
-    await expect(hers.editor.canvas.getByRole("button", { name: new RegExp(`^${dataset} v1`) })).toBeVisible();
-    await expect(hers.editor.canvas.getByRole("button", { name: new RegExp(`^${model} v1`) })).toBeVisible();
+    const readBy = async (type: string, kind: "dataset" | "model") => {
+      const version = versionReadBy(built, type);
+      return version && team.nameOf(kind, version.rid);
+    };
+    expect(await readBy("CSVFileScan", "dataset")).toBe(dataset);
+    expect(await readBy("FileScan", "model")).toBe(model);
+    expect(built.operations.map(operation => operation.operatorType)).toContain("DualInputPortsPythonUDFV2");
+    expect(resultReads(built)).toBeGreaterThanOrEqual(3);
+    // Each operation is on the canvas under the name the agent gave it, and so is each version read.
+    const names = operationNames(built);
+    for (const name of names) await expect(hers.editor.operation(name).first()).toBeVisible();
+    await expect(hers.editor.canvas.getByTitle(new RegExp(`^${dataset} · v1`))).toBeVisible();
+    await expect(hers.editor.canvas.getByTitle(new RegExp(`^${model} · v1`))).toBeVisible();
     // The last execution is the agent's, on the unit her page executes on too.
     await expect(hers.editor.executionState).toHaveText("Completed");
     // It answers from what the execution found: people counted.
@@ -192,7 +197,7 @@ test("the demo: the agent finds the team's models and data, builds and executes 
     await expect(his.chat.messages.first()).toHaveAccessibleName(`${alice.name} said`, { timeout: 30_000 });
     await expect(his.chat.messages.filter({ hasText: BUILD })).toBeVisible();
     await expect(his.chat.card("Model", model)).toBeVisible();
-    for (const name of names) await expect(his.editor.operator(name).first()).toBeVisible();
+    for (const name of names) await expect(his.editor.operation(name).first()).toBeVisible();
     await expect(his.editor.alsoEditing.getByRole("button", { name: `Follow ${alice.name}` })).toBeVisible();
     await expect(hers.editor.alsoEditing.getByRole("button", { name: `Follow ${bob.name}` })).toBeVisible();
 
@@ -211,13 +216,15 @@ test("the demo: the agent finds the team's models and data, builds and executes 
     expect(words).not.toBe("");
     await expect(hers.chat.answers.last()).toContainText(words, { timeout: 30_000 });
 
-    // He adds an operator: it arrives on her canvas, and the workflow that is saved has it.
-    await his.editor.addOperator("Limit");
-    await expect(hers.editor.operator("Limit")).toBeVisible({ timeout: 30_000 });
+    // He adds an operation: it arrives on her canvas, and the workflow that is saved has it.
+    await his.editor.addOperation("Limit");
+    await expect(hers.editor.operation("Limit")).toBeVisible({ timeout: 30_000 });
     await his.editor.saved();
-    expect((await team.workflowContent(workflow)).operators.map(operator => operator.operatorType)).toContain("Limit");
+    expect((await team.workflowContent(workflow)).operations.map(operation => operation.operatorType)).toContain(
+      "Limit"
+    );
 
-    // Each save of the room is a version of the workflow: his operator is the newest, over the agent's.
+    // Each save of the room is a version of the workflow: his operation is the newest, over the agent's.
     const versions = await hers.editor.openHistory();
     await expect(versions.getByRole("button").first()).toContainText("Added Limit");
     expect(await versions.getByRole("button").count()).toBeGreaterThan(2);
@@ -259,11 +266,14 @@ test("the demo, with a file: the agent reads a file brought to the chat, applies
     await hers.chat.ask(CHECK);
     // Where it runs is hers to say, and a model that stops at its recommendation is told to go on.
     await hers.chat.answerQuestion(/unit/i);
+    // The names of the dataset and of the model whose versions the scans read, once the agent has added them.
     const scans = async () => {
       const content = await asAlice.workflowContent(workflow);
-      const fileOf = (type: string) =>
-        content.operators.find(operator => operator.operatorType === type)?.operatorProperties.fileName;
-      return { data: fileOf("CSVFileScan"), model: fileOf("FileScan") };
+      const [data, weights] = [versionReadBy(content, "CSVFileScan"), versionReadBy(content, "FileScan")];
+      return {
+        data: data && (await asAlice.nameOf("dataset", data.rid)),
+        model: weights && (await asAlice.nameOf("model", weights.rid)),
+      };
     };
     if ((await scans()).model === undefined) {
       await hers.chat.ask("Go ahead and apply it to this file.");
@@ -272,8 +282,8 @@ test("the demo, with a file: the agent reads a file brought to the chat, applies
 
     // It picked the team's model for women's routine measurements, and ran it on the file she brought.
     await expect(hers.chat.panel).toContainText(/onset.?risk/i);
-    expect((await scans()).data).toEqual(expect.stringContaining(`/dataset/${alice.email}/screening_cohort-`));
-    expect((await scans()).model).toEqual(expect.stringContaining(`/model/${alice.email}/${fitting}/`));
+    expect((await scans()).data).toMatch(/^screening_cohort-/);
+    expect((await scans()).model).toBe(fitting);
     await expect(hers.editor.executionState).toHaveText("Completed");
     await expect(hers.chat.answers.last()).toContainText(/\d/);
 
@@ -282,13 +292,13 @@ test("the demo, with a file: the agent reads a file brought to the chat, applies
     await expect(hers.chat.answers.last()).toContainText(/PMID|PubMed/i);
     await expect(await hers.chat.steps()).toContainText("Searched PubMed");
 
-    // The file is kept as a dataset under the name she gives, and the workflow reads it by that name from then on.
+    // The file is kept as a dataset under the name she gives, and the workflow reads it by that name from then on: it
+    // is the same dataset, renamed, which the canvas names anew once the page is opened again.
     await hers.chat.ask(KEEP);
     await expect.poll(() => asAlice.has("dataset", kept), { timeout: 30_000 }).toBe(true);
-    await expect
-      .poll(async () => (await scans()).data, { timeout: 30_000 })
-      .toEqual(expect.stringContaining(`/dataset/${alice.email}/${kept}/`));
-    await expect(hers.editor.canvas.getByRole("button", { name: new RegExp(`^${kept} v1`) })).toBeVisible();
+    await expect.poll(async () => (await scans()).data, { timeout: 30_000 }).toBe(kept);
+    await hers.editor.open(workflow);
+    await expect(hers.editor.canvas.getByTitle(new RegExp(`^${kept} · v1`))).toBeVisible();
   } finally {
     await hers.context.close();
     await asAlice.deleteChats(workflow);

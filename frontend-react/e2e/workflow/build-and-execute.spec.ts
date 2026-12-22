@@ -19,7 +19,7 @@
 
 import { expect, test } from "../support/fixtures.ts";
 
-test("user builds a workflow, is offered each operator's input columns, and executes it", async ({
+test("user builds a workflow, is offered each operation's input columns, and executes it", async ({
   editor,
   backend,
 }) => {
@@ -27,17 +27,15 @@ test("user builds a workflow, is offered each operator's input columns, and exec
   await editor.open(workflow);
   const execute = editor.toolbar.getByRole("button", { name: "Execute" });
 
-  // An operator that lacks something it needs cannot be executed.
-  await editor.addOperator("Text Input");
+  // An operation that lacks something it needs cannot be executed.
+  const text = await editor.addOperation("Text Input");
   await expect(execute).toBeDisabled();
-  const text = await editor.select("Text Input");
   await text.getByLabel("Text *").fill("ada\ngrace\nlinus");
   await expect(execute).toBeEnabled();
 
-  // The compiling service says which columns reach the filter: the one the text input puts out.
-  await editor.addOperator("Filter");
-  await editor.link("Text Input", "Filter");
-  const filter = await editor.select("Filter");
+  // The compiling service says which columns reach the filter, which reads the text input's result: the one it puts
+  // out.
+  const filter = await editor.addOperation("Filter", { resultOf: "Text Input" });
   await filter.getByRole("button", { name: "Add" }).click();
   const predicate = filter.getByRole("list", { name: "Predicates *" }).getByRole("listitem");
   const attribute = predicate.getByRole("combobox", { name: "Attribute *" });
@@ -48,8 +46,8 @@ test("user builds a workflow, is offered each operator's input columns, and exec
   await editor.keepResult("Filter");
 
   // Renaming the column upstream reaches the filter: it is offered the new name, and told its own is gone.
-  await (await editor.select("Text Input")).getByLabel("Attribute Name *").fill("name");
-  await editor.select("Filter");
+  await (await editor.openCard("Text Input")).getByLabel("Attribute Name *").fill("name");
+  await editor.openCard("Filter");
   await expect.poll(() => editor.options(attribute)).toEqual(["line", "name"]);
   await expect(filter.getByRole("alert")).toBeVisible();
   await expect(execute).toBeDisabled();
@@ -58,18 +56,21 @@ test("user builds a workflow, is offered each operator's input columns, and exec
 
   await editor.execute();
 
-  // Each card says how its operator did: its state, then the rows it took and put out, or those a source put out,
-  // side by side in its text.
-  await expect(editor.operator("Text Input")).toContainText(/Completed3 rows/);
-  await expect(editor.operator("Filter")).toContainText(/Completed3 → 2 rows/);
+  // Each result's tile says how many rows it has; the filter's, which was kept, opens them.
+  await expect(editor.resultTile("Text Input")).toContainText("3 rows");
   await editor.openResult("Filter", "2 rows");
   await expect(editor.resultCell("ada")).toBeVisible();
   await expect(editor.resultCell("grace")).toBeVisible();
   await expect(editor.resultCell("linus")).toBeHidden();
 
-  // What was built is saved, by the shared editing service.
+  // What was built is saved, by the shared editing service: the filter reads the text input's result.
   await editor.saved();
   const saved = await backend.workflowContent(workflow);
-  expect(saved.operators.map(operator => operator.operatorType)).toEqual(["Filter", "TextInput"]);
-  expect(saved.links).toHaveLength(1);
+  const [textInput, filtered] = ["TextInput", "Filter"].map(type =>
+    saved.operations.find(o => o.operatorType === type)
+  );
+  expect(saved.operations).toHaveLength(2);
+  expect(saved.reads).toMatchObject([
+    { resource: `${textInput?.id}:output-0`, operation: filtered?.id, port: "input-0" },
+  ]);
 });

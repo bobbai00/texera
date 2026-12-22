@@ -23,17 +23,19 @@ import { ReactApp } from "../support/apps/react-app.ts";
 import { WorkflowEditor } from "../support/apps/workflow-editor.ts";
 import { Backend, type Workflow } from "../support/backend.ts";
 import { expect, signedIn, test } from "../support/fixtures.ts";
+import { operationNames, versionReadBy } from "../support/workflow-content.ts";
 
 // The demo of bin/texera-2-0/examples/brain-imaging, through a real model and in two browsers. A lab that scans
 // whole mouse brains keeps its data and its model in Texera: the bright spots a scan found in one brain, most of them
 // junk, and a model that finds the neurons among them. Bob signs in and lands in a chat with the agent. He asks which
 // models and data are related to brain imaging, and the agent searches for them; he picks the spots and the model from
 // its cards, and asks how many neurons there are and which brain region has the most. The agent starts a workflow,
-// and the page moves to it: the canvas takes the page and the chat moves to the right, where each operator arrives as
-// the agent adds it. Then he shares the chat with Alice, from the chat itself, and nothing else: the workflow the chat
-// made goes with it. She finds the chat among her chats, marked as his, and the workflow among her workflows, opens
-// it, finds the chat as he left it, asks the agent for a bar chart, which the agent adds to the workflow on both
-// canvases, executes the workflow and opens the chart, and adds an operator that he sees arrive.
+// and the page moves to it: the canvas takes the page and the chat moves to the right, and each operation arrives on
+// the canvas as the agent adds it. Then he shares the chat with Alice, from the chat itself, and nothing else: the
+// workflow the chat made goes with it. She finds the chat among her chats, marked as his, and the workflow among her
+// workflows, opens it, finds the chat as he left it, asks the agent for a bar chart, which the agent adds to the
+// workflow on both canvases, executes the workflow up to the chart and opens it, and adds an operation that he sees
+// arrive.
 //
 // It needs the lab's demo, which examples/brain-imaging/load.py loads as bob with alice on the team, and a model to
 // ask: ANTHROPIC_API_KEY, where the stack starts and where the tests run.
@@ -83,7 +85,7 @@ async function browserOf(browser: Browser, baseURL: string, token: string) {
  */
 async function movedToWorkflow(you: Awaited<ReturnType<typeof browserOf>>, as: Backend): Promise<Workflow> {
   await expect(you.page).toHaveURL(/\/workflows\/\d+\?chat=/, { timeout: 600_000 });
-  await you.editor.showOperators();
+  await expect(you.editor.canvas).toBeVisible();
   const chat = await you.chat.panel.boundingBox();
   const canvas = await you.editor.canvas.boundingBox();
   expect(chat!.x).toBeGreaterThan(canvas!.x + canvas!.width / 2);
@@ -153,21 +155,23 @@ test("the brain-imaging demo: in a chat, the agent finds what is related to brai
     await his.chat.answered();
     await his.chat.answerQuestion(/unit/i);
 
-    // The workflow is on his canvas as the agent built it, with what each scan reads above it.
+    // The workflow is on his canvas as the agent built it: the scans read a version of the spots and one of the model.
     const built = await lab.workflowContent(workflow);
-    const fileOf = (type: string) =>
-      built.operators.find(operator => operator.operatorType === type)?.operatorProperties.fileName;
-    expect(fileOf("CSVFileScan")).toEqual(expect.stringContaining(`/dataset/${bob.email}/${dataset}/`));
-    expect(fileOf("FileScan")).toEqual(expect.stringContaining(`/model/${bob.email}/${model}/`));
-    expect(built.operators.map(operator => operator.operatorType)).toContain("DualInputPortsPythonUDFV2");
+    const readBy = async (type: string, kind: "dataset" | "model") => {
+      const version = versionReadBy(built, type);
+      return version && lab.nameOf(kind, version.rid);
+    };
+    expect(await readBy("CSVFileScan", "dataset")).toBe(dataset);
+    expect(await readBy("FileScan", "model")).toBe(model);
+    expect(built.operations.map(operation => operation.operatorType)).toContain("DualInputPortsPythonUDFV2");
     // The model loads with joblib and scikit-learn, which Default does not hold: the agent gives the code the
     // Scikit-learn environment, or it fails with ModuleNotFoundError.
-    const python = built.operators.find(operator => operator.operatorType === "DualInputPortsPythonUDFV2");
-    expect(Number(python?.operatorProperties.environment)).toBe(await lab.builtinEnvironment("scikit-learn"));
-    const names = built.operators.map(operator => operator.customDisplayName ?? operator.operatorType);
-    for (const name of names) await expect(his.editor.operator(name).first()).toBeVisible();
-    await expect(his.editor.canvas.getByRole("button", { name: new RegExp(`^${dataset} v1`) })).toBeVisible();
-    await expect(his.editor.canvas.getByRole("button", { name: new RegExp(`^${model} v1`) })).toBeVisible();
+    const python = built.operations.find(operation => operation.operatorType === "DualInputPortsPythonUDFV2");
+    expect(Number(python?.settings.environment)).toBe(await lab.builtinEnvironment("scikit-learn"));
+    const names = operationNames(built);
+    for (const name of names) await expect(his.editor.operation(name).first()).toBeVisible();
+    await expect(his.editor.canvas.getByTitle(new RegExp(`^${dataset} · v1`))).toBeVisible();
+    await expect(his.editor.canvas.getByTitle(new RegExp(`^${model} · v1`))).toBeVisible();
     await expect(his.editor.executionState).toHaveText("Completed");
     // It answers from what the execution found: CA3 holds the most neurons, of thousands.
     const count = his.chat.answers.last();
@@ -200,13 +204,13 @@ test("the brain-imaging demo: in a chat, the agent finds what is related to brai
     // cards, and each sees the other.
     await listed.getByRole("link", { name: workflow.name, exact: true }).click();
     await expect(hers.page).toHaveURL(new RegExp(`/workflows/${workflow.wid}$`));
-    await hers.editor.showOperators();
+    await expect(hers.editor.canvas).toBeVisible();
     await expect(hers.editor.toolbar).toContainText(`Shared with you through the chat ${RELATED}`);
     await expect(hers.chat.messages.first()).toHaveAccessibleName(`${bob.name} said`);
     await expect(hers.chat.messages.filter({ hasText: RELATED })).toBeVisible();
     await expect(hers.chat.messages.filter({ hasText: BUILD })).toBeVisible();
     await expect(hers.chat.card("Model", model)).toBeVisible();
-    for (const name of names) await expect(hers.editor.operator(name).first()).toBeVisible();
+    for (const name of names) await expect(hers.editor.operation(name).first()).toBeVisible();
     await expect(hers.editor.alsoEditing.getByRole("button", { name: `Follow ${bob.name}` })).toBeVisible();
     await expect(his.editor.alsoEditing.getByRole("button", { name: `Follow ${alice.name}` })).toBeVisible();
 
@@ -225,36 +229,34 @@ test("the brain-imaging demo: in a chat, the agent finds what is related to brai
 
     // What the agent added for her is on both canvases: the workflow is one, whoever asks.
     const withChart = await lab.workflowContent(workflow);
-    const added = withChart.operators.filter(
-      operator => !built.operators.some(before => before.operatorID === operator.operatorID)
+    const added = withChart.operations.filter(
+      operation => !built.operations.some(before => before.id === operation.id)
     );
     expect(added.length).toBeGreaterThan(0);
-    for (const operator of added) {
-      const name = operator.customDisplayName ?? operator.operatorType;
-      await expect(hers.editor.operator(name).first()).toBeVisible();
-      await expect(his.editor.operator(name).first()).toBeVisible();
+    for (const name of operationNames({ ...withChart, operations: added })) {
+      await expect(hers.editor.operation(name).first()).toBeVisible();
+      await expect(his.editor.operation(name).first()).toBeVisible();
     }
-    // She executes the whole workflow herself, on her unit, and opens the chart, the result under the last operator.
-    // The canvas shows the last execution, and the agent's may have stopped before the chart, at the numbers it read
-    // for its answer.
-    await hers.editor.execute();
-    // What the agent added for her may lie under the chat, beside the canvas: she brings the whole workflow into view.
-    await hers.editor.showAll();
-    await hers.editor.canvas
-      .getByRole("button", { name: /^Result of .+: Visualization$/ })
-      .last()
-      .click({ timeout: 30_000 });
+    // She executes the workflow up to the chart herself, on her unit, and opens it: an execution up to an operation
+    // keeps what it makes, which the agent's may not have reached, stopping at the numbers it read for its answer.
+    const chart = added.find(operation => operation.operatorType === "BarChart");
+    expect(chart, "the bar chart the agent added").toBeDefined();
+    const chartName = chart!.name ?? "Bar Chart";
+    await hers.editor.executeUpTo(chartName);
+    await hers.editor.openResult(chartName, "Visualization");
     await expect(hers.editor.result.getByTitle("Visualization")).toBeVisible({ timeout: 30_000 });
     // The chart was drawn: one that could not be is a page that says it is not available, and why.
     await expect(hers.editor.result.frameLocator('iframe[title="Visualization"]').locator("body")).not.toContainText(
       "not available"
     );
 
-    // She adds an operator: it arrives on his canvas, and the workflow that is saved has it.
-    await hers.editor.addOperator("Limit");
-    await expect(his.editor.operator("Limit")).toBeVisible({ timeout: 30_000 });
+    // She adds an operation: it arrives on his canvas, and the workflow that is saved has it.
+    await hers.editor.addOperation("Limit");
+    await expect(his.editor.operation("Limit")).toBeVisible({ timeout: 30_000 });
     await hers.editor.saved();
-    expect((await lab.workflowContent(workflow)).operators.map(operator => operator.operatorType)).toContain("Limit");
+    expect((await lab.workflowContent(workflow)).operations.map(operation => operation.operatorType)).toContain(
+      "Limit"
+    );
   } finally {
     await his.context.close();
     await hers.context.close();
