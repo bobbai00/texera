@@ -34,9 +34,11 @@ import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.SqlServer.withTransaction
 import org.apache.texera.dao.jooq.generated.Tables.{
   OPERATOR_PORT_EXECUTIONS,
+  RESULT_VERSION,
   WORKFLOW_EXECUTIONS,
   WORKFLOW_VERSION
 }
+import org.apache.texera.resource.Results
 import org.apache.texera.web.service.ExecutionsMetadataPersistService
 import org.jooq.impl.DSL
 import org.jooq.{Condition, DSLContext, Record}
@@ -69,13 +71,21 @@ final case class KeptResult(
 }
 
 /**
-  * A result an earlier execution keeps, found for an output port of a plan: what the plan's
-  * execution reads in place of computing the port.
+  * A result an earlier execution keeps, or a version of a result the workflow keeps, found for an
+  * output port of a plan: what the plan's execution reads in place of computing the port.
   *
-  * @param eid the execution whose row offers it, which may itself reuse it
-  * @param uri its result table
+  * @param eid     the execution whose row offers it, which may itself reuse it; for a version,
+  *                the execution that wrote its table
+  * @param uri     its result table
+  * @param version the version of a result the workflow keeps that offers it, if a version does
   */
-final case class SavedResult(eid: Long, port: GlobalPortIdentity, uri: URI, rowCount: Long) {
+final case class SavedResult(
+    eid: Long,
+    port: GlobalPortIdentity,
+    uri: URI,
+    rowCount: Long,
+    version: Option[Results.Version] = None
+) {
 
   /** The result as a plan names it, by the location its result and its state hang off. */
   def cached: CachedResult = CachedResult(VFSURIFactory.portBaseOf(uri), Some(rowCount))
@@ -94,11 +104,15 @@ final case class SavedResult(eid: Long, port: GlobalPortIdentity, uri: URI, rowC
   *                ([[org.apache.texera.amber.core.workflow.cache.CacheKeyUtil]]); None for a port
   *                whose result is never reused
   * @param reused  the saved result the execution reads for the port, whose table it names
+  * @param keptAs  what the result is to the workflow, where the workflow keeps it: what the
+  *                execution keeps of it becomes a version of the workflow's result once it is
+  *                counted ([[KeptResults.recordVersions]])
   */
 final case class ResultToKeep(
     table: ResultTable,
     keyHash: Option[String],
-    reused: Option[SavedResult] = None
+    reused: Option[SavedResult] = None,
+    keptAs: Option[Results.KeptAs] = None
 ) {
   require(
     reused.forall(saved => saved.port == table.port && saved.uri == table.uri),
@@ -109,8 +123,13 @@ final case class ResultToKeep(
 object ResultToKeep {
 
   /** The saved result `saved`, read by an execution in place of computing its port. */
-  def reusing(saved: SavedResult, mode: OutputMode, keyHash: Option[String]): ResultToKeep =
-    ResultToKeep(ResultTable(saved.port, saved.uri, mode), keyHash, Some(saved))
+  def reusing(
+      saved: SavedResult,
+      mode: OutputMode,
+      keyHash: Option[String],
+      keptAs: Option[Results.KeptAs] = None
+  ): ResultToKeep =
+    ResultToKeep(ResultTable(saved.port, saved.uri, mode), keyHash, Some(saved), keptAs)
 }
 
 /**
@@ -119,17 +138,21 @@ object ResultToKeep {
   * reads or writes a row.
   *
   * A result is found by the key of its output port, among the rows of the same workflow whose
-  * executions the same user created, in the same warehouse ([[find]]). An execution names the
-  * table of each saved result it reads in a row of its own ([[keep]]), whether or not its plan
-  * stores that port: so a table may be named by several rows, every table an execution reads
-  * is named by a row of that execution, and a table is dropped only once no row names it.
-  * Whoever lets go of rows first stops offering them ([[withdraw]]), which also says which
-  * tables no other row names, drops those, and then deletes the rows ([[delete]]).
+  * executions the same user created, and else among the versions of the results the workflow
+  * keeps, whoever made them, in the same warehouse ([[find]]). An execution names the table of
+  * each saved result it reads in a row of its own ([[keep]]), whether or not its plan stores that
+  * port: so a table may be named by several rows, every table an execution reads is named by a
+  * row of that execution, and a table is dropped only once no row and no version names it. What
+  * an execution keeps of a result the workflow keeps becomes a version of it, which never goes
+  * ([[recordVersions]]). Whoever lets go of rows first stops offering them ([[withdraw]]), which
+  * also says which tables nothing else names, drops those, and then deletes the rows
+  * ([[delete]]).
   *
-  * What changes which tables the rows of one workflow name is done one at a time, under a lock
-  * of the workflow that a transaction holds: a row that names a saved result is inserted only
-  * while a row still offers that result, and a table is found unnamed only while no such insert
-  * is under way. So no row is left naming a table that was dropped.
+  * What changes which tables the rows and the versions of one workflow name is done one at a
+  * time, under a lock of the workflow that a transaction holds: a row that names a saved result
+  * is inserted only while a row or a version still offers that result, and a table is found
+  * unnamed only while no such insert is under way. So nothing is left naming a table that was
+  * dropped.
   */
 object KeptResults {
 
@@ -205,8 +228,10 @@ object KeptResults {
     * The saved result to reuse for each port of `keys`, where there is one: the newest row of an
     * execution of workflow `wid` that user `uid` created, of the same port and the same key,
     * whose rows are counted, whose execution still holds its results, and whose table is that
-    * port's in `warehouse`. Another user's results are never found, whoever may read the
-    * workflow: they hold what that user's access to its data read.
+    * port's in `warehouse`; else the newest version of a result the workflow keeps with the same
+    * key, whose table is that port's in `warehouse`. Another user's rows are never found: they
+    * hold what that user's access to its data read. A version is found whoever made it: the
+    * workflow keeps it for whoever runs it, and a run that has the same key reads the same data.
     *
     * @param before the execution the results are found for, which reads those of the
     *               executions created before it; None for the user's next one, which reads
@@ -252,7 +277,7 @@ object KeptResults {
         .fetch()
         .asScala
         .toSeq
-      keys.flatMap {
+      val byRow = keys.flatMap {
         case (port, hash) =>
           val serialized = port.serializeAsString
           newestFirst.iterator
@@ -265,6 +290,21 @@ object KeptResults {
               case KeptResult(eid, _, uri, Some(rowCount))
                   if isResultOf(uri, wid, port, warehouse) =>
                 port -> SavedResult(eid, port, uri, rowCount)
+            }
+      }
+      val rest = keys.filterNot { case (port, _) => byRow.contains(port) }
+      val versions =
+        Results.withKeys(context, Integer.valueOf(Math.toIntExact(wid)), rest.values.toSet)
+      byRow ++ rest.flatMap {
+        case (port, hash) =>
+          versions.iterator
+            .filter(version =>
+              version.keyHash.contains(hash) && isResultOf(version.uri, wid, port, warehouse)
+            )
+            .map(version => version -> VFSURIFactory.decodeURI(version.uri).executionId.id)
+            .collectFirst {
+              case (version, writer) if before.forall(writer < _) =>
+                port -> SavedResult(writer, port, version.uri, version.rowCount, Some(version))
             }
       }
     }
@@ -289,9 +329,9 @@ object KeptResults {
     * reuses a saved one names that one's table, with its row count, and the execution that
     * wrote it while that one has a row.
     *
-    * @return false, with no row written, when a saved result is no longer offered by the row it
-    *         was found in: whoever let go of it may have dropped its table, so the execution's
-    *         plan is to be made again
+    * @return false, with no row written, when a saved result is no longer offered by the row or
+    *         the version it was found in: whoever let go of it may have dropped its table, so
+    *         the execution's plan is to be made again
     */
   def keep(wid: Long, eid: Long, results: Seq[ResultToKeep]): Boolean =
     if (results.isEmpty) true
@@ -299,12 +339,23 @@ object KeptResults {
       withTransaction(context) { transaction =>
         lock(transaction, wid)
         val offered = results.flatMap(_.reused).forall { saved =>
-          transaction.fetchExists(
-            OPERATOR_PORT_EXECUTIONS,
-            rowOf(saved.eid, saved.port)
-              .and(OPERATOR_PORT_EXECUTIONS.RESULT_URI.eq(saved.uri.toString))
-              .and(OPERATOR_PORT_EXECUTIONS.RESULT_COUNT.isNotNull)
-          )
+          saved.version match {
+            case Some(version) =>
+              transaction.fetchExists(
+                RESULT_VERSION,
+                RESULT_VERSION.RID
+                  .eq(version.rid)
+                  .and(RESULT_VERSION.VNO.eq(Integer.valueOf(version.vno)))
+                  .and(RESULT_VERSION.RESULT_URI.eq(saved.uri.toString))
+              )
+            case None =>
+              transaction.fetchExists(
+                OPERATOR_PORT_EXECUTIONS,
+                rowOf(saved.eid, saved.port)
+                  .and(OPERATOR_PORT_EXECUTIONS.RESULT_URI.eq(saved.uri.toString))
+                  .and(OPERATOR_PORT_EXECUTIONS.RESULT_COUNT.isNotNull)
+              )
+          }
         }
         if (offered) results.foreach(insert(transaction, eid, _))
         offered
@@ -324,6 +375,12 @@ object KeptResults {
       )
       .set(OPERATOR_PORT_EXECUTIONS.CACHE_KEY_HASH, result.keyHash.orNull)
       .set(OPERATOR_PORT_EXECUTIONS.RESULT_URI, result.table.uri.toString)
+      .set(OPERATOR_PORT_EXECUTIONS.RESULT_NODE, result.keptAs.map(_.node).orNull)
+      .set(OPERATOR_PORT_EXECUTIONS.RESULT_NAME, result.keptAs.map(_.name).orNull)
+      .set(
+        OPERATOR_PORT_EXECUTIONS.RESULT_SOURCES,
+        result.keptAs.map(_.sources.toSeq.sorted.toArray).orNull
+      )
     result.reused match {
       case None => row.execute()
       case Some(saved) =>
@@ -428,8 +485,8 @@ object KeptResults {
     * from then on, so no later execution finds one, and none that found one before keeps it
     * ([[keep]]).
     *
-    * @return the tables of `results` that no other row names: with their rows about to go
-    *         ([[delete]]), nothing keeps them
+    * @return the tables of `results` that no other row and no version names: with their rows
+    *         about to go ([[delete]]), nothing keeps them
     */
   def withdraw(wid: Long, results: Seq[KeptResult]): Set[URI] =
     if (results.isEmpty) Set.empty
@@ -444,7 +501,9 @@ object KeptResults {
             .execute()
         }
         val withdrawn = results.map(result => (result.eid, result.port.serializeAsString)).toSet
-        results.map(_.uri).toSet.filter { uri =>
+        val tables = results.map(_.uri).toSet
+        val versioned = Results.named(transaction, tables)
+        (tables -- versioned).filter { uri =>
           transaction
             .select(
               OPERATOR_PORT_EXECUTIONS.WORKFLOW_EXECUTION_ID,
@@ -471,7 +530,10 @@ object KeptResults {
       }
     }
 
-  /** Which of `uris`, result tables, a row names as the result an execution keeps. */
+  /**
+    * Which of `uris`, result tables, a row names as the result an execution keeps, or a version
+    * as what a run computed of a result a workflow keeps.
+    */
   def named(uris: Set[URI]): Set[URI] =
     if (uris.isEmpty) Set.empty
     else
@@ -482,5 +544,66 @@ object KeptResults {
         .fetch(OPERATOR_PORT_EXECUTIONS.RESULT_URI)
         .asScala
         .map(new URI(_))
-        .toSet
+        .toSet ++ Results.named(context, uris)
+
+  /**
+    * Makes what `execution` kept of each result its workflow keeps a version of that result
+    * ([[Results.keep]]), as its create recorded the result ([[ResultToKeep.keptAs]]): each such
+    * result it keeps that is counted, whether it computed or reused it. A version with the same
+    * key is not made again; a result whose table has no columns to read is left out.
+    *
+    * @param columns the columns of the table at a URI, as the result service names them; None
+    *                when there is no table there
+    * @return the versions that hold what `execution` kept of them
+    */
+  def recordVersions(
+      execution: ExecutionRecord,
+      columns: URI => Option[Seq[Results.Column]]
+  ): Seq[Results.Version] = {
+    val kept = context
+      .select(
+        OPERATOR_PORT_EXECUTIONS.RESULT_URI,
+        OPERATOR_PORT_EXECUTIONS.RESULT_COUNT,
+        OPERATOR_PORT_EXECUTIONS.CACHE_KEY_HASH,
+        OPERATOR_PORT_EXECUTIONS.RESULT_NODE,
+        OPERATOR_PORT_EXECUTIONS.RESULT_NAME,
+        OPERATOR_PORT_EXECUTIONS.RESULT_SOURCES,
+        OPERATOR_PORT_EXECUTIONS.OUTPUT_MODE
+      )
+      .from(OPERATOR_PORT_EXECUTIONS)
+      .where(
+        OPERATOR_PORT_EXECUTIONS.WORKFLOW_EXECUTION_ID
+          .eq(Integer.valueOf(Math.toIntExact(execution.eid)))
+          .and(OPERATOR_PORT_EXECUTIONS.RESULT_NODE.isNotNull)
+          .and(OPERATOR_PORT_EXECUTIONS.RESULT_COUNT.isNotNull)
+      )
+      .orderBy(OPERATOR_PORT_EXECUTIONS.GLOBAL_PORT_ID.asc())
+      .fetch()
+      .asScala
+      .toSeq
+      .flatMap { row =>
+        val uri = new URI(row.value1())
+        columns(uri).map { found =>
+          (
+            Results.KeptAs(row.value4(), row.value5(), Option(row.value6()).toSet.flatten),
+            Results.Computed(
+              Integer.valueOf(Math.toIntExact(execution.eid)),
+              Integer.valueOf(execution.uid),
+              uri,
+              row.value2().longValue(),
+              found,
+              Option(row.value7()),
+              Option(row.value3())
+            )
+          )
+        }
+      }
+    if (kept.isEmpty) Seq.empty
+    else
+      withTransaction(context) { transaction =>
+        lock(transaction, execution.wid)
+        val wid = Integer.valueOf(Math.toIntExact(execution.wid))
+        kept.map { case (as, computed) => Results.keep(transaction, wid, as, computed) }
+      }
+  }
 }

@@ -25,6 +25,8 @@ import org.apache.texera.amber.core.virtualidentity.{
   WorkflowIdentity
 }
 import org.apache.texera.amber.core.workflow.{GlobalPortIdentity, PortIdentity}
+import org.apache.texera.amber.core.tuple.Schema
+import org.apache.texera.amber.util.IcebergUtil
 
 import java.net.URI
 import scala.jdk.CollectionConverters._
@@ -110,6 +112,13 @@ object ExecutionTables {
         _.iterator().asScala.map(_.file().recordCount()).sum
       )
     }
+
+  /**
+    * The columns of the table at `uri`, in their order, as the engine names them; None when there
+    * is no table there.
+    */
+  def schemaOf(uri: URI): Option[Schema] =
+    DocumentFactory.icebergTableOf(uri).map(table => IcebergUtil.fromIcebergSchema(table.schema()))
 
   /** The namespace and the name of the table at `uri`, as the catalog knows it. */
   def nameOf(uri: URI): (String, String) = DocumentFactory.tableNameOf(uri)

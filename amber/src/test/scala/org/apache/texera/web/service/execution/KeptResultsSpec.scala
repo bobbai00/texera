@@ -36,12 +36,14 @@ import org.apache.texera.amber.core.workflow.{
 import org.apache.texera.amber.util.serde.GlobalPortIdentitySerde.SerdeOps
 import org.apache.texera.dao.jooq.generated.Tables.{
   OPERATOR_PORT_EXECUTIONS,
+  RESULT_VERSION,
   WORKFLOW_EXECUTIONS,
   WORKFLOW_VERSION
 }
 import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures, WorkflowExecutionStatus}
+import org.apache.texera.resource.Results
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -55,9 +57,9 @@ import scala.concurrent.{Await, ExecutionContext, Future}
 
 /**
   * [[KeptResults]] on real rows, in `MockTexeraDB`: which saved result a new execution finds,
-  * what its rows record, and that a result is kept by a new row only while it is still offered.
-  * No table is made: a row names one by its URI. [[ExecutionExpirySpec]] owns what lets go of
-  * rows and drops their tables.
+  * what its rows record, that a result is kept by a new row only while it is still offered, and
+  * the versions of the results a workflow keeps that its executions make. No table is made: a row
+  * names one by its URI. [[ExecutionExpirySpec]] owns what lets go of rows and drops their tables.
   */
 class KeptResultsSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll with MockTexeraDB {
 
@@ -563,5 +565,132 @@ class KeptResultsSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll w
           }
       }
     } finally pool.shutdownNow()
+  }
+
+  // --- versions of the results a workflow keeps ---
+
+  private val columns = Seq(Results.Column("region", "string"), Results.Column("spots", "long"))
+
+  private def keptSearch(wid: Int): Results.KeptAs =
+    Results.KeptAs("search:output-0", "Search", Set(Integer.valueOf(wid)))
+
+  /** Keeps what `eid` computed of the search, which its workflow keeps, under `key`, counted. */
+  private def computedKept(wid: Int, eid: Long, key: String = searchKey, rows: Long = 7L): Unit = {
+    KeptResults.keep(
+      wid,
+      eid,
+      Seq(computed(wid, eid, searchPort, Some(key)).copy(keptAs = Some(keptSearch(wid))))
+    ) shouldBe true
+    KeptResults.count(eid, Map(searchPort -> rows)) shouldBe 1
+  }
+
+  private def versionsOf(eid: Long): Seq[Results.Version] =
+    KeptResults.recordVersions(ExecutionRecords.find(eid).get, _ => Some(columns))
+
+  "KeptResults.recordVersions" should "keep a counted result its workflow keeps as a version, once for each key" in {
+    val wid = freshWorkflow()
+    val first = execution(wid)
+    computedKept(wid, first)
+    val Seq(version) = versionsOf(first)
+    (version.vno, version.uri, version.rowCount, version.columns) shouldBe
+      ((1, tableOf(wid, first, searchPort), 7L, columns))
+    (version.eid, version.creator, version.keyHash) shouldBe
+      ((Some(Integer.valueOf(first.toInt)), Integer.valueOf(testUid), Some(searchKey)))
+    Results.find(getDSLContext, Integer.valueOf(wid), "search:output-0") shouldBe Some(version.rid)
+
+    // Another user's run that reuses it keeps the same version; a new key makes the next one.
+    val reader = execution(wid, otherUid)
+    KeptResults.keep(
+      wid,
+      reader,
+      Seq(
+        ResultToKeep.reusing(
+          find(wid, otherUid)(searchPort),
+          OutputMode.SET_SNAPSHOT,
+          Some(searchKey),
+          Some(keptSearch(wid))
+        )
+      )
+    ) shouldBe true
+    versionsOf(reader) shouldBe Seq(version)
+    val changed = execution(wid)
+    computedKept(wid, changed, key = "f" * 64, rows = 3L)
+    versionsOf(changed).map(version => (version.vno, version.rowCount)) shouldBe Seq((2, 3L))
+  }
+
+  it should "keep nothing of a result that is not counted, that the workflow does not keep, or that has no table" in {
+    val wid = freshWorkflow()
+    val uncounted = execution(wid)
+    KeptResults.keep(
+      wid,
+      uncounted,
+      Seq(
+        computed(wid, uncounted, searchPort, Some(searchKey)).copy(keptAs = Some(keptSearch(wid)))
+      )
+    ) shouldBe true
+    versionsOf(uncounted) shouldBe empty
+    val notKept = execution(wid)
+    saved(wid, notKept)
+    versionsOf(notKept) shouldBe empty
+    val noTable = execution(wid)
+    computedKept(wid, noTable)
+    KeptResults.recordVersions(ExecutionRecords.find(noTable).get, _ => None) shouldBe empty
+    Results.find(getDSLContext, Integer.valueOf(wid), "search:output-0") shouldBe None
+  }
+
+  "KeptResults.find" should "find a version of a result the workflow keeps for whoever runs it, where no row of theirs has the key" in {
+    val wid = freshWorkflow()
+    val writer = execution(wid)
+    computedKept(wid, writer)
+    val Seq(version) = versionsOf(writer)
+    val ofVersion = SavedResult(writer, searchPort, version.uri, 7L, Some(version))
+
+    find(wid, otherUid) shouldBe Map(searchPort -> ofVersion)
+    // Not for an execution created before the one that wrote it.
+    find(wid, otherUid, before = Some(writer)) shouldBe empty
+    // Nor in another warehouse, nor under another key.
+    find(wid, otherUid, in = warehouse) shouldBe empty
+    find(wid, otherUid, keys = Map(searchPort -> scanKey)) shouldBe empty
+    // A row of the user's own with the key comes first.
+    val own = execution(wid, otherUid)
+    val ownSearch = saved(wid, own, key = Some(searchKey))
+    find(wid, otherUid) shouldBe Map(searchPort -> found(ownSearch))
+    // The result of the version is the one the workflow keeps, not the writer's row: once that
+    // row is let go of, the version still offers it.
+    KeptResults.withdraw(wid, KeptResults.of(writer)) shouldBe empty
+    find(wid) shouldBe Map(searchPort -> ofVersion)
+  }
+
+  "KeptResults.keep" should "record a result that reuses a version while the version is there" in {
+    val wid = freshWorkflow()
+    val writer = execution(wid)
+    computedKept(wid, writer)
+    versionsOf(writer)
+    val ofVersion = find(wid, otherUid)(searchPort)
+    KeptResults.keep(
+      wid,
+      execution(wid, otherUid),
+      Seq(ResultToKeep.reusing(ofVersion, OutputMode.SET_SNAPSHOT, Some(searchKey)))
+    ) shouldBe true
+    getDSLContext
+      .deleteFrom(RESULT_VERSION)
+      .where(RESULT_VERSION.RID.eq(ofVersion.version.get.rid))
+      .execute()
+    KeptResults.keep(
+      wid,
+      execution(wid, otherUid),
+      Seq(ResultToKeep.reusing(ofVersion, OutputMode.SET_SNAPSHOT, Some(searchKey)))
+    ) shouldBe false
+  }
+
+  "KeptResults.withdraw" should "never find unnamed a table that a version names" in {
+    val wid = freshWorkflow()
+    val writer = execution(wid)
+    computedKept(wid, writer)
+    val Seq(version) = versionsOf(writer)
+    val rows = KeptResults.of(writer)
+    KeptResults.withdraw(wid, rows) shouldBe empty
+    KeptResults.delete(rows)
+    KeptResults.named(Set(version.uri, tableOf(wid, writer, scanPort))) shouldBe Set(version.uri)
   }
 }

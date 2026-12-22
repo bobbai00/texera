@@ -28,6 +28,7 @@ import org.apache.texera.amber.core.storage.{
   RuntimeStatisticsStore
 }
 import org.apache.texera.dao.WorkflowExecutionStatus
+import org.apache.texera.resource.Results
 import org.apache.texera.web.service.WorkflowEmailNotifier
 import org.apache.texera.web.service.WorkflowEmailNotifier.{Corrected, Notification}
 import org.apache.texera.web.service.execution.ExecutionClosing.{Ending, Read}
@@ -69,6 +70,15 @@ object ExecutionCloser {
       .toSet
 
   /**
+    * The columns of the table at `uri`, as the result service names them; None when there is no
+    * table there.
+    */
+  def columnsAt(uri: URI): Option[Seq[Results.Column]] =
+    ExecutionTables
+      .schemaOf(uri)
+      .map(_.getAttributes.map(column => Results.Column(column.getName, column.getType.getName)))
+
+  /**
     * The bytes of the tables `execution` keeps in the lake ([[ExecutionTables]]). A table that is
     * not there counts nothing.
     */
@@ -96,9 +106,11 @@ object ExecutionCloser {
   * further down or that was stopped once the operators it was asked for had finished. The
   * statistics of an execution that completed are not read: its unit can log the run's end before
   * an operator's last statistics, which are then not stored, and show the operator at work still.
-  * The count makes the result one a later execution may reuse ([[KeptResults.find]]). Only an
-  * execution closed with the ending its log holds is counted: until its unit has written an
-  * ending, the unit may still be writing its statistics and its tables.
+  * The count makes the result one a later execution may reuse ([[KeptResults.find]]), and a
+  * counted result that the workflow keeps a version of the workflow's result
+  * ([[KeptResults.recordVersions]]). Only an execution closed with the ending its log holds is
+  * counted: until its unit has written an ending, the unit may still be writing its statistics
+  * and its tables.
   *
   * An execution is emailed about once, after the UPDATE that closed it and by the replica
   * that made it: a service that stops in between sends none, where the other order could send
@@ -117,6 +129,7 @@ object ExecutionCloser {
   * @param emailThread runs each send, off the thread that closes
   * @param completed   the logical operators an execution's statistics, at a URI, say completed
   * @param rowCount    how many rows the table at a URI holds; None when there is none
+  * @param columns     the columns of the table at a URI; None when there is none
   */
 class ExecutionCloser(
     label: URI => Option[ExecutionLabel] = ExecutionLogStore.label,
@@ -126,7 +139,8 @@ class ExecutionCloser(
     emails: WorkflowEmailNotifier = new WorkflowEmailNotifier(),
     emailThread: Executor = ExecutionCloser.emailThread,
     completed: URI => Set[String] = ExecutionCloser.completedOperatorsAt,
-    rowCount: URI => Option[Long] = ExecutionTables.rowCount
+    rowCount: URI => Option[Long] = ExecutionTables.rowCount,
+    columns: URI => Option[Seq[Results.Column]] = ExecutionCloser.columnsAt
 ) extends LazyLogging {
 
   /** What the lake holds of `execution`, for [[ExecutionClosing.decide]]. */
@@ -144,10 +158,16 @@ class ExecutionCloser(
 
   /**
     * Counts the rows of each result `execution` keeps, has not counted yet and wrote itself,
-    * whose operator completed in it, as it ended with `outcome`. A result it reuses was counted
-    * when it was created.
+    * whose operator completed in it, as it ended with `outcome`, and keeps each counted result
+    * that its workflow keeps as a version of the workflow's result. A result it reuses was
+    * counted when it was created.
     */
-  private def count(execution: ExecutionRecord, outcome: Short): Unit =
+  private def count(execution: ExecutionRecord, outcome: Short): Unit = {
+    countRows(execution, outcome)
+    recordVersions(execution)
+  }
+
+  private def countRows(execution: ExecutionRecord, outcome: Short): Unit =
     try {
       val uncounted =
         KeptResults.of(execution.eid).filter(result => result.rowCount.isEmpty && !result.isReused)
@@ -166,6 +186,27 @@ class ExecutionCloser(
         logger.warn(
           s"The results execution ${execution.eid} keeps could not be counted, so no later " +
             "execution reuses them.",
+          failure
+        )
+    }
+
+  private def recordVersions(execution: ExecutionRecord): Unit =
+    try {
+      val versions = KeptResults.recordVersions(execution, columns)
+      if (versions.nonEmpty) {
+        logger.info(
+          s"Execution ${execution.eid} of workflow ${execution.wid} keeps " +
+            versions
+              .map(version => s"version ${version.vno} of result ${version.rid}")
+              .mkString(", ") +
+            "."
+        )
+      }
+    } catch {
+      case NonFatal(failure) =>
+        logger.warn(
+          s"What execution ${execution.eid} computed of the results its workflow keeps could not " +
+            "be kept as versions of them.",
           failure
         )
     }

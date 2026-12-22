@@ -40,7 +40,13 @@ import org.apache.texera.dao.jooq.generated.Tables.{
   WORKFLOW_VERSION
 }
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
-import org.apache.texera.resource.{AccessLevel, ComputingUnitNodes, ComputingUnits}
+import org.apache.texera.resource.{
+  AccessLevel,
+  ComputingUnitNodes,
+  ComputingUnits,
+  Results,
+  WorkflowContents
+}
 import org.apache.texera.web.model.http.request.execution.{
   CreateExecutionRequest,
   ReplayExecutionInfo
@@ -424,7 +430,12 @@ class ExecutionCreator(
         compileDeadline
       )
       awaitClosed(earlierClosed, eid)
-      plannedFrom(made, wid, eid, uid, warehouse, hints, replay, replayLog)
+      val keeps =
+        Results.keptAs(
+          Integer.valueOf(Math.toIntExact(wid.id)),
+          WorkflowContents.graphOf(checked.workflow)
+        )
+      plannedFrom(made, wid, eid, uid, warehouse, hints, replay, replayLog, keeps)
     }
     // Before the unit is handed the plan: a worker opens a file where the unit has its folder
     // of the file space mounted, and fails when the file is not there.
@@ -705,7 +716,11 @@ class ExecutionCreator(
     * is such, or was let go of between being found and being kept, the plan is made again with
     * what is found then; the last of [[ReuseAttempts]] reads none.
     *
-    * @param uid the user the execution is created for, whose saved results alone are found
+    * @param uid   the user the execution is created for, whose saved results alone are found,
+    *              with the versions of the results the workflow keeps
+    * @param keeps what each result the workflow keeps is to it, by the operation and the output
+    *              port that make it ([[Results.keptAs]]): what the execution keeps of it is
+    *              recorded as that
     * @throws PlanTooLarge if the plan is larger than a computing unit takes
     */
   private def plannedFrom(
@@ -716,7 +731,8 @@ class ExecutionCreator(
       warehouse: Option[String],
       hints: Option[CostHints],
       replay: Option[ReplaySource],
-      replayLog: Option[URI]
+      replayLog: Option[URI],
+      keeps: Map[(String, Int), Results.KeptAs]
   ): Planned = {
     val compiled = PhysicalPlanCodec.decode(PhysicalPlanCodec.fromJson(made))
     val context = compiled.context
@@ -732,9 +748,18 @@ class ExecutionCreator(
       if (replay.isDefined || replayLog.isDefined) Map.empty
       else KeptResults.keysOf(compiled.plan)
 
-    def attempt(left: Int): Planned = {
+    // What the workflow keeps the result of `port` as, where it keeps it.
+    def keptAs(port: GlobalPortIdentity): Option[Results.KeptAs] =
+      if (port.portId.internal) None
+      else keeps.get(port.opId.logicalOpId.id -> port.portId.id)
+
+    // `missing`: the tables found missing by an earlier attempt, which this one does not read.
+    def attempt(left: Int, missing: Set[URI]): Planned = {
       val found =
-        if (left > 1) KeptResults.find(wid.id, uid, warehouse, Some(eid.id), keys)
+        if (left > 1)
+          KeptResults
+            .find(wid.id, uid, warehouse, Some(eid.id), keys)
+            .filterNot { case (_, saved) => missing.contains(saved.uri) }
         else Map.empty[GlobalPortIdentity, SavedResult]
       val reuse = ResultReuse.of(
         context,
@@ -755,7 +780,7 @@ class ExecutionCreator(
             s"${gone.map(saved => s"${saved.uri} (execution ${saved.eid})").mkString(", ")}. " +
             "Its plan is made again."
         )
-        attempt(left - 1)
+        attempt(left - 1, missing ++ gone.map(_.uri))
       } else {
         context.matchedResults = reuse.read
         val plan = ExecutionPlan(context, compiled.plan, replay, replayLog)
@@ -764,10 +789,10 @@ class ExecutionCreator(
         // one for each result the plan stores that it computes.
         val kept = read.map { saved =>
           val port = compiled.plan.getOperator(saved.port.opId).outputPorts(saved.port.portId)._1
-          ResultToKeep.reusing(saved, port.mode, keys.get(saved.port))
+          ResultToKeep.reusing(saved, port.mode, keys.get(saved.port), keptAs(saved.port))
         } ++ plan.resultTables
           .filterNot(table => reuse.read.contains(table.port))
-          .map(table => ResultToKeep(table, keys.get(table.port)))
+          .map(table => ResultToKeep(table, keys.get(table.port), keptAs = keptAs(table.port)))
         if (KeptResults.keep(wid.id, eid.id, kept)) {
           if (read.nonEmpty) {
             logger.info(
@@ -783,11 +808,11 @@ class ExecutionCreator(
             s"A saved result execution ${eid.id} of workflow ${wid.id} was to read was let go " +
               "of meanwhile: its plan is made again."
           )
-          attempt(left - 1)
+          attempt(left - 1, missing)
         }
       }
     }
-    attempt(ReuseAttempts)
+    attempt(ReuseAttempts, Set.empty)
   }
 
   /** Why an execution whose plan could not be made is closed, given what failed. */
