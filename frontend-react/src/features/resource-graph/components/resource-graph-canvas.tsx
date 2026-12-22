@@ -65,6 +65,7 @@ import type { Collaborator } from "@/lib/workflow/room";
 import { draftNoteId, edgesOf, type GraphNode, nodesOf, partnersOf, presenceOf, stillThere } from "../graph-elements";
 import { useCanvasSelection } from "../use-canvas-selection";
 import { useCanvasView } from "../use-canvas-view";
+import { useHandlesMeasured } from "../use-handles-measured";
 import { CanvasPointers } from "./canvas-pointers";
 import { GraphCanvasContext, type NodeActions } from "./graph-canvas";
 import { CapsuleNode, MarkNode, TileNode } from "./graph-nodes";
@@ -252,6 +253,7 @@ function Canvas({
   useEffect(() => {
     setEdges(lines.map(line => ({ ...line, selected: selected.has(line.id) })));
   }, [lines, selected, setEdges]);
+  useHandlesMeasured();
 
   const { report, isChosen, choose } = useCanvasSelection(selection, onSelect, drawn, lines);
   const padding = useCanvasView({ insets, opened, front, shown, places, report });

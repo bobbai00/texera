@@ -148,8 +148,9 @@ for the layout and the commands.
     goes by, and which output of it each result is. Where each result stands in the execution shown is `states.ts`.
     What is added from the canvas, placed beside what it reads so that nothing else moves, is `edit.ts`; `layout.ts`
     lays the whole graph out from left to right, only when someone asks to arrange it. None of them imports React.
-  - React Flow is used only in the canvas (`resource-graph-canvas.tsx`, with what it selects, where it looks and the
-    others' pointers: `use-canvas-selection.ts`, `use-canvas-view.ts`, `canvas-pointers.tsx`), what it draws
+  - React Flow is used only in the canvas (`resource-graph-canvas.tsx`, with what it selects, where it looks, the
+    nodes it has React Flow measure again when it lost their handles, and the others' pointers:
+    `use-canvas-selection.ts`, `use-canvas-view.ts`, `use-handles-measured.ts`, `canvas-pointers.tsx`), what it draws
     (`graph-elements.ts`, `graph-nodes.tsx`) and the pieces of a canvas in `components/canvas/` (`comment-node.tsx`,
     `under-node.tsx`). A version or an external resource is a capsule (`resource-capsule.tsx`), a result a tile
     (`result-tile.tsx`), and an operation a mark (`operation-mark.tsx`) whose card hangs under it
