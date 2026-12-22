@@ -30,21 +30,21 @@ Here so far:
 - **External resources**: a repository on GitHub that Texera refers to at one commit, which the agent adds when it is
   named to it: their list, and a page of each, with where it is kept, its files, the text of the one chosen as code or
   formatted, and its README.
-- **The workflow editor**: the canvas, where each operator is a card whose settings are edited in the card itself,
-  with chips around it of the datasets and models it reads, of the code it was made from, and of the result it kept
+- **The workflow editor**: the canvas, which draws a workflow as what it reads (versions of datasets and models, and
+  repositories) and what it makes (the results of its operations), with each operation's settings edited in its card
   (see [The Canvas](#the-canvas));
   its menu, copying and pasting (through the system clipboard, so pieces move between workflows and tabs),
-  comments, an operator's code with the parameters it declares, editing together with other people, a workflow's
+  comments, an operation's code with the parameters it declares, editing together with other people, a workflow's
   settings, and the workflow as JSON or as Python. Panels float over the canvas: the workspace
-  (operators, versions, executions, settings) on the left, the comments, the code and what a version changed on the
-  right, and the execution at the bottom. Each is dragged by its header, resized by its edges, minimized, and docked
+  (what is on the workflow, operators, versions, executions, settings) on the left, the comments, the code and what a
+  version changed on the right, and the execution at the bottom. Each is dragged by its header, resized by its edges, minimized, and docked
   again; the workspace's rail of views is put in another order by dragging its icons, or with Alt and an arrow key.
   The browser keeps all of it as the user left it.
 - **A workflow's history**: each version with what its save changed, shown in place of the workflow with what
   changed marked on the canvas and listed beside it (code side by side), restored for everyone as one step to undo;
   and its executions, with their statistics and the version each executed.
-- **Executing**: the controls, executing up to one operator (from its card or the canvas's menu), results, console
-  and errors.
+- **Executing**: the controls, executing up to one result (from its tile or the canvas's menu), results, console and
+  errors.
 - **Chats with the agent**, which the catalog keeps as resources: started on the page the app opens on or beside a
   workflow, listed in the navigation, and renamed, shared and deleted as any resource is. Sharing a chat shares the
   workflow the chat made (see [The Agent](#the-agent)).
@@ -81,15 +81,17 @@ frontend-react/
     │   ├── files/      #   the files of a resource: their tree, what kind each is, and what is in one
     │   └── settings/   #   the deployment's public settings, which the navigation and the uploads follow
     ├── features/       # one folder per feature: its backend calls and its components
-    │   ├── workflow/   #   the editor: canvas, cards, chips, menu, comments, code, history, who else is there
+    │   ├── workflow/   #   the editor: its panels, menu, comments, code, history, who else is there
+    │   ├── resource-graph/  # the canvas: what a workflow reads and makes, and an operation's card
     │   ├── execution/  #   executing a workflow: unit, controls, results, console, errors, past executions
     │   ├── agent/      #   the chats with the agent: their list, a chat's socket, turns, cards, questions
     │   ├── computing-unit/  # the user's computing units, and making one
     │   ├── admin/      #   users, executions, computing units and settings of the deployment
-    │   └── auth/ dataset/ environment/ external-resource/ model/ quota/
+    │   └── auth/ dataset/ environment/ external-resource/ lineage/ model/ project/ quota/
     ├── lib/            # shared code without React: the API client, the sign-in, the theme, the resource model
-    │   ├── workflow/   #   a workflow as it is saved, its document and room for editing together, what compiles
-    │   │               #   and what its cards say, and where the canvas draws them
+    │   ├── workflow/   #   a workflow as it is saved, its rules, its document and room for editing together,
+    │   │               #   and what compiles
+    │   ├── resource-graph/  # the workflow as the canvas reads it, where it adds and lays out nodes
     │   └── execution/  #   starting an execution and the engine's socket: their messages, and the client
     ├── styles/         # design tokens: colors, radius, fonts
     └── testing/        # test and story helpers, and the fake backend
@@ -139,31 +141,33 @@ and Jupyter directly); then point `TEXERA_GATEWAY` and `E2E_GATEWAY` at the new 
 
 ## The Canvas
 
-Each operator on a workflow's canvas is a card: the picture of its type, its name, and its settings in one line under
-it, or each setting on a line of its own once the viewer chooses "Show every setting on its card" in the editor's
-menu. While or after an execution, a line under it says the operator's state and the rows it took and put out. Its
-buttons execute the workflow up to it, keep its result after each execution (the eye), and open it. A card that
-cannot be executed as it is says why, and one left out of executions is faded. The canvas is React Flow
-(`src/features/workflow/components/workflow-canvas.tsx`).
+A workflow's canvas draws what the workflow reads and what it makes, from left to right (`src/features/resource-graph/`,
+on React Flow). A version of a dataset or a model, and an external resource whose code something was made from, is a
+capsule: its name, and its kind with the version or the commit. An operation is a mark with its name over it, where
+the lines into it and out of it meet, and each result it makes is a tile after it, one for each of its outputs. A line
+into a mark is a read: of a resource or a result, into one of the operation's inputs, a setting such as a CSV File
+Scan's file, a parameter of a UDF, or its code. The workflow names a version by its ids, never by a path, and the
+capsule asks the backend what it is called (`src/components/resource/version-node.ts`); clicked, it says what the
+backend says of the resource, if the viewer may read it, with a link to its page at that version.
 
-An operator's settings are edited in its card, which opens in place with its pencil, a double click or Enter, and
-closes with Done, Escape or a click on the empty canvas: one card open at a time, which holds the operator's name, its
-settings and its code's button. A change is in the workflow as it is made, so closing saves nothing more. While a card
-is open, the cards under it, in its column, are drawn lower to make room for it, and all the rows are drawn further
-apart when the tallest card, with the most chips any card has, is taller than a row holds. That is the viewer's
-drawing only (`src/lib/workflow/canvas-geometry.ts`): the workflow keeps its places as if every card were closed and
-said its settings in one line, and a card that is moved is kept where it was dropped.
+A version or an external resource is put on the workflow from the list beside the canvas (`put-resource.tsx`), and an
+operation is added with the + of a capsule or a tile (`add-operation.tsx`), which offers the types that can read it,
+and the file to read where the type reads one. A line drawn from a resource to a mark reads it into the operation,
+asking for the port and the file where it must (`read-into.tsx`). A read that would close a cycle, or that a port
+cannot take, is refused wherever it comes from, and the editor says why over the canvas. Each node stays where it was
+put: nothing moves a node but a person, and "Arrange the workflow" in the canvas's menu lays the whole graph out when
+someone asks.
 
-Above a card stand chips of the versions of the datasets and models its operator reads, which its settings name by
-their paths (`src/lib/resource-path.ts`, which reads them as the backend does, and `src/lib/workflow/resources.ts`).
-A chip is drawn from its path alone, so everyone sees it; clicked, it says what the backend says of the resource, if
-the viewer may read it, with a link to its page. Above those stand chips of what the operator was made from, which the
-agent says when it makes an operator of a repository's code (`derivedFrom`, read by `src/lib/workflow/derivations.ts`):
-the external resource's name, the file's and the function's, with the file's whole path and the commit on hover. A
-click opens the resource's page on that file. The engine is never sent them. Under a card stands the chip of the
-result its operator kept in the execution shown, which shows the result in the execution's panel when it is clicked.
-"Show datasets, models, repositories and results" in the menu hides the chips. The browser keeps both choices, for
-every canvas.
+An operation's settings are edited in its card, which hangs under its mark once the mark is clicked, and closes with
+Escape or a click on the empty canvas: one card open per viewer, which holds the operation's name, why it cannot be
+executed, what is read into it, its code, the parameters its code declares, and the form of its other settings. A
+change is in the workflow as it is made, so closing saves nothing more.
+
+A result's tile says where the result stands in the execution shown (not executed yet, being made, kept, made and not
+kept, or failed) and its rows. Its play button executes the workflow up to that result, and the tile opens the result
+as a table or a visualization. "Keep the result" in the menu keeps it after each execution; "Leave out of executions"
+leaves an operation out, with what reads only its results. Beside the canvas, "On this workflow" lists what the
+workflow reads, each once, and the results it makes.
 
 The execution shown is the one the workflow's computing unit holds, which the page follows over the unit's socket
 (`src/lib/execution/client.ts`). A unit holds a workflow's execution only while someone watches it, and for half a
@@ -172,8 +176,8 @@ that the user started and that has ended, as the services recorded it (`src/feat
 ended and why, what each operator did, and the results it still keeps, which the result service reads where the
 execution stored them. The panel then says "Your last execution". It is the user's own, since only whoever started
 an execution, or may use the unit it ran on, reads its results. An execution keeps its results for as long as the
-deployment keeps them, a day by default, and until its unit executes the workflow again: after that the cards still
-say what each operator did, and the panel says that none of its results is kept. A unit tells a socket that opens
+deployment keeps them, a day by default, and until its unit executes the workflow again: after that the tiles still
+say what each result was, and the panel says that none of its results is kept. A unit tells a socket that opens
 the state of no execution first, and what it holds a second or more later, ending with its cluster's status: the
 page waits for that before it takes the unit to hold none.
 
@@ -216,11 +220,11 @@ the code they have open and their cursor in it) is presence, kept by `src/lib/wo
 the others see this person (`me`). Following someone is the editor's own doing: it selects what they select, and
 opens and closes their code with them, never their card.
 
-One person at a time edits an operator's settings. Whoever opens its card to change it tells the others, and of two
+One person at a time edits an operation's settings. Whoever opens its card to change it tells the others, and of two
 who open one card, whoever began first holds it until they close it or leave (`src/lib/workflow/holds.ts`, the one
 answer to who holds what). The others see "Grace is editing" on its card, in her color, and until she is done they
-open it only to read: its eye, the canvas's menu and the keys change, cut and delete nothing of it. They still move
-it, link it and type in its code, which is shared text. A hold stops changing, never reading, and it coordinates
+open it only to read: the canvas's menu and the keys change, cut and delete nothing of it. They still move it, draw
+reads into it and type in its code, which is shared text. A hold stops changing, never reading, and it coordinates
 people in the app only: the service takes every change, and undo, redo and restoring a version do not look at holds.
 Someone who may only view the workflow, or who looks at a version, holds nothing.
 
@@ -277,25 +281,27 @@ that was written in last, of those the user may read, and lists the others to ch
    all it found. A card's **+** picks it to go with the next message, so that "this model" is that one. What is
    picked stands above the message box, and a message that was sent says what went with it. An external resource the
    agent added, as a repository named to it, is a card too, whose name opens its page.
-2. **An operator.** "Ask the agent about this" in the canvas's menu on one operator puts it above the message box,
+2. **An operation.** "Ask the agent about this" in the canvas's menu on one operation puts it above the message box,
    "About: Calculate densities", with the keyboard in the box, until the message goes with it or it is taken out. The
-   agent is told the operator (`{ kind: "operator", workflowId, operatorId, name, operatorType }`), and the message
-   says what it was about, which selects the operator on the canvas when it is clicked.
+   agent is told the operation (`{ kind: "operator", workflowId, operatorId, name, operatorType }`, by the words of
+   its protocol), and the message says what it was about, which selects the operation on the canvas when it is
+   clicked.
 3. **A file.** The paperclip brings a file: it becomes a private dataset of the user's, named after the file
    (`src/features/dataset/file-dataset.ts`), and is picked. The agent gives it a name and a description when the user
-   asks to keep it, and the workflow goes on reading it by its new name.
+   asks to keep it, and the workflow goes on reading it, as it names the version by its ids, which a new name leaves
+   as they are.
 4. **Questions.** Where a choice is the person's, such as which of several computing units to execute on, the agent's
    answer ends on a question with its choices. Picking one says it in the chat, as their next message.
 5. **What it did** is told a line a step while it works, and folds into one line once it has answered.
 6. **The canvas follows it.** While the agent works it is in the room, and the editor follows it as it would a person
-   (`guide` in `workflow-editor.tsx`): each operator is brought into view as it is added. Doing anything on the canvas
+   (`guide` in `workflow-editor.tsx`): each operation is brought into view as it is added. Doing anything on the canvas
    stops following, until the agent comes anew.
 7. **The execution on the page** is the agent's, since the page executes on the unit the chat chose when that unit is
    one of the user's own.
 
-The page wires the three features together (`src/routes/_signed-in/workflows/$workflowId.tsx`): the chat is told the
-warehouse the page chose and the operator asked about from the canvas, tells the page the unit the agent chose and the
-operator a message is about, for the canvas to select, and is given the way to make a dataset of a file.
+The page wires the three features together (`src/routes/_anyone/workflows/$workflowId.tsx`): the chat is told the
+warehouse the page chose and the operation asked about from the canvas, tells the page the unit the agent chose and
+the operation a message is about, for the canvas to select, and is given the way to make a dataset of a file.
 
 **Where a resource came from** is the catalog's to say too: a workflow that reached the user through a chat is marked
 with that chat in the list of workflows, and the editor of a workflow, like the page of a dataset, says the chat it
@@ -303,13 +309,14 @@ was made in, with the way to the chat (`src/components/resource/resource-origin.
 
 ## A Workflow's History
 
-The backend keeps a workflow as it is saved now, and for each save a JSON patch back to the save before it. The
-app rebuilds every version from those patches (`src/lib/workflow/versions.ts`), rather than asking the backend for
-one: the backend's own rebuilding gives the version before the one asked for. What a version changed is worked out
-by comparing it with the one before it (`src/lib/workflow/diff.ts`): operators added, removed and changed property by
-property, links, places, comments and settings. Looking at a version never touches the workflow: the canvas draws
-the version, and everyone else goes on editing. Restoring one is an edit like any other, made in the room for
-everyone, changing only what differs, and undone in one step.
+The backend keeps each version of a workflow whole, as the save that made it saved it, and never changes a version
+once it is written, so that the record of an execution can name the version that ran. A save that only moves nodes,
+or holds them in another order, makes no version (`WorkflowContents.differBeyondPlaces`; `sameButPlaces` in
+`src/lib/workflow/diff.ts` for the test backend). What a version changed is worked out by comparing it with the one
+before it (`src/lib/workflow/diff.ts`): resources put on and taken off, operations added, removed and changed setting
+by setting, reads, results kept, places, comments and settings. Looking at a version never touches the workflow: the
+canvas draws the version, and everyone else goes on editing. Restoring one is an edit like any other, made in the room
+for everyone, changing only what differs, and undone in one step.
 
 ## Tests
 
@@ -328,7 +335,7 @@ then each other. `E2E_GATEWAY` points the tests
 at another gateway, and `E2E_REACT_URL` at this app on a dev server, such as `http://localhost:5173/alpha/`.
 
 The stories of the workflow canvas and of the editor draw them from literal data, the editor on a workflow of its own
-that enters no room, and check in Chrome what jsdom cannot see: where cards and chips are drawn, what is seen, and
+that enters no room, and check in Chrome what jsdom cannot see: where nodes and cards are drawn, what is seen, and
 that no text is under 12px. Each checks that it asked the backend nothing, not even for a socket.
 
 The tests in `e2e/workflow/`, `e2e/compute/` and `e2e/public/` are of building a workflow, the

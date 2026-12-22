@@ -52,11 +52,11 @@ for the layout and the commands.
     its search, order, filter of public ones and switch of views; a kind adds to its items through `itemDetails`,
     never with a list of its own. A view is one layout in `resource-views.ts`, made of the parts in
     `resource-item.tsx`: a new view is one more layout and one more line there.
-  - A version of a dataset or a model that something reads, such as an operator, is a `ResourceChip`, drawn from its
-    path alone, which looks the resource up only once it is opened (`resourceLookupQuery`). A file of an external
-    resource that something was made from, such as an operator's code, is a `DerivationChip`, a link to the
-    resource's page on that file. A kind's color, its name and its page at a version or on a file are fields of
-    `kinds.tsx` (`tone`, `singular`, `versionPage`, `filePage`), and the versions of any kind are read through
+  - What a version that a workflow reads is called is asked of the backend by its ids (`versionNodeQuery`, in
+    `version-node.ts`), and for a guest among what anyone may read. Clicked, it opens a `ResourcePopover`, which
+    looks the resource up by its owner and name only once it is opened (`resourceLookupQuery`) and links to its page
+    at that version. A kind's color, its name and its page at a version or on a file are fields of `kinds.tsx`
+    (`tone`, `singular`, `versionPage`, `filePage`), and the versions of any kind are read through
     `versionListQuery`.
   - A person anywhere (an owner, a collaborator, the user in the header) is a `UserAvatar` from `components/`.
   - **`floating/`**: a panel over a canvas is a `FloatingPanel` in a `FloatingArea`, never a panel positioned by hand;
@@ -71,20 +71,32 @@ for the layout and the commands.
   and keep screen breakpoints (`md:`) to the shell. A shared component reads nothing from the address.
 - **Forms** use `Field`, `FieldLabel` and `FieldError` from `components/ui/field`, and read their values with
   `formText` from `lib/form.ts`.
-- **Workflows** (`lib/workflow/`, `features/workflow/`):
-  - The saved shape of a workflow (`model.ts`) keeps the engine's own names and every key it does not know. What the
-    agent says an operator was made from (`derivedFrom`) is kept as it is too, read only through `derivations.ts`,
-    and never sent to the engine: the logical plan takes an operator's settings alone (`plan.ts`).
+- **Workflows** (`lib/workflow/`, `features/workflow/`), as `design/workflow-graph.md` defines them:
+  - A workflow is a graph of two kinds of nodes (`model.ts`): resources (the versions of datasets and models it reads,
+    the external resources its code came from, and the results its operations make) and operations. A result names
+    the operation and the output port that make it; a read names what an operation reads and the port it reads it into
+    (`input-N`, `setting:<key>`, `parameter:<name>` or `code`). The shape is the contract's (`api/workflow.tsp`), so
+    nothing is renamed on the way in or out. The app never builds the engine's plan: an execution sends the workflow
+    and the result to execute up to, and the compiler makes the plan.
+  - No setting or UDF parameter holds a path. A file or a version that an operation reads is a read of a version node
+    into the port of that setting or parameter (`resources.ts`), which the compiler fills, once it has checked that
+    the reader may read the version. A version node holds the version's `rid` and `vno`, and what the version is
+    called is asked of the backend (`versionNodeQuery`). The app writes no path of a version: it asks the File
+    Service for a version's files by the resource's id and the version's (`fileTreeQuery`).
+  - The rules of the shape (`rules.ts`) hold wherever a change comes from: `WorkflowDocument` refuses a change that
+    would break one and returns why, the shared editing service takes back a change that breaks one all the same
+    (`keepRules`), and the editor shows the refusal over the canvas (`use-workflow-editing.ts`). Each node keeps its
+    place: nothing moves a node but a person, or `arrange` when someone asks for it.
   - Everything on the canvas is read and changed through `document.ts`; nothing else touches the Yjs types. Each
     method of `WorkflowDocument` is one step to undo and one change to everyone else in the room. The one
-    exception is an operator's code, which is shared text that the code editor types into (`document.code()`).
+    exception is an operation's code, which is shared text that the code editor types into (`document.code()`).
   - The app never loads or saves a workflow's content: the shared editing service does (`shared-editing-service/`,
     `room.ts`). What the app and the service agree on is in `shared-editing.ts` and `document.ts`, and the service
     imports nothing else of the app.
   - Where each person is (selection, pointer, the card they edit, open code) goes through `WorkflowRoom`; components
     read it as `collaborators` and `me` (`RoomState`) and never touch the awareness, except the code editor for the
     cursors in code.
-  - Who holds an operator is `holds.ts`'s answer: of those who opened its card to change it, whoever began first.
+  - Who holds an operation is `holds.ts`'s answer: of those who opened its card to change it, whoever began first.
     Components never compare awareness fields. The editor asks once (`heldByOthers`) and gives the answer to the
     canvas and to the commands, which change only what no one else holds (`changeable`) and say who has the rest
     (`leftAlone`); a card someone else holds opens only to read. A hold stops changing, never reading, and coordinates
@@ -92,31 +104,24 @@ for the layout and the commands.
     look, or who looks at a version, claims nothing.
   - Someone else is drawn in their color through `presenceClassNames`, and who is editing is worded by
     `editingNotice` (`components/canvas/presence.ts`).
-  - An operator is a card on the canvas (`operator-node.tsx`), and its settings are edited in its card, never in a
-    panel: one card open per viewer, with the operator's properties in it (`operator-properties.tsx`). The canvas only
-    asks for a card to open or close (`editing`, `onEdit`). In the editor, `edit()` opens and closes it, except that a
-    card open to change an operator that someone else turns out to hold just closes, and leaves its code open; the
-    public copy of a workflow keeps its own open card. The canvas takes the open card's body as a render prop (`card`), and what
-    every card needs of the canvas reaches it through `CardCanvasContext` (`card-canvas.ts`), never through a node's
-    data. What floats over the canvas is the workspace, the details (what a version changed, comments, code) and the
-    execution's panel.
-  - An operator's name is `operatorName` (`lib/workflow/operator-name.ts`). What a card says of its settings is
-    `summary.ts`, whose `valueText` is the one way a value is written, as in what a version changed; rows are
-    `formatRows` (`lib/format.ts`). How much a card says, and whether its chips show, are each viewer's choices
-    (`use-card-density.ts`, `use-chips-shown.ts`).
-  - A path of a dataset's or a model's version, or of a file in one, is read and written by `lib/resource-path.ts`, as
-    the server reads it (`FileResolver.scala`), never split by hand; the versions an operator reads are `resources.ts`.
-  - Where the canvas draws what the workflow does not place (the chips around a card, the rows further apart for tall
-    cards, the room an open card makes) is `canvas-geometry.ts`. Every place the canvas reports, as a drop, is one the
-    workflow keeps (`keptPlaces`), never a drawn one.
-  - What the canvas's own elements keep from it (keys, the clipboard, right and double clicks) is `ownEvents` for the
-    open card and `chipEvents` for a chip, in `keys.ts`, beside `typing` and `undoing`, which every handler of keys in
-    the editor asks.
-  - Executing up to an operator is `useExecutionUpTo` (`features/execution/`), which the route gives the editor: the
-    card's play button and the canvas menu's item ask it.
+  - An operation's settings are edited in its card, never in a panel: one card open per viewer (`GraphOpening`),
+    which the editor keeps, and the public copy of a workflow its own. The card holds the operation's name, why it
+    cannot be executed, what is read into it (`operation-reads.tsx`), its code, the parameters its code declares, and
+    the form of the rest (`operator-properties.tsx`); a setting that a version is read into is listed with what is
+    read, never typed in. What floats over the canvas is the workspace, the details (what a version changed,
+    comments, code) and the execution's panel.
+  - An operation's name is `operatorName` (`lib/workflow/operator-name.ts`). A value is written in a short line by
+    `valueText` (`summary.ts`), as in what a version changed; rows are `formatRows` (`lib/format.ts`).
+  - The keys pressed in an open card, and in a list that one of its fields opens, are the card's alone
+    (`operation-card.tsx`); every other handler of keys in the editor asks `typing` and `undoing` (`keys.ts`).
+  - Executing up to a result is `useExecutionUpTo` (`features/execution/`), which the route gives the editor: a
+    result's play button asks it with the operation and the result's port, and the canvas menu's item with the
+    operation alone, for its first result; the result's id is the execution's target.
+    What an execution leaves out is `executablePart` (`graph.ts`): an operation that is disabled, cannot be executed,
+    or reads into one of its inputs only results of operations left out. The agent leaves out the same.
   - What a property is where its schema does not say (a dataset's file, a UDF's environment) is in the two
     tables of `property-schema.ts`, by the property's name. Add a row there, never a test of a name in a component.
-  - An operator's problem keeps it from being executed (`validation.ts`); a warning, such as a column of an
+  - An operation's problem keeps it from being executed (`validation.ts`); a warning, such as a column of an
     unexpected type, is shown under its field and keeps nothing from happening (`columnTypeWarnings`).
   - A document is only brought together with documents of its own lineage (`writeContent` in `document.ts`):
     nothing but the service fills a room, and a client whose room was filled anew starts with an empty document.
@@ -126,36 +131,34 @@ for the layout and the commands.
     `language-help.ts`.
   - The parameters a UDF's code declares are read from the code (`udf-parameters.ts`), by the person typing it, a
     moment after they stop (`use-udf-parameters.ts`): what someone else types is theirs to keep in step.
-  - A workflow's versions are rebuilt from the backend's patches in `versions.ts`; never use the backend's own
-    rebuilding of one version (`GET /version/{wid}/{vid}`), which is one save off. What changed between two states of
-    a workflow is `diff.ts`, the one place that compares them; restoring one is `WorkflowDocument.restore()`.
+  - The backend keeps each version of a workflow whole (`versions.ts`), and a save that only moves nodes, or holds
+    them in another order, makes none: a version is never changed once it is written, as the record of an execution
+    names the version that ran. What changed between two states of a workflow is `diff.ts`, the one place that
+    compares them; restoring one is `WorkflowDocument.restore()`.
   - What is copied from a canvas is a piece of a workflow in the content's own shape (`clipboard.ts`), on the system
     clipboard.
   - A Texera keyword of an operator's JSON schema (`autofill`, `hideTarget`, `toggleHidden`, `widget`) is read in
     `property-schema.ts` and nowhere else; the form draws what that file says.
-  - The canvas library is React Flow, used only in `workflow-canvas.tsx`, the nodes it draws (`operator-node.tsx`,
-    `resource-chip-node.tsx`, `derivation-chip-node.tsx`, `result-chip-node.tsx`), the canvas of a resource graph and
-    its nodes (`resource-graph-canvas.tsx`, `graph-nodes.tsx`) and the pieces of a canvas in `components/canvas/`
-    (`comment-node.tsx`, `under-node.tsx`). The canvas reports
+- **The canvas of a workflow** (`lib/resource-graph/`, `features/resource-graph/`) draws it as what it reads and what
+  it makes:
+  - `graph.ts` reads the workflow with what the canvas needs at hand: what each operation reads and makes, the name it
+    goes by, and which output of it each result is. Where each result stands in the execution shown is `states.ts`.
+    What is added from the canvas, placed beside what it reads so that nothing else moves, is `edit.ts`; `layout.ts`
+    lays the whole graph out from left to right, only when someone asks to arrange it. None of them imports React.
+  - React Flow is used only in the canvas (`resource-graph-canvas.tsx`), what it draws (`graph-elements.ts`,
+    `graph-nodes.tsx`) and the pieces of a canvas in `components/canvas/` (`comment-node.tsx`, `under-node.tsx`). A
+    version or an external resource is a capsule (`resource-capsule.tsx`), a result a tile (`result-tile.tsx`), and
+    an operation a mark (`operation-mark.tsx`) whose card hangs under it (`operation-card.tsx`). The canvas reports
     what is selected and where it was right-clicked; what can be done there is the editor's (`use-canvas-commands.ts`,
     `canvas-menu.tsx`). A menu item that cannot be chosen for a reason stays where the keyboard goes, and says why
     under its name.
-- **Resource graphs** (`lib/resource-graph/`, `features/resource-graph/`) draw a workflow as what it reads and what it
-  makes (`design/workflow-graph.md`):
-  - `graph.ts` reads a workflow's content as resources (each version of a dataset or a model, each external resource
-    at a commit, each output port's result) and operations (each operator, from what it reads to what it makes); a
-    comment box stays a note, and nothing else is a node. Where each result stands in the execution shown is
-    `states.ts`, and where each element is drawn is `layout.ts` (dagre, left to right). None of them imports React,
-    and the workflow keeps nothing of what they say.
-  - The canvas (`resource-graph-canvas.tsx`) draws, follows the room and opens. A kept result opens the editor's own
-    card of rows (`result`), and an operation its operator's settings (`settings`). What it changes, it asks the page
-    for (`GraphChanges`): adding an operation from what it reads, removing one, executing up to a result.
-  - The list beside a graph (`resource-graph-list.tsx`) reads the same content: what the graph reads, each once, and
-    the results its operations make, in the order the graph is read from left to right.
-  - The route gives both to the editor (`resources`), which opens on the graph, with the list in the workspace panel's
-    first view, "On this workflow"; the toolbar's switch shows the canvas of operators in the graph's place. The
-    editor does the changing: putting a resource on the workflow (`put-resource.tsx`), adding an operation from a
-    version or a result (`add-operation.tsx`), and opening an operation's code in its code panel.
+  - What the canvas changes, it asks the page for (`GraphChanges`, `use-graph-changes.ts`): putting a resource on the
+    workflow (`put-resource.tsx`), adding an operation from a version or a result (`add-operation.tsx`), reading a
+    resource into an operation by a line drawn between them, which asks for the port and the file where it must
+    (`read-into.tsx`), removing, arranging, and executing up to a result.
+  - The list beside the canvas (`resource-graph-list.tsx`) reads the same content: what the workflow reads, each once,
+    and the results its operations make, in the order the graph reads from left to right. It is the workspace panel's
+    first view, "On this workflow".
 - **The files of a resource** (`components/files/`), a dataset's or a model's version or an external resource's
   repository, are a tree (`files.ts`, `FileTree`). What kind a file is, and so how it is shown, is the table in
   `file-kinds.ts`, by its extension, since the File Service types nearly every file the same. `preview.ts` reads what is
