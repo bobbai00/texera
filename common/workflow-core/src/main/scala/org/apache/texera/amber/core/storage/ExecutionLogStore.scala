@@ -33,6 +33,7 @@ import org.apache.texera.amber.core.workflowruntimestate.WorkflowFatalError
 import org.apache.texera.amber.util.JSONUtils.objectMapper
 
 import java.net.URI
+import scala.jdk.CollectionConverters._
 
 /**
   * One row of an execution's log: a change of the run's state. Made with
@@ -60,6 +61,13 @@ final case class ExecutionLogEntry(
     * reason the row gives, else the message of its first error. None when it gives neither.
     */
   def reason: Option[String] = detail.flatMap(ExecutionLogDetail.reason)
+
+  /**
+    * The operators the row's errors name, each with the message of the first error that names
+    * it: what each operator that failed failed of.
+    */
+  def operatorErrors: Map[String, String] =
+    detail.map(ExecutionLogDetail.operatorErrors).getOrElse(Map.empty)
 }
 
 object ExecutionLogEntry {
@@ -131,6 +139,23 @@ private object ExecutionLogDetail {
       .orElse(text(node.path("errors").path(0).path("message")))
       .map(cut)
   }
+
+  def operatorErrors(detail: String): Map[String, String] =
+    objectMapper
+      .readTree(detail)
+      .path("errors")
+      .elements()
+      .asScala
+      .flatMap(error =>
+        for {
+          operator <- text(error.path("operatorId"))
+          message <- text(error.path("message"))
+        } yield operator -> message
+      )
+      .foldLeft(Map.empty[String, String]) {
+        case (first, (operator, message)) =>
+          if (first.contains(operator)) first else first.updated(operator, message)
+      }
 
   private def text(node: JsonNode): Option[String] = Option(node.textValue()).filter(_.nonEmpty)
 

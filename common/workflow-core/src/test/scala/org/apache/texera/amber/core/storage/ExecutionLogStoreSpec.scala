@@ -72,14 +72,17 @@ class ExecutionLogStoreSpec extends AnyFlatSpec with Matchers with EmbeddedJdbcC
       errors: Seq[WorkflowFatalError] = Nil
   ): ExecutionLogEntry = ExecutionLogEntry.state(seq, timeOf(seq), state, reason, errors)
 
-  private def error(message: String): WorkflowFatalError =
+  private def error(
+      message: String,
+      operatorId: String = "PythonUDFV2-operator-1"
+  ): WorkflowFatalError =
     WorkflowFatalError(
       EXECUTION_FAILURE,
       Timestamp(seconds = 1794873600L, nanos = 123456789),
       message,
       "<stack trace>",
-      "PythonUDFV2-operator-1",
-      "Worker:WF12-PythonUDFV2-operator-1-main-0"
+      operatorId,
+      s"Worker:WF12-$operatorId-main-0"
     )
 
   /** Appends each entry in a commit of its own, a second after the entry's time. */
@@ -135,6 +138,19 @@ class ExecutionLogStoreSpec extends AnyFlatSpec with Matchers with EmbeddedJdbcC
     stateRow(4, "FAILED", errors = Seq(error("x" * 499 + "😀"))).reason shouldBe Some("x" * 499)
     stateRow(5, "FAILED", errors = Seq(error("x" * 498 + "😀"))).reason shouldBe
       Some("x" * 498 + "😀")
+  }
+
+  "ExecutionLogEntry.operatorErrors" should "name each operator an error came from, with its first error's message" in {
+    val errors = Seq(
+      error("first"),
+      error("second"),
+      error("too few rows", operatorId = "Limit-operator-2"),
+      error("the unit was lost", operatorId = "")
+    )
+    stateRow(1, "FAILED", errors = errors).operatorErrors shouldBe
+      Map("PythonUDFV2-operator-1" -> "first", "Limit-operator-2" -> "too few rows")
+    stateRow(2, "KILLED", reason = Some("killed by the user")).operatorErrors shouldBe empty
+    stateRow(3, "COMPLETED").operatorErrors shouldBe empty
   }
 
   // ---------------------------------------------------------------------------
