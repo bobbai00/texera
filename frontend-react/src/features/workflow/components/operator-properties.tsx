@@ -128,7 +128,7 @@ export function OperatorProperties({
           problem={parametersProblem}
           disabled={disabled}
           onChange={parameters => onProperty(udfParametersProperty, parameters)}
-          onAdd={(name, type) => onAddParameter?.(name, type) ?? "The code cannot be changed here."}
+          onAdd={onAddParameter}
         />
       )}
       <div ref={form}>

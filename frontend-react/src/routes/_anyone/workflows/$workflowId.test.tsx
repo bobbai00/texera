@@ -2323,6 +2323,29 @@ class ProcessTupleOperator(UDFOperatorV2):
     );
   });
 
+  it("closes the form once a parameter is declared, and says why the same name is not declared again", async () => {
+    const { wid } = addUdfWorkflow("pass");
+    const { user } = await openEditor(wid);
+    const card = await openCard("Python UDF");
+    const declare = async (name: string) => {
+      await user.click(within(card).getByRole("button", { name: "Add a parameter" }));
+      const form = within(card).getByRole("form", { name: "New parameter" });
+      await user.type(within(form).getByRole("textbox", { name: "Name" }), name);
+      await user.click(within(form).getByRole("button", { name: "Declare it in the code" }));
+      return form;
+    };
+
+    expect(await declare("rate")).not.toBeInTheDocument();
+    expect(await within(card).findByRole("textbox", { name: "rate string" })).toBeInTheDocument();
+    const form = await declare("rate");
+
+    expect(within(form).getByRole("alert")).toHaveTextContent("The parameter rate is declared already.");
+    await waitFor(() =>
+      expect(savedOperation(wid, "udf")?.settings[codeProperty]).toContain('self.UiParameter(name="rate"')
+    );
+    expect(String(savedOperation(wid, "udf")?.settings[codeProperty]).split('name="rate"')).toHaveLength(2);
+  });
+
   it("says what is wrong when the code declares a name twice, and keeps the parameters it had", async () => {
     const { wid } = addUdfWorkflow(
       `${declared}\n        self.again = self.UiParameter("count", AttributeType.LONG).value`

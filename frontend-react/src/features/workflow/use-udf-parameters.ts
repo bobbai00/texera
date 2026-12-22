@@ -21,8 +21,8 @@ import { useEffect, useState } from "react";
 import type { Transaction, YTextEvent } from "yjs";
 import { sameValue } from "@/lib/workflow/diff";
 import type { WorkflowDocument } from "@/lib/workflow/document";
-import { udfParametersProperty } from "@/lib/workflow/resources";
-import { declaredParameters, type UdfParameter } from "@/lib/workflow/udf-parameters";
+import { keptParameters, udfParametersProperty } from "@/lib/workflow/resources";
+import { declaredParameters } from "@/lib/workflow/udf-parameters";
 
 /** How long after the last keystroke the code is read again for its parameters. */
 const readDelayMs = 200;
@@ -46,11 +46,12 @@ export function useUdfParameters(
     let timer: ReturnType<typeof setTimeout> | undefined;
     const read = () => {
       const operation = document.content().operations.find(each => each.id === operatorId);
-      const current = (operation?.settings[udfParametersProperty] ?? []) as UdfParameter[];
-      const declared = declaredParameters(code.toJSON(), current);
+      // What is kept there may be anything, as a workflow saved elsewhere holds: what is no parameter is no value of one.
+      const kept = operation?.settings[udfParametersProperty] ?? [];
+      const declared = declaredParameters(code.toJSON(), keptParameters(kept));
       if ("problem" in declared) return setProblem(declared.problem);
       setProblem(undefined);
-      if (!sameValue(declared.parameters, current)) {
+      if (!sameValue(declared.parameters, kept)) {
         document.setSetting(operatorId, udfParametersProperty, declared.parameters);
       }
     };

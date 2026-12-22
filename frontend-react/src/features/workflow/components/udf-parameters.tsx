@@ -22,7 +22,7 @@ import { type FormEvent, useId, useState } from "react";
 import { ErrorAlert } from "@/components/feedback/error-alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { Field, FieldDescription, FieldLabel, FieldTitle } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { type ParameterType, parameterTypes, type UdfParameter } from "@/lib/workflow/udf-parameters";
@@ -33,8 +33,11 @@ export interface UdfParametersProps {
   problem?: string;
   disabled?: boolean;
   onChange: (parameters: UdfParameter[]) => void;
-  /** Declares one more parameter in the code, and says what kept it from doing so, if anything did. */
-  onAdd: (name: string, type: ParameterType) => string | undefined;
+  /**
+   * Declares one more parameter in the code, and says what kept it from doing so, if anything did. Without it, none is
+   * declared here.
+   */
+  onAdd?: (name: string, type: ParameterType) => string | undefined;
 }
 
 /** What each type of value is given with. Every value is kept as text, which the engine reads as its type. */
@@ -73,7 +76,7 @@ export function UdfParameters({ parameters, problem, disabled, onChange, onAdd }
           onChange={value => setValue(index, value)}
         />
       ))}
-      {!disabled && <AddParameter onAdd={onAdd} />}
+      {!disabled && onAdd && <AddParameter onAdd={onAdd} />}
     </section>
   );
 }
@@ -90,11 +93,12 @@ function ParameterField({
   const id = useId();
   const { attribute, value, inputType } = parameter;
   const kind = inputType ?? attribute.attributeType;
-  const label = (
-    <FieldLabel htmlFor={id}>
+  const named = (
+    <>
       {attribute.attributeName} <span className="font-normal text-muted-foreground">{kind}</span>
-    </FieldLabel>
+    </>
   );
+  const label = <FieldLabel htmlFor={id}>{named}</FieldLabel>;
 
   if (attribute.attributeType === "boolean") {
     return (
@@ -109,11 +113,14 @@ function ParameterField({
       </Field>
     );
   }
+  // One that takes a version has nothing to type in: it is named, and says where its version comes from.
   if (inputType) {
     return (
-      <Field>
-        {label}
-        <FieldDescription id={id}>
+      <Field
+        aria-labelledby={`${id}-name`}
+        aria-describedby={`${id}-description`}>
+        <FieldTitle id={`${id}-name`}>{named}</FieldTitle>
+        <FieldDescription id={`${id}-description`}>
           Read from a version on the canvas: draw a line from it to this operation.
         </FieldDescription>
       </Field>
@@ -136,7 +143,7 @@ function ParameterField({
   );
 }
 
-function AddParameter({ onAdd }: { onAdd: UdfParametersProps["onAdd"] }) {
+function AddParameter({ onAdd }: { onAdd: NonNullable<UdfParametersProps["onAdd"]> }) {
   const [adding, setAdding] = useState(false);
   const [type, setType] = useState<ParameterType>("string");
   const [problem, setProblem] = useState<string>();
