@@ -19,7 +19,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { ResultStatus } from "@/lib/resource-graph/states";
-import { resultWords } from "./result-words";
+import { resultWords, standingWords } from "./result-words";
 
 const status = (rest: Partial<ResultStatus>): ResultStatus => ({
   state: "planned",
@@ -43,11 +43,29 @@ describe("resultWords", () => {
     ["a result made and not kept, without rows", status({ state: "not-kept" }), { headline: "Not kept" }],
     ["a failed result says so, whatever it holds", status({ state: "failed", rows: 7 }), { headline: "Failed" }],
     [
+      "a result of an operator the execution reused, which is not read, says so, and no rows",
+      status({ state: "not-kept", reused: true, columns: 26 }),
+      { headline: "Reused", detail: "26 columns" },
+    ],
+    [
+      "a result of an operator the execution reused, which it read, says its rows",
+      status({ state: "kept", reused: true, rows: 10 }),
+      { headline: "10 rows" },
+    ],
+    [
       "a visualization, without its one column",
       status({ state: "kept", visualization: true, columns: 1, rows: 1 }),
       { headline: "Visualization" },
     ],
   ])("%s", (_, given, words) => {
     expect(resultWords(given)).toEqual(words);
+  });
+});
+
+describe("standingWords", () => {
+  it("says where a result stands, and that its operator was reused where nothing of it was made", () => {
+    expect(standingWords(status({ state: "not-kept" }))).toBe("made, not kept");
+    expect(standingWords(status({ state: "not-kept", reused: true }))).toBe("reused, not executed");
+    expect(standingWords(status({ state: "kept", reused: true }))).toBe("kept");
   });
 });

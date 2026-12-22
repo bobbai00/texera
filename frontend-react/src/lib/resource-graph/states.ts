@@ -43,6 +43,8 @@ export interface ResultStatus {
   earlier: boolean;
   /** The engine's word for where its operator stands in the execution shown, where it stands anywhere. */
   operatorState?: string;
+  /** Whether the execution shown reused its operator: it did not execute it. */
+  reused?: boolean;
 }
 
 /** What the editor knows of the execution it shows, and of the workflow's columns, each by operator. */
@@ -107,8 +109,12 @@ export function resultStatusesOf(graph: ResourceGraph, shown: ExecutionShown): R
       const kept = operation.disabled ? undefined : resultOf(shown.results, operation.id, port);
       const columns = shown.outputSchemas?.[operation.id]?.[port];
       const state = stateOf(progress?.state, kept !== undefined);
-      // What an operator put out is counted over all its outputs, so it is one output's only where it has one.
-      const putOut = progress && operation.makes.length === 1 && state !== "planned" ? progress.outputRows : undefined;
+      // What an operator put out is counted over all its outputs, so it is one output's only where it has one; and
+      // an operator the execution reused put out nothing it counted, so its rows are those of a result of it it read.
+      const putOut =
+        progress && !progress.reused && operation.makes.length === 1 && state !== "planned"
+          ? progress.outputRows
+          : undefined;
       const rows = kept?.kind === "table" ? kept.totalRows : putOut;
       statuses[id] = {
         state,
@@ -118,6 +124,7 @@ export function resultStatusesOf(graph: ResourceGraph, shown: ExecutionShown): R
           kept?.kind === "visualization" || (columns?.length === 1 && columns[0].attributeName === pageColumn),
         earlier: kept?.earlier !== undefined,
         ...(progress && { operatorState: progress.state }),
+        ...(progress?.reused && { reused: true }),
       };
     });
   }

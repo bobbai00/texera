@@ -70,10 +70,16 @@ export function recordedExecution(
   const ending = answeredState(standing);
   if (!ending || activeStates.has(ending.state)) return undefined;
   const { state, errors } = ending;
+  // An operator the execution reused completed with no worker: its record keeps no other word of it.
   const operators: Record<string, OperatorProgress> = Object.fromEntries(
-    statistics.map(({ operatorId, inputRows, outputRows, status }) => [
+    statistics.map(({ operatorId, inputRows, outputRows, workers, status }) => [
       operatorId,
-      { state: activeStates.has(status as ExecutionState) ? state : status, inputRows, outputRows },
+      {
+        state: activeStates.has(status as ExecutionState) ? state : status,
+        inputRows,
+        outputRows,
+        ...(status === "Completed" && workers === 0 && { reused: true }),
+      },
     ])
   );
   // A recorded result is read once and does not change, so it has the one revision, before any that a unit counts.

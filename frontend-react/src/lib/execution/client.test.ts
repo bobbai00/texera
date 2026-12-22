@@ -149,7 +149,13 @@ const running = (...operatorIds: string[]) => ({
   operatorStatistics: Object.fromEntries(
     operatorIds.map(id => [
       id,
-      { operatorState: "Running", aggregatedInputRowCount: 0, aggregatedOutputRowCount: 0, numWorkers: 1 },
+      {
+        operatorState: "Running",
+        aggregatedInputRowCount: 0,
+        aggregatedOutputRowCount: 0,
+        numWorkers: 1,
+        reusedFromCache: false,
+      },
     ])
   ),
 });
@@ -358,6 +364,35 @@ describe("ExecutionClient", () => {
     await client.page("split", 1, 1, 10);
     expect(requests).toContainEqual(
       expect.objectContaining({ type: "ResultPaginationRequest", operatorID: "split", portIndex: 1, pageIndex: 1 })
+    );
+  });
+
+  it("tells an operator the execution reused, whose rows it did not count", async () => {
+    const say = speakForTheEngine();
+    const client = await connect();
+    say({ type: "WorkflowStateEvent", state: "Running", executionId: 4 });
+    await vi.waitFor(() => expect(client.snapshot().executionId).toBe(4));
+
+    say({
+      type: "OperatorStatisticsUpdateEvent",
+      operatorStatistics: {
+        scan: {
+          operatorState: "Completed",
+          aggregatedInputRowCount: 0,
+          aggregatedOutputRowCount: 0,
+          numWorkers: 0,
+          reusedFromCache: true,
+        },
+      },
+    });
+
+    await vi.waitFor(() =>
+      expect(client.snapshot().operators.scan).toEqual({
+        state: "Completed",
+        inputRows: 0,
+        outputRows: 0,
+        reused: true,
+      })
     );
   });
 

@@ -443,6 +443,7 @@ export function executionHandlers(db: MockDb) {
               aggregatedInputRowCount: rows(inputs.reduce((sum, count) => sum + count, 0)),
               aggregatedOutputRowCount: rows(outputs[id]?.rows.length ?? 0),
               numWorkers: 1,
+              reusedFromCache: false,
             },
           ];
         })

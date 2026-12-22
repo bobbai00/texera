@@ -280,10 +280,10 @@ and other workflows read it, and a run reads it instead of computing it again.
    the version's table (`ResultScanSourceOpDesc`), with its columns, found for whoever compiles, and refuses a version
    that does not exist or that the person may not read, naming the read. The Dashboard lets the run's computing unit
    read the tables those operators name.
-6. **Operations a run skips.** An operation a run does not execute, because the run reads saved results after it
-   instead, stands reused. Its results say the rows they hold where that is known: those of the saved result that is
-   read, or those the operation put out in the run that made the saved result read after it. A result never shows 0
-   rows because its operation did not run.
+6. **Operations a run skips.** An operation a run does not execute, because the run reads saved results in its place
+   or after it, stands reused: the engine says so (`reusedFromCache`), and its record gives it no worker. Its results
+   say the rows of a saved result of it that the run reads, and otherwise that the operation was reused. A result
+   never shows 0 rows because its operation did not run.
 7. **Each output its own.** The engine's live updates name the output port, so an operation with two outputs shows
    each result's own rows.
 

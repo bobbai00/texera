@@ -21,7 +21,7 @@ import { cn } from "cn";
 import { ChartColumnIcon, CircleXIcon, HistoryIcon, LoaderCircleIcon, type LucideIcon, Rows3Icon } from "lucide-react";
 import type { KeyboardEventHandler, Ref } from "react";
 import type { ResultState, ResultStatus } from "@/lib/resource-graph/states";
-import { resultWords, stateWords } from "../result-words";
+import { resultWords, standingWords } from "../result-words";
 
 /** How a tile looks in any state: as wide and as tall as the layout counts one (`graphSizes.result`). */
 const tileLook =
@@ -111,7 +111,7 @@ export function ResultTile({
         />
       </span>
       <span className="sr-only">
-        {called}, {stateWords[status.state]}:
+        {called}, {standingWords(status)}:
       </span>{" "}
       <span className="flex min-w-0 flex-col">
         <span className="truncate text-sm leading-5 font-medium tabular-nums">{headline}</span>
@@ -123,7 +123,7 @@ export function ResultTile({
   if (!onToggle) {
     return (
       <div
-        title={`${called}: ${stateWords[status.state]}`}
+        title={`${called}: ${standingWords(status)}`}
         className={outline}>
         {said}
       </div>

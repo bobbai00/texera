@@ -151,6 +151,22 @@ describe("resultStatusesOf", () => {
     expect(statuses["split:output-1"].state).toBe("kept");
   });
 
+  it("counts no rows of an operation the execution reused, but those of a result of it that is read", () => {
+    const reused: OperatorProgress = { state: "Completed", inputRows: 0, outputRows: 0, reused: true };
+    expect(filterResult({ progress: { filter: reused } })).toEqual({
+      state: "not-kept",
+      visualization: false,
+      earlier: false,
+      operatorState: "Completed",
+      reused: true,
+    });
+    expect(filterResult({ progress: { filter: reused }, results: { filter: { 0: table(10) } } })).toMatchObject({
+      state: "kept",
+      rows: 10,
+      reused: true,
+    });
+  });
+
   it("keeps a result of an operation left out of executions planned, whatever is said of its operator", () => {
     const graph = resourceGraphOf(workflowContent([{ ...operation("Filter", "off"), disabled: true }]), schemas);
     expect(resultStatusesOf(graph, { progress: { off: at("Completed") }, results: { off: { 0: table(4) } } })).toEqual({

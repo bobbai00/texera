@@ -122,6 +122,8 @@ export interface OperatorStatistics {
   aggregatedInputRowCount: number;
   aggregatedOutputRowCount: number;
   numWorkers: number;
+  /** Whether it completed without executing, as the execution read saved results in its place or after it. */
+  reusedFromCache: boolean;
 }
 
 /** An error that ends an execution, or keeps it from starting (WorkflowFatalError in workflowruntimestate.proto). */

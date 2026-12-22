@@ -45,6 +45,11 @@ export interface OperatorProgress {
   state: string;
   inputRows: number;
   outputRows: number;
+  /**
+   * Whether the execution reused it: it completed without executing, as the execution read saved results in its place
+   * or after it, so the rows it put out were not counted.
+   */
+  reused?: boolean;
 }
 
 /** The earlier execution a result is read from, when the execution shown has none for the operator. */
@@ -544,6 +549,7 @@ export class ExecutionClient {
                   state: statistics.operatorState,
                   inputRows: statistics.aggregatedInputRowCount,
                   outputRows: statistics.aggregatedOutputRowCount,
+                  ...(statistics.reusedFromCache && { reused: true }),
                 },
               ])
             )

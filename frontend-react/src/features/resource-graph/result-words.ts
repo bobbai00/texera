@@ -31,6 +31,13 @@ export const stateWords: Record<ResultState, string> = {
   failed: "failed",
 };
 
+/** Where a result stands whose operator the execution reused, so that nothing of it was made: no rows are said. */
+const reusedWords = "reused, not executed";
+
+/** Where a result stands, as its title and a screen reader say it: by its state, or that its operator was reused. */
+export const standingWords = (status: ResultStatus) =>
+  status.reused && status.state === "not-kept" ? reusedWords : stateWords[status.state];
+
 /** What a tile says first where it knows no rows, by its state. */
 const headlines: Record<ResultState, string> = {
   planned: "Not executed yet",
@@ -43,8 +50,9 @@ const headlines: Record<ResultState, string> = {
 const columnsOf = (count: number) => `${count} ${count === 1 ? "column" : "columns"}`;
 
 /**
- * What a result's tile says of it: first how much it holds, or what it is, or, where neither is known, where it stands;
- * then how many columns it has. A failed result says so first, whatever it holds.
+ * What a result's tile says of it: first how much it holds, or what it is, or, where neither is known, where it stands,
+ * as that its operator was reused, and never that it holds no rows because its operator did not execute; then how many
+ * columns it has. A failed result says so first, whatever it holds.
  */
 export function resultWords(status: ResultStatus): { headline: string; detail?: string } {
   const headline =
@@ -54,7 +62,9 @@ export function resultWords(status: ResultStatus): { headline: string; detail?: 
         ? "Visualization"
         : status.rows !== undefined
           ? formatRows(status.rows)
-          : headlines[status.state];
+          : status.reused && status.state === "not-kept"
+            ? "Reused"
+            : headlines[status.state];
   const detail = status.visualization || status.columns === undefined ? undefined : columnsOf(status.columns);
   return { headline, ...(detail && { detail }) };
 }

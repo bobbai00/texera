@@ -47,6 +47,13 @@ const statesOf = (statistics: OperatorStatistics[], status: number, reason: stri
   );
 
 describe("recordedExecution", () => {
+  it("tells an operator the execution reused, which completed with no worker", () => {
+    const reused = { ...did("scan", "Completed", 0, 0), workers: 0 };
+    const { operators } = recordedExecution(standing(3), [reused, did("limit", "Completed", 3, 3)], {})!;
+    expect(operators.scan).toEqual({ state: "Completed", inputRows: 0, outputRows: 0, reused: true });
+    expect(operators.limit.reused).toBeUndefined();
+  });
+
   it("tells an execution that completed: each operator completed, with its rows, and the results it keeps", () => {
     const recorded = recordedExecution(
       standing(3),
