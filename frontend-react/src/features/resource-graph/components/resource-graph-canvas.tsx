@@ -34,7 +34,6 @@ import {
   type DragEvent,
   type KeyboardEvent,
   type MouseEvent,
-  type PointerEvent,
   type ReactNode,
   useCallback,
   useEffect,
@@ -125,8 +124,6 @@ const nothingYet = "Nothing is on this workflow yet.";
 const smallestZoom = 0.2;
 /** The room between the canvas's own controls and its edge, or a panel docked there. */
 const controlGap = 12;
-/** How often, at most, the others are told where the pointer is. */
-const pointIntervalMs = 50;
 /** How near to an operation's left edge a line has to be let go to end there, in pixels. */
 const connectionRadius = 40;
 
@@ -336,13 +333,6 @@ function Canvas({
     if (event.key === "Backspace" || event.key === "Delete") editing.onDelete([...selection]);
   }
 
-  const pointedAt = useRef(0);
-  function handlePointerMove(event: PointerEvent) {
-    if (!onPoint || event.timeStamp - pointedAt.current < pointIntervalMs) return;
-    pointedAt.current = event.timeStamp;
-    onPoint(placeOf(event));
-  }
-
   function handleDrop(event: DragEvent) {
     const operatorType = event.dataTransfer.getData(operatorDragType);
     if (!operatorType || !editing) return;
@@ -430,7 +420,7 @@ function Canvas({
               onKeyDown={handleKeyDown}
               onDragOver={event => event.preventDefault()}
               onDrop={handleDrop}
-              onPointerMove={handlePointerMove}
+              onPointerMove={event => onPoint?.(placeOf(event))}
               onPointerLeave={() => onPoint?.(undefined)}
               minZoom={smallestZoom}
               // React Flow's own note in the corner would lie over the canvas.

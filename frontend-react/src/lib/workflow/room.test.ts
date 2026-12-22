@@ -123,6 +123,38 @@ describe("WorkflowRoom", () => {
     await vi.waitFor(() => expect(ada.room.state().collaborators).toEqual([]));
   });
 
+  it("tells the others where the pointer is at most once in a moment, and where it stopped", async () => {
+    const { wid } = sharedWorkflow();
+    const ada = await open(admin, wid);
+    const grace = await open(reader, wid);
+    await vi.waitFor(() => expect(ada.room.state().collaborators).toHaveLength(1));
+    const setField = vi.spyOn(grace.room.awareness!, "setLocalStateField");
+    const pointersTold = () =>
+      setField.mock.calls.filter(([field]) => field === "pointer").map(([, at]): unknown => at);
+
+    // A pointer moved across the canvas as a hand moves it, through many places in a moment: the others are told of
+    // the first, and of where it came to rest.
+    for (let x = 0; x <= 100; x += 10) grace.room.point({ x, y: 40 });
+    await vi.waitFor(() => expect(ada.room.state().collaborators[0].pointer).toEqual({ x: 100, y: 40 }));
+    expect(pointersTold()).toEqual([
+      { x: 0, y: 40 },
+      { x: 100, y: 40 },
+    ]);
+
+    // That it left the canvas is told at once, and where it was a moment before, not told yet, never is.
+    const before = pointersTold().length;
+    grace.room.point({ x: 50, y: 40 });
+    grace.room.point({ x: 60, y: 40 });
+    grace.room.point(undefined);
+    await vi.waitFor(() => expect(ada.room.state().collaborators[0].pointer).toBeUndefined());
+    // Longer than the moment in which the others are told of one place at most.
+    await new Promise(resolve => setTimeout(resolve, 150));
+    expect(ada.room.state().collaborators[0].pointer).toBeUndefined();
+    const toldSince = pointersTold().slice(before);
+    expect(toldSince).not.toContainEqual({ x: 60, y: 40 });
+    expect(toldSince.at(-1)).toBeUndefined();
+  });
+
   it("tells the others which operator's settings a person is editing, and since when, until they stop or leave", async () => {
     const { wid } = sharedWorkflow();
     const ada = await open(admin, wid);

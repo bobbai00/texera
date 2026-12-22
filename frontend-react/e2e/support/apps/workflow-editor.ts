@@ -83,6 +83,20 @@ export class WorkflowEditor {
     return this.canvas.getByRole("button", { name, exact: true });
   }
 
+  /** Moves the pointer onto an operation as a hand moves it: through many places in a moment, not in one jump. */
+  async pointAt(name: string): Promise<void> {
+    const mark = await box(this.operation(name));
+    await this.page.mouse.move(mark.x + mark.width / 2, mark.y + mark.height / 2, { steps: 10 });
+  }
+
+  /** Whether someone else's pointer is shown on an operation: its tip, where they left it, inside the operation's mark. */
+  async isPointerOn(person: string, name: string): Promise<boolean> {
+    const tip = await this.canvas.getByRole("img", { name: `Pointer of ${person}` }).boundingBox();
+    const mark = await this.operation(name).boundingBox();
+    if (!tip || !mark) return false;
+    return tip.x >= mark.x && tip.x <= mark.x + mark.width && tip.y >= mark.y && tip.y <= mark.y + mark.height;
+  }
+
   /** The capsule of a version the workflow reads, by its dataset's or model's name and the version's. */
   version(name: string, version: string): Locator {
     return this.canvas.getByTitle(`${name} · ${version}`, { exact: true });

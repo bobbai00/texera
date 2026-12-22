@@ -92,6 +92,8 @@ export interface RoomState {
 }
 
 const presenceColors = 6;
+/** How often, at most, the others are told where the pointer is: it moves far more often than they need to hear. */
+const pointIntervalMs = 50;
 const outside: RoomState = { entry: "entering", offline: false, save: "saved", collaborators: [], me: undefined };
 
 export class WorkflowRoom {
@@ -109,6 +111,10 @@ export class WorkflowRoom {
    * newer by that clock than what it heard of them last, so entering again goes on from here.
    */
   private presenceClock: number | undefined;
+  /** When the others were last told where the pointer is. */
+  private pointedAt = Number.NEGATIVE_INFINITY;
+  /** Telling the others where the pointer stopped, once the interval since they were last told is over. */
+  private pointLater: ReturnType<typeof setTimeout> | undefined;
 
   constructor(document: WorkflowDocument, workflowId: number, userName: string) {
     this.document = document;
@@ -179,6 +185,7 @@ export class WorkflowRoom {
 
   /** Leaves the room. */
   leave(): void {
+    clearTimeout(this.pointLater);
     this.document.doc.off("update", this.unsaved);
     this.provider?.destroy();
     this.presenceClock = this.provider?.awareness?.meta.get(this.document.doc.clientID)?.clock ?? this.presenceClock;
@@ -212,9 +219,19 @@ export class WorkflowRoom {
     this.awareness?.setLocalStateField("selection", operatorIds);
   }
 
-  /** Tells the others where this person's pointer is on the canvas, or that it has left the canvas. */
+  /**
+   * Tells the others where this person's pointer is on the canvas, or that it has left the canvas. A pointer moves far
+   * more often than the others need to hear of it: they are told at most once in each interval, and where it stopped
+   * once that interval is over, so that they see it where it came to rest.
+   */
   point(position: Point | undefined): void {
-    this.awareness?.setLocalStateField("pointer", position);
+    clearTimeout(this.pointLater);
+    const wait = this.pointedAt + pointIntervalMs - performance.now();
+    if (position !== undefined && wait > 0) {
+      this.pointLater = setTimeout(() => this.tellPointer(position), wait);
+    } else {
+      this.tellPointer(position);
+    }
   }
 
   /** Tells the others which operator's code this person has open, or that they have closed it. */
@@ -235,6 +252,11 @@ export class WorkflowRoom {
       this.editing = operatorId === undefined ? undefined : { operatorId, since: Date.now() };
     }
     this.tellEditing();
+  }
+
+  private tellPointer(position: Point | undefined): void {
+    this.awareness?.setLocalStateField("pointer", position);
+    this.pointedAt = performance.now();
   }
 
   /** Tells what this person is editing while the service lets them change the workflow, and nothing otherwise. */

@@ -41,12 +41,13 @@ test("two people edit one workflow: each sees what the other does, and one follo
   await expect(editor.follow(reader.username)).toBeVisible();
   await expect(readerEditor.follow(admin.username)).toBeVisible();
 
-  // What one adds, the other sees, with the pointer of the one who is doing it.
+  // What one adds, the other sees, with the pointer of the one who is doing it, where it came to rest.
   await readerEditor.addOperation("Limit");
   await expect(editor.operation("Limit")).toBeVisible();
   await readerEditor.closeCard("Limit");
-  await readerEditor.operation("Limit").hover();
+  await readerEditor.pointAt("Limit");
   await expect(editor.canvas.getByRole("img", { name: `Pointer of ${reader.username}` })).toBeVisible();
+  await expect.poll(() => editor.isPointerOn(reader.username, "Limit")).toBe(true);
 
   // The admin follows the reader: what the reader opens is selected, and their code opens and closes with them. A card
   // is each person's own: the reader's does not open on the admin's screen. Nothing is done on the admin's screen while
