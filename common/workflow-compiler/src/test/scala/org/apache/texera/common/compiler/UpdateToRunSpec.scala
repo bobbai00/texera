@@ -426,7 +426,10 @@ class UpdateToRunSpec extends AnyFlatSpec with Matchers {
       "Operator ghost is not in the workflow sent with the change."
     the[NoSuchOperator] thrownBy make(
       limit("limit", 7),
-      workflow = udfPlan().upstreamOf("udf")
+      workflow = udfPlan().copy(
+        operators = udfPlan().operators.filterNot(_.operatorIdentifier.id == "limit"),
+        links = udfPlan().links.filterNot(_.toOpId.id == "limit")
+      )
     ) should have message "Operator limit is not in the workflow sent with the change."
   }
 

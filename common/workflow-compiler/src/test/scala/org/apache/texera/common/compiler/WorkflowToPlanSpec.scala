@@ -248,20 +248,18 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
   it should "put nothing in the plan for the code an operation was made from" in {
     val repository =
       new ExternalResourceNode("brainglobe", 7, "brainglobe-utils", "4f2a9c1", origin)
-    val code = read("brainglobe", "search", "code")._file("analysis.py").symbol("count_points")
-    val withCode = WorkflowToPlan.make(
+    val code = read("brainglobe", "udf", "code")._file("analysis.py").symbol("count_points")
+    def withUdf(reads: Seq[Read], external: Seq[ExternalResourceNode]): WorkflowContent =
       WorkflowOf(
-        chain().getOperations.asScala.toSeq,
-        chain().getReads.asScala.toSeq :+ code,
-        chain().getVersions.asScala.toSeq,
-        Seq(repository)
-      ),
-      paths
-    )
+        Seq(scan(), udfWith()),
+        Seq(scanned(), read("scan:output-0", "udf")) ++ reads,
+        Seq(onDisk),
+        external
+      )
 
-    objectMapper.writeValueAsString(withCode) shouldBe objectMapper.writeValueAsString(
-      WorkflowToPlan.make(chain(), paths)
-    )
+    objectMapper.writeValueAsString(
+      WorkflowToPlan.make(withUdf(Seq(code), Seq(repository)), paths)
+    ) shouldBe objectMapper.writeValueAsString(WorkflowToPlan.make(withUdf(Nil, Nil), paths))
   }
 
   it should "leave out a disabled operation and the links to and from it" in {
@@ -284,6 +282,24 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
     plan.opsToViewResult shouldBe List("scan", "search")
   }
 
+  it should "make only the operations a run up to the target needs" in {
+    // An operation the run does not need reads a version its user may not read.
+    val withHidden = WorkflowOf(
+      chain().getOperations.asScala.toSeq :+ scan("hidden"),
+      chain().getReads.asScala.toSeq :+ read("secret", "hidden", "setting:fileName")._file("a.csv"),
+      Seq(onDisk, version("secret", (99, 2)))
+    )
+
+    WorkflowToPlan
+      .make(withHidden, paths, Some("search:output-0"))
+      .operators
+      .map(
+        _.operatorIdentifier.id
+      ) shouldBe List("scan", "search")
+    refused(withHidden) shouldBe "Read secret->hidden:setting:fileName is of version 2 of " +
+      "resource 99, which does not exist or which you may not read."
+  }
+
   it should "refuse a target that is no result, or that a disabled operation makes" in {
     refused(chain(), Some("search")) shouldBe "The workflow has no result search to execute up to."
     val off = chain()
@@ -301,14 +317,21 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
     )
   }
 
-  it should "refuse a read into a parameter the UDF does not have" in {
+  it should "refuse a read into a parameter the UDF does not have, or that takes no version" in {
     val egfrV1 = version("egfr", egfr)
-    val python = udfWith()
 
     refused(
-      WorkflowOf(Seq(python), Seq(read("egfr", "udf", "parameter:model")), Seq(egfrV1))
-    ) shouldBe
-      "Operation udf has no parameter model to read a version into."
+      WorkflowOf(Seq(udfWith()), Seq(read("egfr", "udf", "parameter:model")), Seq(egfrV1))
+    ) shouldBe "Read egfr->udf:parameter:model reads egfr into parameter:model of operation " +
+      "udf, which has no such port."
+    refused(
+      WorkflowOf(
+        Seq(udfWith(parameter("note", "", "hello"))),
+        Seq(read("egfr", "udf", "parameter:note")),
+        Seq(egfrV1)
+      )
+    ) shouldBe "Read egfr->udf:parameter:note reads egfr into parameter:note of operation udf, " +
+      "which has no such port."
   }
 
   it should "refuse a workflow that breaks a rule of its shape, naming the node or the edge" in {
@@ -322,6 +345,8 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
     )
     val unnamed = chain()
     unnamed.getOperations.get(2).setId("")
+    val unset = chain()
+    unset.getOperations.get(1).setSettings(null)
     val twice = chain()
     twice.getOperations.get(2).setId("search")
     val badPort = chain()
@@ -332,6 +357,7 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
       WorkflowOf(Seq(scan()), results = Some(Seq(made("scan"), null))) ->
         "The workflow lists a result that is null.",
       unnamed -> "The workflow has an operation with no id.",
+      unset -> "Operation search has no settings.",
       twice -> "Two things of the workflow have the id search.",
       badPort -> "Operation search has a port in-0, which is not named input-<place>.",
       WorkflowOf(Seq(scan()), results = Some(Seq(made("scan"), made("ghost")))) ->
@@ -352,11 +378,26 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
       withReads(read("scan:output-0", "scan", "setting:fileName")) ->
         ("Read scan:output-0->scan:setting:fileName reads scan:output-0 into setting:fileName of " +
           "operation scan: a setting reads a version of a dataset or of a model."),
-      withReads(read("v", "search", "parameter:model")._file("a.csv")) ->
-        ("Read v->search:parameter:model reads v into parameter:model of operation search: a " +
-          "parameter reads a version as a whole, not a file of it."),
-      withReads(read("v", "search", "code")) ->
-        "Read v->search:code reads v into code of operation search: code is read from an external resource.",
+      withReads(read("v", "search", "setting:keyword")) ->
+        "Read v->search:setting:keyword reads v into setting:keyword of operation search, which has no such port.",
+      WorkflowOf(
+        Seq(udfWith(parameter("model", "model"))),
+        Seq(read("v", "udf", "parameter:model")._file("a.csv")),
+        Seq(nhanesV1)
+      ) -> ("Read v->udf:parameter:model reads v into parameter:model of operation udf: a " +
+        "parameter reads a version as a whole, not a file of it."),
+      WorkflowOf(Seq(udfWith()), Seq(read("v", "udf", "code")), Seq(nhanesV1)) ->
+        "Read v->udf:code reads v into code of operation udf: code is read from an external resource.",
+      withReads(read("repo", "search", "code")) ->
+        "Read repo->search:code reads repo into code of operation search, which has no such port.",
+      WorkflowOf(
+        Seq(udfWith()),
+        Seq(
+          read("repo", "udf", "code")._file("a.py"),
+          read("repo", "udf", "code")._file("a.py").id("again")
+        ),
+        external = Seq(repository)
+      ) -> "Reads repo->udf:code and again both read repo into code of operation udf.",
       withReads(
         read("v", "scan", "setting:fileName"),
         read("v", "scan", "setting:fileName").id("again")
@@ -396,6 +437,38 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
     compiled.operatorIdToOutputSchemas(OperatorIdentity("search-2"))(
       PortIdentity()
     ) shouldBe defined
+  }
+
+  "WorkflowToPlan.forEditing" should "leave out each operation it cannot make an operator, saying why, and make the rest" in {
+    val holding = operation(TestOperators.smallCsvScanOpDesc(), "holding")
+    val content = WorkflowOf(
+      chain().getOperations.asScala.toSeq ++ Seq(scan("hidden"), search("after-hidden"), holding),
+      chain().getReads.asScala.toSeq ++ Seq(
+        read("secret", "hidden", "setting:fileName")._file("a.csv"),
+        read("hidden:output-0", "after-hidden")
+      ),
+      Seq(onDisk, version("secret", (99, 2)))
+    )
+
+    val (plan, problems) = WorkflowToPlan.forEditing(content, paths)
+
+    problems shouldBe Map(
+      "hidden" -> ("Read secret->hidden:setting:fileName is of version 2 of resource 99, which " +
+        "does not exist or which you may not read."),
+      "holding" -> ("Operation holding holds a value for its setting fileName: a version is " +
+        "read into setting:fileName instead.")
+    )
+    // What reads the result of an operation left out is made, as it is beside a disabled one.
+    plan.operators.map(_.operatorIdentifier.id) shouldBe
+      List("scan", "search", "search-2", "after-hidden")
+    plan.links.map(link => link.fromOpId.id -> link.toOpId.id) shouldBe
+      List("scan" -> "search", "search" -> "search-2")
+  }
+
+  it should "refuse a workflow that breaks a rule of its shape" in {
+    intercept[WorkflowRefused](
+      WorkflowToPlan.forEditing(WorkflowOf(Seq(scan()), results = Some(Nil)), paths)
+    ).getMessage shouldBe "Output port output-0 of operation scan makes no result."
   }
 
   "WorkflowToPlan.settingsOf" should "read the workflow's settings, and the site's mode where it names none" in {

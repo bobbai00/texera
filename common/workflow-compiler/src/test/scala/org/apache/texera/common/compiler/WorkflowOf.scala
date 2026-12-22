@@ -23,7 +23,14 @@ import com.fasterxml.jackson.databind.node.ObjectNode
 import org.apache.texera.amber.core.storage.VersionPathResolver
 import org.apache.texera.amber.operator.LogicalOp
 import org.apache.texera.amber.util.JSONUtils.objectMapper
-import org.apache.texera.common.compiler.WorkflowGraph.{ParameterPrefix, SettingPrefix}
+import org.apache.texera.common.compiler.WorkflowGraph.{
+  ParameterPrefix,
+  SettingPrefix,
+  VersionSettings,
+  nameOf,
+  parametersOf,
+  takesVersion
+}
 import org.apache.texera.common.compiler.model.LogicalPlanPojo
 import org.apache.texera.common.compiler.workflow.{
   ExternalResourceNode,
@@ -192,7 +199,7 @@ object WorkflowOf {
     val id = op.operatorIdentifier.id
     val node = operation(op, id)
     val settings = objectMapper.valueToTree[ObjectNode](node.getSettings)
-    val ofSettings = WorkflowToPlan.VersionSettings.flatMap { key =>
+    val ofSettings = VersionSettings.flatMap { key =>
       Option(settings.get(key)).filter(value => value.isTextual && value.textValue.nonEmpty).map {
         value =>
           settings.remove(key)
@@ -200,12 +207,9 @@ object WorkflowOf {
           ids -> read(versionId(ids), id, s"$SettingPrefix$key")._file(file.orNull)
       }
     }
-    val ofParameters = WorkflowToPlan.parametersOf(settings).flatMap { parameter =>
+    val ofParameters = parametersOf(settings).flatMap { parameter =>
       Option(parameter.path("value").asText())
-        .filter(value =>
-          value.nonEmpty &&
-            WorkflowToPlan.VersionInputTypes(parameter.path("inputType").asText())
-        )
+        .filter(value => value.nonEmpty && takesVersion(parameter))
         .map { value =>
           parameter.put("value", "")
           // A parameter reads a version as a whole, so its path is a version's.
@@ -213,7 +217,7 @@ object WorkflowOf {
             value,
             throw new IllegalArgumentException(s"$value is none of the versions $versions.")
           )
-          ids -> read(versionId(ids), id, s"$ParameterPrefix${WorkflowToPlan.nameOf(parameter)}")
+          ids -> read(versionId(ids), id, s"$ParameterPrefix${nameOf(parameter)}")
         }
     }
     node.setSettings(objectMapper.convertValue(settings, classOf[java.util.Map[String, Object]]))

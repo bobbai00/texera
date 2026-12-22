@@ -291,37 +291,46 @@ class WorkflowCompilationResourceSpec
     assert(answer.get("resultSchemas").get(resultOf(scan.operatorIdentifier.id)).isArray, answer)
   }
 
-  it should "answer 400, naming the read, to a workflow that reads a version the user may not read" in {
+  it should "answer a read of a version the user may not read as its operation's error, and compile the rest" in {
     val scan = csvOp(s"$privateVersionPath/table.csv")
-    val response = postCompile(planOf(scan), as = otherUser)
+    val text = textOp("north\nsouth")
+    val response = postCompile(
+      LogicalPlanPojo(List(scan, text), List.empty, List.empty, List.empty),
+      as = otherUser
+    )
 
     val body = response.readEntity(classOf[String])
-    assertThat(response.getStatus).isEqualTo(400)
+    assertThat(response.getStatus).isEqualTo(200)
+    val answer = objectMapper.readTree(body)
+    val scanId = scan.operatorIdentifier.id
     assert(
-      objectMapper.readTree(body).get("message").asText() ==
-        notReadable(scan.operatorIdentifier.id, "setting:fileName", privateDatasetDid),
+      answer.get("operatorErrors").get(scanId).get("message").asText() ==
+        notReadable(scanId, "setting:fileName", privateDatasetDid),
       body
     )
+    assert(answer.get("resultSchemas").get(resultOf(scanId)).isNull, body)
+    assert(answer.get("resultSchemas").get(resultOf(text.operatorIdentifier.id)).isArray, body)
     assert(!body.contains(privateDatasetUriPrefix))
     assert(!body.contains(privateDatasetDigest))
   }
 
-  it should "refuse a version the user may not read in the same words as one that is not there" in {
+  it should "say a version the user may not read in the same words as one that is not there" in {
     val unreadable = wholeFileScanOp(privateDatasetFilePath)
     val missing = wholeFileScanOp(s"$missingVersionPath/notes.txt")
 
-    def refusalOf(scan: FileScanSourceOpDesc): String = {
-      val response = postCompile(planOf(scan), as = otherUser)
-      assertThat(response.getStatus).isEqualTo(400)
-      objectMapper.readTree(response.readEntity(classOf[String])).get("message").asText()
-    }
+    def errorOf(scan: FileScanSourceOpDesc): String =
+      answerOf(postCompile(planOf(scan), as = otherUser))
+        .get("operatorErrors")
+        .get(scan.operatorIdentifier.id)
+        .get("message")
+        .asText()
 
     assert(
-      refusalOf(unreadable) ==
+      errorOf(unreadable) ==
         notReadable(unreadable.operatorIdentifier.id, "setting:fileName", privateDatasetDid)
     )
     assert(
-      refusalOf(missing) ==
+      errorOf(missing) ==
         notReadable(missing.operatorIdentifier.id, "setting:fileName", missingRid)
     )
   }
@@ -495,7 +504,7 @@ class WorkflowCompilationResourceSpec
     assert(content.get("attributeType").asText() == "binary", body)
   }
 
-  it should "answer 400, naming the operation, to a join type the hash join does not have" in {
+  it should "answer a join type the hash join does not have as the join's error" in {
     val (join, plan) = hashJoinPlan(JoinType.INNER)
     val request = workflowJson(plan)
     request.get("operations").forEach { operation =>
@@ -503,12 +512,16 @@ class WorkflowCompilationResourceSpec
         operation.get("settings").asInstanceOf[ObjectNode].put("joinType", "sideways")
       }
     }
-    val response = postCompileJson(objectMapper.writeValueAsString(request))
-    assertThat(response.getStatus).isEqualTo(400)
+    val answer = answerOf(postCompileJson(objectMapper.writeValueAsString(request)))
+    val joinId = join.operatorIdentifier.id
     assert(
-      response
-        .readEntity(classOf[String])
-        .contains(s"Operation ${join.operatorIdentifier.id} is no operator the compiler reads")
+      answer
+        .get("operatorErrors")
+        .get(joinId)
+        .get("message")
+        .asText()
+        .startsWith(s"Operation $joinId is no operator the compiler reads"),
+      answer
     )
   }
 }

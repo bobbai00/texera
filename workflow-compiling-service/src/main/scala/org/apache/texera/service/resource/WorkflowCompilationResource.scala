@@ -19,6 +19,7 @@
 
 package org.apache.texera.service.resource
 
+import com.google.protobuf.timestamp.Timestamp
 import com.typesafe.scalalogging.LazyLogging
 import io.dropwizard.auth.Auth
 import jakarta.annotation.security.RolesAllowed
@@ -28,6 +29,7 @@ import org.apache.texera.amber.core.storage.FileResolver
 import org.apache.texera.amber.core.tuple.Attribute
 import org.apache.texera.amber.core.virtualidentity.{OperatorIdentity, WorkflowIdentity}
 import org.apache.texera.amber.core.workflow.WorkflowContext
+import org.apache.texera.amber.core.workflowruntimestate.FatalErrorType.COMPILATION_ERROR
 import org.apache.texera.amber.core.workflowruntimestate.WorkflowFatalError
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.common.compiler.workflow.WorkflowContent
@@ -39,6 +41,7 @@ import org.apache.texera.common.compiler.{
   WorkflowToPlan
 }
 
+import java.time.Instant
 import scala.jdk.CollectionConverters.ListHasAsScala
 
 /**
@@ -47,7 +50,9 @@ import scala.jdk.CollectionConverters.ListHasAsScala
   * @param resultSchemas  the columns of each result, by the result's id; None where they cannot be
   *                       known, as when the operation that makes it, or one upstream of it, has
   *                       an error. A result of a disabled operation is not listed.
-  * @param operatorErrors why each operation that does not compile does not, by the operation's id
+  * @param operatorErrors why each operation that does not compile does not, by the operation's id:
+  *                       its operator's error, or why it cannot be made an operator, as when it
+  *                       reads a version its user may not read
   */
 case class WorkflowCompilationResponse(
     resultSchemas: Map[String, Option[List[Attribute]]],
@@ -61,11 +66,11 @@ case class WorkflowCompilationResponse(
 class WorkflowCompilationResource extends LazyLogging {
 
   /**
-    * Compiles `workflow` for editing: an operator's error is answered, never thrown, and no plan
+    * Compiles `workflow` for editing: an operation's error is answered, never thrown, and no plan
     * to run is made, so no file is located and no dataset or model version pinned.
     *
     * @throws BadRequestException if the workflow breaks a rule of its shape
-    *                             ([[WorkflowToPlan.make]])
+    *                             ([[WorkflowToPlan.forEditing]])
     */
   @POST
   @Path("")
@@ -73,8 +78,8 @@ class WorkflowCompilationResource extends LazyLogging {
       workflow: WorkflowContent,
       @Auth user: SessionUser
   ): WorkflowCompilationResponse = {
-    val plan =
-      try WorkflowToPlan.make(workflow, FileResolver.versionPathsFor(user.getUid))
+    val (plan, problems) =
+      try WorkflowToPlan.forEditing(workflow, FileResolver.versionPathsFor(user.getUid))
       catch { case refused: WorkflowRefused => throw new BadRequestException(refused.getMessage) }
     // A placeholder context: compiling for the editor needs no workflow of the catalog's.
     val compiled = new WorkflowCompiler(
@@ -84,7 +89,9 @@ class WorkflowCompilationResource extends LazyLogging {
     val compiledOperators = plan.operators.map(_.operatorIdentifier.id).toSet
     WorkflowCompilationResponse(
       resultSchemas = workflow.getResults.asScala
-        .filter(result => compiledOperators(result.getOperation))
+        .filter(result =>
+          compiledOperators(result.getOperation) || problems.contains(result.getOperation)
+        )
         .map { result =>
           // Some(null) where a schema cannot be derived, as for a scan whose file is not found.
           result.getId -> compiled.operatorIdToOutputSchemas
@@ -96,6 +103,15 @@ class WorkflowCompilationResource extends LazyLogging {
         .toMap,
       operatorErrors = compiled.operatorIdToError.map {
         case (operator, error) => operator.id -> error
+      } ++ problems.map {
+        case (operation, problem) =>
+          operation -> WorkflowFatalError(
+            COMPILATION_ERROR,
+            Timestamp(Instant.now),
+            problem,
+            "",
+            operation
+          )
       }
     )
   }

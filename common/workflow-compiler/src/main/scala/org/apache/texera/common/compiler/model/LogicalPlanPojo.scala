@@ -24,7 +24,6 @@ import org.apache.texera.amber.core.state.StateReferencing
 import org.apache.texera.amber.operator.LogicalOp
 import org.apache.texera.amber.util.JSONUtils.objectMapper
 
-import scala.collection.mutable
 import scala.jdk.CollectionConverters.IteratorHasAsScala
 
 case class LogicalPlanPojo(
@@ -35,37 +34,8 @@ case class LogicalPlanPojo(
 ) {
 
   /**
-    * The part of this plan that a run up to operator `targetId` needs ("Execute To"): the target
-    * and every operator upstream of it, in this plan's order, with the links into them. The run
-    * views the results this plan views of the operators it keeps, and the target's, and reuses
-    * only the results of the operators it keeps. A plan that has no operator `targetId` is
-    * returned whole, as it is.
-    */
-  def upstreamOf(targetId: String): LogicalPlanPojo =
-    if (!operators.exists(_.operatorIdentifier.id == targetId)) {
-      this
-    } else {
-      val linksInto = links.groupBy(_.toOpId.id)
-      val kept = mutable.Set.empty[String]
-      val pending = mutable.Stack(targetId)
-      while (pending.nonEmpty) {
-        val operatorId = pending.pop()
-        if (kept.add(operatorId)) {
-          linksInto.getOrElse(operatorId, Nil).foreach(link => pending.push(link.fromOpId.id))
-        }
-      }
-      LogicalPlanPojo(
-        operators = operators.filter(op => kept.contains(op.operatorIdentifier.id)),
-        links = links.filter(link => kept.contains(link.toOpId.id)),
-        opsToViewResult = (opsToViewResult.filter(kept.contains) :+ targetId).distinct,
-        opsToReuseResult = opsToReuseResult.filter(kept.contains)
-      )
-    }
-
-  /**
     * Why this plan's lists of operators and links cannot be read at all, if they cannot: a list
-    * that is missing, or one that holds null. The first check of [[graphProblem]], and all a plan
-    * must pass to be cut ([[upstreamOf]]).
+    * that is missing, or one that holds null. The first check of [[graphProblem]].
     *
     * @return the first problem found, in words the workflow's user can act on
     */
