@@ -23,7 +23,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { expect, waitFor, within } from "storybook/test";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import { versionNodeQuery } from "@/components/resource/version-node";
 import type { ExternalResource, Operation, VersionResource } from "@/lib/resource-graph/graph";
 import type { ResultStatus } from "@/lib/resource-graph/states";
@@ -400,5 +400,29 @@ export const OperationCardOpen: Story = {
     await expect(within(card).getByRole("heading", { name: "Heavier ones" })).toBeVisible();
     await expect(within(card).getByText("Filter")).toBeVisible();
     await expect(within(card).getByRole("button", { name: "Close Heavier ones" })).toBeVisible();
+  },
+};
+
+/**
+ * An operation's card on a page that shows what executions recorded of it: its settings first, and on the tab beside
+ * them, what the feature that executes the workflow gives of the executions that ran it.
+ */
+export const OperationCardWithExecutions: Story = {
+  render: () => (
+    <OperationCard
+      name="Heavier ones"
+      operatorType="Filter"
+      typeName="Filter"
+      onClose={() => {}}
+      executions={<p className="text-sm">The executions that ran it.</p>}>
+      <p className="text-sm">The operator's settings, to read.</p>
+    </OperationCard>
+  ),
+  play: async ({ canvasElement }) => {
+    const card = within(canvasElement).getByRole("region", { name: "Heavier ones" });
+    await expect(within(card).getByText("The operator's settings, to read.")).toBeVisible();
+    await userEvent.click(within(card).getByRole("tab", { name: "Executions" }));
+    await expect(within(card).getByText("The executions that ran it.")).toBeVisible();
+    await expect(within(card).queryByText("The operator's settings, to read.")).toBeNull();
   },
 };

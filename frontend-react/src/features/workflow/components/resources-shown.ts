@@ -48,6 +48,8 @@ export interface ResourcesShown {
   reader?: Reader;
   /** An operation's settings: to change, or to read in a version, for a reader, or while someone else edits them. */
   settings: (operation: OperationNode) => ReactNode;
+  /** What the executions that ran an operation recorded, by its id, for its card. */
+  operatorExecutions?: (operationId: string) => ReactNode;
   /** What the canvas says while nothing is on it. */
   empty?: string;
   opened?: GraphOpening;

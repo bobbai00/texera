@@ -360,7 +360,8 @@ export type MarkNodeType = Node<MarkNodeData, "mark">;
 
 /**
  * An operation, where the lines from what it reads end and the lines to what it makes leave. It opens its settings in a
- * card under it (`OperationCard`); closing the card gives the keyboard back to the mark. On a workflow the user may
+ * card under it (`OperationCard`), with the executions that ran it where the page shows them; closing the card gives
+ * the keyboard back to the mark. On a workflow the user may
  * change, a line drawn to its left edge has it read what the line comes from.
  */
 export function MarkNode({
@@ -372,7 +373,8 @@ export function MarkNode({
   width = 0,
   height = 0,
 }: NodeProps<MarkNodeType>) {
-  const { front, cardRoom, opened, onOpen, settings, present, onRemove, editable } = useContext(GraphCanvasContext);
+  const { front, cardRoom, opened, onOpen, settings, operatorExecutions, present, onRemove, editable } =
+    useContext(GraphCanvasContext);
   const button = useRef<HTMLButtonElement>(null);
   const open = settings !== undefined && opened?.kind === "operation" && opened.id === id;
 
@@ -422,7 +424,8 @@ export function MarkNode({
             operatorType={operation.node.operatorType}
             typeName={typeName}
             onClose={close}
-            onRemove={onRemove && (() => onRemove(operation.id))}>
+            onRemove={onRemove && (() => onRemove(operation.id))}
+            executions={operatorExecutions?.(operation.id)}>
             {settings?.(operation.node)}
           </OperationCard>
         </UnderNode>

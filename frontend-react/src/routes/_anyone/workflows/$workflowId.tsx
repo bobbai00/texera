@@ -36,6 +36,7 @@ import { useMissingEnvironments } from "@/features/environment/use-missing-envir
 import { ExecutionControls } from "@/features/execution/components/execution-controls";
 import { ExecutionHistory } from "@/features/execution/components/execution-history";
 import { ExecutionPanel } from "@/features/execution/components/execution-panel";
+import { OperatorExecutions } from "@/features/execution/components/operator-executions";
 import { ResultVersions } from "@/features/execution/components/result-versions";
 import { useResultsShown } from "@/features/execution/earlier-results";
 import { useExecution } from "@/features/execution/use-execution";
@@ -191,8 +192,12 @@ function Editor({
     ],
     placeholderData: keepPreviousData,
   });
-  // What the card of a result holds, which its tile opens on the canvas: the result as the execution shows it, and the
-  // versions of a result the workflow keeps.
+  const operatorNames = useMemo(
+    () => Object.fromEntries(content.operations.map(each => [each.id, operatorName(each, schemas)])),
+    [content.operations, schemas]
+  );
+  // What the card of a result holds, which its tile opens on the canvas: the result as the execution shows it, the
+  // versions of a result the workflow keeps, and the history of what is shown.
   const resultNodes = content.results;
   const result = useCallback(
     (operatorId: string, port: number) => {
@@ -205,10 +210,25 @@ function Editor({
           operatorId={operatorId}
           port={port}
           kept={kept?.find(each => each.node === node?.id)}
+          workflowId={workflowId}
+          operatorNames={operatorNames}
         />
       );
     },
-    [client, shown, recorded, resultNodes, kept]
+    [client, shown, recorded, resultNodes, kept, workflowId, operatorNames]
+  );
+  // What an operation's card holds of the executions that ran it: read again once the execution shown is another.
+  const executionShown = recorded?.id ?? execution.snapshot.executionId;
+  const operatorExecutions = useCallback(
+    (operatorId: string) => (
+      <OperatorExecutions
+        workflowId={workflowId}
+        operatorId={operatorId}
+        shown={executionShown}
+        operatorNames={operatorNames}
+      />
+    ),
+    [workflowId, executionShown, operatorNames]
   );
   // The operator the user asked the agent about from the canvas, which goes with their next message, and the operator a
   // message of the chat is about, which they clicked there to see on the canvas.
@@ -216,7 +236,6 @@ function Editor({
   const [shownOperator, setShownOperator] = useState<{ operatorId: string }>();
   // Where a replay of the chat stands, while the chat is replayed: the canvas shows the workflow as it was there.
   const [replayed, setReplayed] = useState<ReplayPoint>();
-  const operatorNames = Object.fromEntries(content.operations.map(each => [each.id, operatorName(each, schemas)]));
   // The chat the page was opened with stays in its address, for a reload to open it again.
   const showVersion = (id: number | undefined) =>
     void navigate({ search: { ...(id !== undefined && { version: id }), ...(chat !== undefined && { chat }) } });
@@ -233,6 +252,7 @@ function Editor({
         progress={shown.operators}
         results={shown.results}
         result={result}
+        operatorExecutions={operatorExecutions}
         // The workflow's canvas, of what it reads and makes, and the list of what is on it.
         resources={resources}
         propertyControls={propertyControls}

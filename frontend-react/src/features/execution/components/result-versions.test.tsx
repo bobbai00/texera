@@ -17,12 +17,13 @@
  * under the License.
  */
 
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw/http";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { WorkflowResult } from "@/components/resource/kept-results";
 import type { ExecutionSnapshot, OperatorResult, OperatorResults } from "@/lib/execution/client";
 import { admin } from "@/testing/fixtures";
+import { chartHistory } from "@/testing/operator-executions";
 import { renderWithProviders } from "@/testing/render";
 import { server } from "@/testing/server";
 import { signInAs } from "@/testing/sign-in";
@@ -70,6 +71,8 @@ const cardOf = (results: Record<string, OperatorResults>, withKept?: WorkflowRes
     operatorId="limit"
     port={0}
     kept={withKept}
+    workflowId={34}
+    operatorNames={{ limit: "Limit" }}
   />
 );
 
@@ -112,6 +115,40 @@ describe("ResultVersions", () => {
     renderWithProviders(cardOf({}, kept));
     expect(screen.getByRole("combobox", { name: "Version" })).toHaveTextContent(/^v2 · /);
     expect(await screen.findByText("Gentoo")).toBeInTheDocument();
+  });
+
+  it("says, on a tab of its own, the history of what is shown, from the execution that made it", async () => {
+    const histories: string[] = [];
+    server.use(
+      http.get("/api/v1/workflows/34/executions/:eid/operators/limit/history", ({ params }) => {
+        histories.push(String(params.eid));
+        return HttpResponse.json({ items: chartHistory });
+      })
+    );
+    const { user } = renderWithProviders(cardOf({ limit: { 0: earlier } }, kept));
+    await user.click(screen.getByRole("tab", { name: "History" }));
+
+    const history = await screen.findByRole("list", { name: "History" });
+    expect(
+      within(history)
+        .getAllByRole("listitem")
+        .map(item => item.textContent)
+    ).toEqual([
+      expect.stringMatching(/^Island chart · Execution #102Completed/),
+      expect.stringMatching(/^Count by island · Execution #101Completed.* · Approved by Alice$/),
+      expect.stringMatching(/^Penguins · Execution #101Completed.*Read penguins v2 · biscoe\.csv$/),
+    ]);
+    expect(histories).toEqual(["6"]);
+
+    await user.click(within(history).getByRole("button", { name: /^Count by island/ }));
+    expect(screen.getByText("Count the penguins on each island.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "Result" }));
+    await user.click(screen.getByRole("combobox", { name: "Version" }));
+    await user.click(screen.getByRole("option", { name: /^v1 · / }));
+    await user.click(screen.getByRole("tab", { name: "History" }));
+    await screen.findByRole("list", { name: "History" });
+    expect(histories).toEqual(["6", "3"]);
   });
 
   it("is the result as the execution shows it where the workflow keeps none, and says when nothing is kept", async () => {

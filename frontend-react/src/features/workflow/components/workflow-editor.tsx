@@ -79,6 +79,8 @@ export interface WorkflowEditorProps {
   results?: Record<string, OperatorResults>;
   /** What the card of a kept result holds, by its operation and its output's index, from the feature that executes it. */
   result?: (operationId: string, port: number) => ReactNode;
+  /** What the executions that ran an operation recorded, by its id, for its card, from the feature that executes it. */
+  operatorExecutions?: (operationId: string) => ReactNode;
   /**
    * The workflow's canvas and the list of what is on it, from the feature that draws them: the editor gives each what
    * it shows of the workflow, and what changes it there.
@@ -170,6 +172,7 @@ export function WorkflowEditor({
   progress,
   results,
   result,
+  operatorExecutions,
   resources,
   toolbar,
   panel,
@@ -530,6 +533,7 @@ export function WorkflowEditor({
     result,
     collaborators: viewing ? undefined : collaborators,
     settings: operationSettings,
+    operatorExecutions,
     opened,
     onOpen: open,
     marks: viewing?.marks,

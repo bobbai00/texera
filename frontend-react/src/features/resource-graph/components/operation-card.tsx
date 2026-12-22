@@ -21,6 +21,7 @@ import { Trash2Icon, XIcon } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef } from "react";
 import { operatorImage } from "@/components/canvas/operator-images";
 import { Button } from "@/components/ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 export interface OperationCardProps {
   /** The name of the operation, as the card is called. */
@@ -33,17 +34,28 @@ export interface OperationCardProps {
   onRemove?: () => void;
   /** How it makes what it makes: its operator's settings, to read or to change. */
   children?: ReactNode;
+  /** What the executions that ran it recorded, on a tab of its own beside its settings, where the page shows them. */
+  executions?: ReactNode;
 }
 
 /**
  * The card an operation's mark opens, which hangs under the mark, on a dashed stem: the operator, by its picture, its
  * name and its type's, and its settings, to read or, on a page that changes the graph, to change, with a button that
- * removes the operation. It is as large on the screen at any zoom; what it holds scrolls in it. It takes the keyboard
+ * removes the operation; and, where the page gives them, on a tab beside the settings, the executions that ran it. It
+ * is as large on the screen at any zoom; what it holds scrolls in it. It takes the keyboard
  * when it opens, unless what it holds took it first, as the first setting of an operation just added does, and Escape
  * in it closes it. What is pressed in it, and in a list that one of its fields opens, is kept from the canvas by what it
  * hangs in (`UnderNode`).
  */
-export function OperationCard({ name, operatorType, typeName, onClose, onRemove, children }: OperationCardProps) {
+export function OperationCard({
+  name,
+  operatorType,
+  typeName,
+  onClose,
+  onRemove,
+  children,
+  executions,
+}: OperationCardProps) {
   const box = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!box.current?.contains(document.activeElement)) box.current?.focus({ preventScroll: true });
@@ -101,7 +113,38 @@ export function OperationCard({ name, operatorType, typeName, onClose, onRemove,
           <XIcon />
         </Button>
       </header>
-      <div className="min-h-0 flex-1 overflow-auto rounded-b-xl p-3">{children}</div>
+      {executions === undefined ? (
+        <div className="min-h-0 flex-1 overflow-auto rounded-b-xl p-3">{children}</div>
+      ) : (
+        <Tabs
+          defaultValue="settings"
+          className="min-h-0 flex-1 gap-0">
+          <TabsList
+            variant="line"
+            className="w-full justify-start border-b px-3">
+            <TabsTrigger
+              value="settings"
+              className="flex-none">
+              Settings
+            </TabsTrigger>
+            <TabsTrigger
+              value="executions"
+              className="flex-none">
+              Executions
+            </TabsTrigger>
+          </TabsList>
+          <TabsContent
+            value="settings"
+            className="min-h-0 overflow-auto rounded-b-xl p-3">
+            {children}
+          </TabsContent>
+          <TabsContent
+            value="executions"
+            className="min-h-0 overflow-auto rounded-b-xl p-3">
+            {executions}
+          </TabsContent>
+        </Tabs>
+      )}
     </section>
   );
 }

@@ -18,11 +18,12 @@
  */
 
 // The Texera API (api/), which the Resource Catalog Service serves under /api/v1: what every kind of resource shares,
-// who each is shared with, the chats with the agent, the external resources with their files, and the Python
-// environments with their versions and builds. Its client is generated from the contract into gen/, which is never
-// edited; this file sets that client up, once, and hands on the calls the app makes. Whatever calls the API imports
-// from here, never from gen/, so that no call is made before the client is set up. A call sends the sign-in's token,
-// and one that fails throws an ApiError, as api() does for every other service.
+// who each is shared with, the chats with the agent, the external resources with their files, the Python
+// environments with their versions and builds, and what executions recorded of each operation of a workflow. Its
+// client is generated from the contract into gen/, which is never edited; this file sets that client up, once, and
+// hands on the calls the app makes. Whatever calls the API imports from here, never from gen/, so that no call is made
+// before the client is set up. A call sends the sign-in's token, and one that fails throws an ApiError, as api() does
+// for every other service.
 
 import { ApiError } from "@/lib/api-client";
 import type { ResourceKind } from "@/lib/resource";
@@ -77,6 +78,7 @@ export {
   getEnvironmentVersion,
   getExternalResource,
   getLineage,
+  getOperatorExecutionHistory,
   getResource,
   getResourceOfKind,
   getVersion,
@@ -87,6 +89,7 @@ export {
   listEnvironmentVersions,
   listExternalResourceFiles,
   listExternalResources,
+  listOperatorExecutions,
   listProjects,
   listResources,
   moveToProject,
@@ -106,6 +109,8 @@ export type {
   EnvironmentBuild as CatalogEnvironmentBuild,
   EnvironmentVersion as CatalogEnvironmentVersion,
   EnvironmentVersionRef as CatalogEnvironmentVersionRef,
+  ExecutionEnvironment as CatalogExecutionEnvironment,
+  ExecutionMessage,
   ExternalFileContent,
   ExternalFileList,
   ExternalResource as CatalogExternalResource,
@@ -116,6 +121,10 @@ export type {
   LineageResult,
   LineageUnit,
   LineageVersion,
+  OperatorExecution,
+  OperatorExecutionRef,
+  OperatorOutput,
+  OperatorRead,
   Resource as CatalogResource,
   ResourceRef as CatalogResourceRef,
 } from "@/lib/contract/gen/types.gen";

@@ -56,6 +56,8 @@ export interface GraphCanvas extends NodeActions {
   result?: (operationId: string, port: number) => ReactNode;
   /** What the card of an operation holds under its name: its settings, to read or to change. */
   settings?: (operation: OperationNode) => ReactNode;
+  /** What the card of an operation holds of the executions that ran it, by its id: without it, the card shows none. */
+  operatorExecutions?: (operationId: string) => ReactNode;
   /** Who opens a version, among whose resources it is looked up then. */
   reader: Reader;
   /** Who else is at each node, by its id: whoever selected it, or edits the operation. */

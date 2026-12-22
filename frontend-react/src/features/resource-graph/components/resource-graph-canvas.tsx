@@ -88,6 +88,8 @@ export interface ResourceGraphCanvasProps extends NodeActions {
   result?: (operationId: string, port: number) => ReactNode;
   /** What an operation's card holds: its settings. Without it, no operation opens. */
   settings?: (operation: OperationNode) => ReactNode;
+  /** What an operation's card holds of the executions that ran it, by its id, on a tab beside its settings. */
+  operatorExecutions?: (operationId: string) => ReactNode;
   /** Others in the workflow's room: each is drawn at what they selected, and their pointer where it is. */
   collaborators?: Collaborator[];
   /** Who opens a version, among whose resources it is looked up then: the user's, or, for a guest, the public ones. */
@@ -167,6 +169,7 @@ function Canvas({
   results,
   result,
   settings,
+  operatorExecutions,
   collaborators = nobody,
   reader = "user",
   empty = nothingYet,
@@ -356,6 +359,7 @@ function Canvas({
       onOpen: open,
       result,
       settings,
+      operatorExecutions,
       reader,
       present,
       ...(adds && { onAddFrom: addFrom }),
@@ -371,6 +375,7 @@ function Canvas({
       open,
       result,
       settings,
+      operatorExecutions,
       reader,
       present,
       adds,
