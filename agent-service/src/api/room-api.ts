@@ -59,7 +59,7 @@ async function call(token: string, path: string, method: string, body?: unknown)
   });
   if (!response.ok) {
     const { error } = (await response.json().catch(() => ({}))) as { error?: string };
-    if (response.status === 409) throw new ChangeRefused(error ?? "The change breaks a rule of the workflow.");
+    if (response.status === 409) throw new ChangeRefused(error ?? "The room did not say which rule.");
     throw new Error(`The shared editing service answered ${response.status}${error ? `: ${error}` : ""}`);
   }
   return response;

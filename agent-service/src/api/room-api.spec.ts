@@ -86,7 +86,23 @@ describe("changeRoom", () => {
       new Response(JSON.stringify({ error: "This user may only look at the workflow." }), { status: 403 })
     );
 
-    expect(changeRoom(TOKEN, 7, content([]), content(["op1"]))).rejects.toThrow("may only look at the workflow");
+    await expect(changeRoom(TOKEN, 7, content([]), content(["op1"]))).rejects.toThrow("may only look at the workflow");
+  });
+
+  test("fails with the rule of the graph the change would break, in the room's words, or says that it named none", async () => {
+    const cycle = "That would close a cycle: First row → Load cohort.";
+    spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: cycle }), { status: 409 }))
+      .mockResolvedValueOnce(new Response("", { status: 409 }));
+    const refusal = () => changeRoom(TOKEN, 7, content([]), content(["op1"])).catch((error: Error) => error);
+
+    const named = await refusal();
+    const unnamed = await refusal();
+
+    expect([named, unnamed].map(each => (each instanceof Error ? [each.name, each.message] : each))).toEqual([
+      ["ChangeRefused", cycle],
+      ["ChangeRefused", "The room did not say which rule."],
+    ]);
   });
 });
 
