@@ -36,7 +36,7 @@ import { ExecutionControls } from "@/features/execution/components/execution-con
 import { ExecutionHistory } from "@/features/execution/components/execution-history";
 import { ExecutionPanel } from "@/features/execution/components/execution-panel";
 import { ResultView } from "@/features/execution/components/result-view";
-import { useEarlierResults } from "@/features/execution/earlier-results";
+import { useEarlierResults, withEarlier } from "@/features/execution/earlier-results";
 import { useExecution } from "@/features/execution/use-execution";
 import { useExecutionUpTo } from "@/features/execution/use-execution-up-to";
 import { ResourceGraphCanvas } from "@/features/resource-graph/components/resource-graph-canvas";
@@ -167,7 +167,7 @@ function Editor({
   const execution = useExecution(workflowId);
   const { content, problems, schemas } = editing;
   const executeUpTo = useExecutionUpTo(execution, content, problems);
-  // What is shown of the execution: its own results, and after them, for an operator it has none of, the result an
+  // What is shown of the execution: its own results, and after them, for an output it has none of, the result an
   // earlier execution kept, while that one still holds for the workflow as it is. An operator that went wrong, or
   // that a stop left at work, is shown failed (progressOf).
   const earlier = useEarlierResults(workflowId, content, problems, execution);
@@ -175,19 +175,20 @@ function Editor({
     () => ({
       ...execution.snapshot,
       operators: progressOf(execution.snapshot),
-      results: { ...execution.snapshot.results, ...earlier },
+      results: withEarlier(execution.snapshot.results, earlier),
     }),
     [earlier, execution.snapshot]
   );
-  // What the card of a result holds, which its chip opens on the canvas: the result as the execution shows it.
+  // What the card of a result holds, which its tile opens on the canvas: the result as the execution shows it.
   const { client, recorded } = execution;
   const result = useCallback(
-    (operatorId: string) => (
+    (operatorId: string, port: number) => (
       <ResultView
         client={client}
         snapshot={shown}
         recorded={recorded}
         operatorId={operatorId}
+        port={port}
       />
     ),
     [client, shown, recorded]

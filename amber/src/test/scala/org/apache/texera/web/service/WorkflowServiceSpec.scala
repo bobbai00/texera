@@ -441,8 +441,8 @@ class WorkflowServiceSpec extends AnyFlatSpec with Matchers with BeforeAndAfterA
     // event together.
     service.stateStore.resultStore.registerDiffHandler((_, _) =>
       Iterable(
-        WebResultUpdateEvent(1L, Map.empty, Map.empty),
-        WebResultUpdateEvent(1L, Map.empty, Map.empty)
+        WebResultUpdateEvent(1L, Map.empty),
+        WebResultUpdateEvent(1L, Map.empty)
       )
     )
 
@@ -450,7 +450,10 @@ class WorkflowServiceSpec extends AnyFlatSpec with Matchers with BeforeAndAfterA
     service.lifecycle.increaseCount shouldBe 1
 
     val update: WorkflowResultStore => WorkflowResultStore =
-      _ => WorkflowResultStore(Map(OperatorIdentity("op") -> OperatorResultMetadata(1)))
+      _ =>
+        WorkflowResultStore(
+          Map((OperatorIdentity("op"), PortIdentity()) -> OperatorResultMetadata(1))
+        )
     service.stateStore.resultStore.updateState(update)
     events should have size 2
 

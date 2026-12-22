@@ -62,12 +62,12 @@ describe("resultStatusesOf", () => {
     ),
     [
       "running while its operator works, though the rows so far are kept",
-      { progress: { filter: at("Running") }, results: { filter: table(2) } },
+      { progress: { filter: at("Running") }, results: { filter: { 0: table(2) } } },
       { state: "running", rows: 2, visualization: false, earlier: false, operatorState: "Running" },
     ],
     [
       "kept once its operator completed and its rows are stored, by how many are stored",
-      { progress: { filter: at("Completed") }, results: { filter: table(5) } },
+      { progress: { filter: at("Completed") }, results: { filter: { 0: table(5) } } },
       { state: "kept", rows: 5, visualization: false, earlier: false, operatorState: "Completed" },
     ],
     [
@@ -77,12 +77,12 @@ describe("resultStatusesOf", () => {
     ],
     ...["Failed", "Killed", "Terminated"].map((state): [string, ExecutionShown, ResultStatus] => [
       `failed when its operator is ${state}`,
-      { progress: { filter: at(state) }, results: { filter: table(1) } },
+      { progress: { filter: at(state) }, results: { filter: { 0: table(1) } } },
       { state: "failed", rows: 1, visualization: false, earlier: false, operatorState: state },
     ]),
     [
       "kept by an earlier execution that still holds, with nothing of it in the execution shown",
-      { results: { filter: table(7, 41) } },
+      { results: { filter: { 0: table(7, 41) } } },
       { state: "kept", rows: 7, visualization: false, earlier: true },
     ],
     [
@@ -92,7 +92,7 @@ describe("resultStatusesOf", () => {
     ],
     [
       "a visualization that is kept, with no rows said",
-      { progress: { filter: at("Completed", 1) }, results: { filter: chart } },
+      { progress: { filter: at("Completed", 1) }, results: { filter: { 0: chart } } },
       { state: "kept", rows: 1, visualization: true, earlier: false, operatorState: "Completed" },
     ],
     [
@@ -114,11 +114,11 @@ describe("resultStatusesOf", () => {
     expect(filterResult(shown)).toEqual(expected);
   });
 
-  it("gives each result of an operation with two outputs its state, and rows only to the first, which is read", () => {
+  it("gives each result of an operation with two outputs its state, and its own rows where it is kept", () => {
     const graph = resourceGraphOf(workflowContent([operation("Split", "split")]), schemas);
     const shown: ExecutionShown = {
       progress: { split: at("Completed", 9) },
-      results: { split: table(6) },
+      results: { split: { 0: table(6) } },
       outputSchemas: { split: [columns("a"), columns("a", "b")] },
     };
     expect(resultStatusesOf(graph, shown)).toEqual({
@@ -140,9 +140,20 @@ describe("resultStatusesOf", () => {
     });
   });
 
+  it("gives the second output of an operation the rows kept of it, not those of the first", () => {
+    const graph = resourceGraphOf(workflowContent([operation("Split", "split")]), schemas);
+    const shown: ExecutionShown = {
+      progress: { split: at("Completed", 9) },
+      results: { split: { 0: table(6), 1: table(3) } },
+    };
+    const statuses = resultStatusesOf(graph, shown);
+    expect([statuses["split:output-0"].rows, statuses["split:output-1"].rows]).toEqual([6, 3]);
+    expect(statuses["split:output-1"].state).toBe("kept");
+  });
+
   it("keeps a result of an operation left out of executions planned, whatever is said of its operator", () => {
     const graph = resourceGraphOf(workflowContent([{ ...operation("Filter", "off"), disabled: true }]), schemas);
-    expect(resultStatusesOf(graph, { progress: { off: at("Completed") }, results: { off: table(4) } })).toEqual({
+    expect(resultStatusesOf(graph, { progress: { off: at("Completed") }, results: { off: { 0: table(4) } } })).toEqual({
       "off:output-0": { state: "planned", visualization: false, earlier: false },
     });
   });

@@ -333,25 +333,31 @@ interface ResultPageAnswer {
 }
 
 /**
- * One page of the result an operator kept in an execution, from the result service, which reads it where the
- * execution stored it: no computing unit is asked. Pages count from 1.
+ * One page of the result an output of an operator kept in an execution, by the output's index, from the result
+ * service, which reads it where the execution stored it: no computing unit is asked. Pages count from 1.
  */
 export async function keptResultPage(
   executionId: number,
   operatorId: string,
+  port: number,
   pageIndex: number,
   pageSize: number
 ): Promise<KeptResultPage> {
   const page = await api<ResultPageAnswer>(
     `/results/executions/${executionId}/operators/${encodeURIComponent(operatorId)}/pages`,
-    { query: { pageIndex, pageSize } }
+    { query: { port, pageIndex, pageSize } }
   );
   return { rows: page.table, columns: page.schema, totalRows: page.rowCount };
 }
 
-/** A result that an execution kept, as the result service lists it: whose it is, and whether it is a visualization. */
+/**
+ * A result that an execution kept, as the result service lists it: which output of which operator it is, and whether
+ * it is a visualization.
+ */
 export interface KeptResultEntry {
   operatorId: string;
+  /** Which of the operator's outputs, by its index. */
+  port: number;
   visualization: boolean;
 }
 
@@ -367,8 +373,8 @@ interface PortResultAnswer {
 const keptResultsKey = (executionId: number) => ["executionResults", executionId] as const;
 
 /**
- * The results an execution keeps: the first output of each operator that has one. The service lets someone read them
- * who started the execution or may use the unit it ran on, and refuses anyone else. An execution keeps a result for
+ * The results an execution keeps: each output of an operator that has one. The service lets someone read them who
+ * started the execution or may use the unit it ran on, and refuses anyone else. An execution keeps a result for
  * as long as the deployment keeps results, a day unless it is told otherwise, and until a later execution of its
  * user's keeps a result of the same operator: of the two, the newer one stays.
  */
@@ -376,9 +382,13 @@ export function keptResultsQuery(executionId: number) {
   return queryOptions({
     queryKey: keptResultsKey(executionId),
     queryFn: async (): Promise<KeptResultEntry[]> =>
-      (await api<PortResultAnswer[]>(`/results/executions/${executionId}`))
-        .filter(({ portIndex }) => portIndex === 0)
-        .map(({ operatorId, outputMode }) => ({ operatorId, visualization: outputMode === "SINGLE_SNAPSHOT" })),
+      (await api<PortResultAnswer[]>(`/results/executions/${executionId}`)).map(
+        ({ operatorId, portIndex, outputMode }) => ({
+          operatorId,
+          port: portIndex,
+          visualization: outputMode === "SINGLE_SNAPSHOT",
+        })
+      ),
   });
 }
 
@@ -389,13 +399,14 @@ export type KeptResult = { kind: "table"; totalRows: number } | { kind: "visuali
  * One result an execution kept, as much of it as says what it is: how many rows a table has, which a page of it
  * tells, or a visualization's page of HTML, which is its last row, as its unit sends it.
  */
-export function keptResultQuery(executionId: number, { operatorId, visualization }: KeptResultEntry) {
+export function keptResultQuery(executionId: number, { operatorId, port, visualization }: KeptResultEntry) {
   return queryOptions({
-    queryKey: [...keptResultsKey(executionId), operatorId],
+    queryKey: [...keptResultsKey(executionId), operatorId, port],
     queryFn: async (): Promise<KeptResult> => {
-      const first = await keptResultPage(executionId, operatorId, 1, 1);
+      const first = await keptResultPage(executionId, operatorId, port, 1, 1);
       if (!visualization) return { kind: "table", totalRows: first.totalRows };
-      const { rows } = first.totalRows > 1 ? await keptResultPage(executionId, operatorId, first.totalRows, 1) : first;
+      const { rows } =
+        first.totalRows > 1 ? await keptResultPage(executionId, operatorId, port, first.totalRows, 1) : first;
       const html = rows.at(-1)?.["html-content"];
       if (typeof html !== "string") throw new Error(`The visualization of ${operatorId} has no page to show.`);
       return { kind: "visualization", html };
@@ -416,7 +427,7 @@ interface SavedResultAnswer {
   rowCount: number;
 }
 
-/** A result that one of the user's executions keeps and that still holds for an operator of a workflow as it is. */
+/** A result that one of the user's executions keeps and that still holds for an output of a workflow as it is. */
 export interface SavedResult extends KeptResultEntry {
   /** The execution that keeps it, the newest that does: the result service reads the result as that one's. */
   executionId: number;
@@ -426,8 +437,8 @@ export interface SavedResult extends KeptResultEntry {
 }
 
 /**
- * The results of the user's own executions that still hold for a workflow as it is: for each operator it executes,
- * the newest one that their next execution would read in place of computing it again. The Dashboard service decides
+ * The results of the user's own executions that still hold for a workflow as it is: for each output of an operator
+ * it executes, the newest one that their next execution would read in place of computing it again. The Dashboard service decides
  * which, by the rule an execution reuses results by, so an operator that changed, or that depends on one that did or
  * on a file that did, has none. An operator that does not compile has none either.
  */
@@ -440,13 +451,12 @@ export async function savedResults(
     method: "POST",
     json: { wid: workflowId, workflow, ...(warehouseId !== undefined && { warehouseId }) },
   });
-  return answers
-    .filter(({ portIndex }) => portIndex === 0)
-    .map(({ operatorId, executionId, endedAtMs, outputMode, rowCount }) => ({
-      operatorId,
-      visualization: outputMode === "SINGLE_SNAPSHOT",
-      executionId,
-      ...(endedAtMs !== null && { endedAt: endedAtMs }),
-      totalRows: rowCount,
-    }));
+  return answers.map(({ operatorId, portIndex, executionId, endedAtMs, outputMode, rowCount }) => ({
+    operatorId,
+    port: portIndex,
+    visualization: outputMode === "SINGLE_SNAPSHOT",
+    executionId,
+    ...(endedAtMs !== null && { endedAt: endedAtMs }),
+    totalRows: rowCount,
+  }));
 }

@@ -137,10 +137,10 @@ const printed = (operatorId: string, ...lines: string[]) => ({
   messages: lines.map(line => ({ msgType: { name: "PRINT" }, title: line, message: line })),
 });
 
-/** An operator's result of so many rows, as the engine tells it. */
-const rowsOf = (operatorId: string, rows: number) => ({
+/** A result of so many rows of an operator's output, its first unless another is named, as the engine tells it. */
+const rowsOf = (operatorId: string, rows: number, port = 0) => ({
   type: "WebResultUpdateEvent",
-  updates: { [operatorId]: { mode: { type: "PaginationMode" }, totalNumTuples: rows } },
+  updates: { [operatorId]: { [port]: { mode: { type: "PaginationMode" }, totalNumTuples: rows } } },
 });
 
 /** The operators running, as the engine tells it. */
@@ -272,7 +272,7 @@ describe("ExecutionClient", () => {
       filter: { state: "Completed", inputRows: 3, outputRows: 2 },
       limit: { state: "Completed", inputRows: 2, outputRows: 2 },
     });
-    expect(client.snapshot().results).toEqual({ limit: { kind: "table", totalRows: 2, revision: 1 } });
+    expect(client.snapshot().results).toEqual({ limit: { 0: { kind: "table", totalRows: 2, revision: 1 } } });
     expect(client.snapshot().executionId).toBe(latestExecution().eid);
   });
 
@@ -317,8 +317,8 @@ describe("ExecutionClient", () => {
     await vi.waitFor(() => expect(client.snapshot().state).toBe("Completed"));
     expect(Object.keys(client.snapshot().operators)).toEqual(["scan", "filter"]);
     expect(client.snapshot().results).toEqual({
-      scan: { kind: "table", totalRows: 3, revision: 1 },
-      filter: { kind: "table", totalRows: 2, revision: 1 },
+      scan: { 0: { kind: "table", totalRows: 3, revision: 1 } },
+      filter: { 0: { kind: "table", totalRows: 2, revision: 1 } },
     });
     // The whole workflow is sent, with the target: the services cut it.
     expect(body).toMatchObject({ workflow: sentWorkflow(content), target: "filter:output-0" });
@@ -329,14 +329,36 @@ describe("ExecutionClient", () => {
     await client.start(workflow);
     await vi.waitFor(() => expect(client.snapshot().state).toBe("Completed"));
 
-    await expect(client.page("limit", 1, 1)).resolves.toEqual({
+    await expect(client.page("limit", 0, 1, 1)).resolves.toEqual({
       rows: [{ species: "Adelie", mass: 3750 }],
       columns: penguins.columns,
     });
-    await expect(client.page("limit", 2, 1)).resolves.toEqual({
+    await expect(client.page("limit", 0, 2, 1)).resolves.toEqual({
       rows: [{ species: "Gentoo", mass: 5000 }],
       columns: penguins.columns,
     });
+  });
+
+  it("keeps each output of an operator to itself, and asks the unit for the pages of the one named", async () => {
+    const say = speakForTheEngine();
+    const requests = requestsToTheEngine();
+    const client = await connect();
+    say({ type: "WorkflowStateEvent", state: "Running", executionId: 4 });
+    await vi.waitFor(() => expect(client.snapshot().executionId).toBe(4));
+
+    say(rowsOf("split", 3));
+    say(rowsOf("split", 5, 1));
+    say(rowsOf("split", 6, 1));
+
+    await vi.waitFor(() =>
+      expect(client.snapshot().results).toEqual({
+        split: { 0: { kind: "table", totalRows: 3, revision: 1 }, 1: { kind: "table", totalRows: 6, revision: 2 } },
+      })
+    );
+    await client.page("split", 1, 1, 10);
+    expect(requests).toContainEqual(
+      expect.objectContaining({ type: "ResultPaginationRequest", operatorID: "split", portIndex: 1, pageIndex: 1 })
+    );
   });
 
   it("fails a page that the unit could not read, with why, and not what was asked of the execution", async () => {
@@ -347,8 +369,8 @@ describe("ExecutionClient", () => {
     await vi.waitFor(() => expect(client.snapshot().state).toBe("Completed"));
 
     let failure: unknown;
-    client.page("limit", 1, 1).catch((error: unknown) => (failure = error));
-    const next = client.page("limit", 2, 1);
+    client.page("limit", 0, 1, 1).catch((error: unknown) => (failure = error));
+    const next = client.page("limit", 0, 2, 1);
 
     // The unit answers in the order it was asked: the refusal comes before the next page.
     await expect(next).resolves.toEqual({ rows: [{ species: "Gentoo", mass: 5000 }], columns: penguins.columns });
@@ -652,7 +674,7 @@ describe("ExecutionClient", () => {
     // What every new socket is told first, as one that opens while the service creates the execution is.
     say({ type: "WorkflowStateEvent", state: "Uninitialized" });
     // The page is answered on the same socket after it, so the state of no execution has come by then.
-    await client.page("limit", 1, 1);
+    await client.page("limit", 0, 1, 1);
 
     expect(client.snapshot().state).toBe("Initializing");
     client.kill();
@@ -706,7 +728,7 @@ describe("ExecutionClient", () => {
 
     client.kill();
     // The page is asked for after the stop, on the same socket, so the stop has been read when it comes.
-    await client.page("limit", 1, 1);
+    await client.page("limit", 0, 1, 1);
 
     expect(client.snapshot()).toMatchObject({ state: "Completed", notice: undefined });
     expect(latestExecution().status).toBe(3);
@@ -966,7 +988,7 @@ describe("ExecutionClient", () => {
     say({ type: "WorkflowStateEvent", state: "Running", executionId: 5 });
 
     await vi.waitFor(() => expect(client.snapshot().executionId).toBe(5));
-    expect(client.snapshot().results).toEqual({ filter: { kind: "table", totalRows: 2, revision: 1 } });
+    expect(client.snapshot().results).toEqual({ filter: { 0: { kind: "table", totalRows: 2, revision: 1 } } });
     expect(client.snapshot().console).toEqual({
       filter: [{ kind: "PRINT", title: "kept 2 rows", message: "kept 2 rows" }],
     });
@@ -1076,7 +1098,7 @@ describe("ExecutionClient", () => {
     const listener = vi.fn();
     client.subscribe(listener);
 
-    await expect(client.page("limit", 1, 20)).rejects.toThrow("Not connected to the computing unit.");
+    await expect(client.page("limit", 0, 1, 20)).rejects.toThrow("Not connected to the computing unit.");
     client.connect();
     onTestFinished(() => client.close());
 

@@ -52,7 +52,8 @@ describe("recordedExecution", () => {
       standing(3),
       // The last sample of an operator can be older than the end of its execution.
       [did("scan", "Completed", 0, 3), did("filter", "Running", 3, 2)],
-      { filter: { kind: "table", totalRows: 2 }, chart: { kind: "visualization", html: "<p>bars</p>" } }
+      // The chart is a second output of its operator.
+      { filter: { 0: { kind: "table", totalRows: 2 } }, chart: { 1: { kind: "visualization", html: "<p>bars</p>" } } }
     );
 
     expect(recorded).toEqual({
@@ -64,8 +65,8 @@ describe("recordedExecution", () => {
         filter: { state: "Completed", inputRows: 3, outputRows: 2 },
       },
       results: {
-        filter: { kind: "table", totalRows: 2, revision: 0 },
-        chart: { kind: "visualization", html: "<p>bars</p>", revision: 0 },
+        filter: { 0: { kind: "table", totalRows: 2, revision: 0 } },
+        chart: { 1: { kind: "visualization", html: "<p>bars</p>", revision: 0 } },
       },
       errors: [],
       kept: "read",

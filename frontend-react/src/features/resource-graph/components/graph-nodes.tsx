@@ -210,7 +210,7 @@ export interface TileNodeData extends Record<string, unknown> {
   port?: string;
   /** What an earlier execution that kept it says of it, for a result kept by one. */
   earlier?: string;
-  /** Whether what is kept of it can be shown: the app reads what an operation kept of its first output alone. */
+  /** Whether what is kept of it can be shown. */
   opens: boolean;
   /** How a version shown changed it. */
   mark?: Mark;
@@ -297,7 +297,7 @@ export function TileNode({
             amount={resultWords(status).headline}
             kind={status.visualization ? "visualization" : "table"}
             onClose={close}>
-            {shows?.(result.operation)}
+            {shows?.(result.operation, result.port)}
           </ResultCard>
         </UnderNode>
       )}

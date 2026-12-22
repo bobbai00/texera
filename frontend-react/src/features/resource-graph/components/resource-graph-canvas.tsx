@@ -50,7 +50,7 @@ import { useFloatingInsets } from "@/components/floating/area-context";
 import { FloatingFront } from "@/components/floating/floating-front";
 import type { Insets } from "@/components/floating/geometry";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
-import type { OperatorProgress, OperatorResult } from "@/lib/execution/client";
+import type { OperatorProgress, OperatorResults } from "@/lib/execution/client";
 import type { CanvasTarget, GraphEditing, GraphOpening, Refusal } from "@/lib/resource-graph/canvas";
 import { resourceGraphOf } from "@/lib/resource-graph/graph";
 import { resultStatusesOf } from "@/lib/resource-graph/states";
@@ -79,10 +79,13 @@ export interface ResourceGraphCanvasProps extends NodeActions {
   outputSchemas?: PortSchemas;
   /** What each operation is doing in the execution being shown, by its id. */
   progress?: Record<string, OperatorProgress>;
-  /** What the execution being shown kept of each operation's first output, by its id. */
-  results?: Record<string, OperatorResult>;
-  /** What the card of a kept result holds, from the feature that executes the workflow: without it, none opens. */
-  result?: (operationId: string) => ReactNode;
+  /** What the execution being shown kept of each operation's outputs, by its id and then each output's index. */
+  results?: Record<string, OperatorResults>;
+  /**
+   * What the card of a kept result holds, by its operation and its output's index, from the feature that executes the
+   * workflow: without it, none opens.
+   */
+  result?: (operationId: string, port: number) => ReactNode;
   /** What an operation's card holds: its settings. Without it, no operation opens. */
   settings?: (operation: OperationNode) => ReactNode;
   /** Others in the workflow's room: each is drawn at what they selected, and their pointer where it is. */

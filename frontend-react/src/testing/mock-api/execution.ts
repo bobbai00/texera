@@ -488,14 +488,17 @@ export function executionHandlers(db: MockDb) {
         record.keys[id] = keys[id];
       }
     }
+    // The mock computes an operator's first output alone, so each update is of an operator's output 0.
     broadcast(wid, {
       type: "WebResultUpdateEvent",
       updates: Object.fromEntries(
         Object.entries(record.results).map(([id, table]) => [
           id,
-          isVisualization(table)
-            ? { mode: { type: "SetSnapshotMode" as const }, table: table.rows }
-            : { mode: { type: "PaginationMode" as const }, totalNumTuples: table.rows.length },
+          {
+            0: isVisualization(table)
+              ? { mode: { type: "SetSnapshotMode" as const }, table: table.rows }
+              : { mode: { type: "PaginationMode" as const }, totalNumTuples: table.rows.length },
+          },
         ])
       ),
     });
@@ -915,21 +918,22 @@ export function executionHandlers(db: MockDb) {
       );
     }),
 
-    // GET /results/executions/{eid}/operators/{operatorId}/pages?pageIndex&pageSize -> {table, schema, rowCount}: one
-    // page of a result, pages counting from 1, with how many rows the whole result has (ResultResource.getPage). A
-    // page out of bounds is a 400, and an operator that kept no result a 404.
+    // GET /results/executions/{eid}/operators/{operatorId}/pages?port&pageIndex&pageSize -> {table, schema, rowCount}:
+    // one page of a result, pages counting from 1, with how many rows the whole result has (ResultResource.getPage). A
+    // page out of bounds is a 400, and an output that kept no result a 404: the mock keeps an operator's output 0.
     http.get<{ eid: string; operatorId: string }>(
       "/api/results/executions/:eid/operators/:operatorId/pages",
       ({ request, params }) => {
         const record = readableRecord(request, Number(params.eid));
         if (record instanceof Response) return record;
         const asked = new URL(request.url).searchParams;
+        const port = Number(asked.get("port") ?? 0);
         const pageIndex = Number(asked.get("pageIndex") ?? 1);
         const pageSize = Number(asked.get("pageSize") ?? 10);
         if (!(pageIndex >= 1) || !(pageSize >= 1) || pageSize > largestPage)
           return errorResponse(400, "the page or column range is out of bounds");
-        const table = record.results[params.operatorId] as MockTable | undefined;
-        if (!table) return errorResponse(404, `no result for operator ${params.operatorId}, port 0`);
+        const table = port === 0 ? (record.results[params.operatorId] as MockTable | undefined) : undefined;
+        if (!table) return errorResponse(404, `no result for operator ${params.operatorId}, port ${port}`);
         return HttpResponse.json({
           table: table.rows.slice((pageIndex - 1) * pageSize, pageIndex * pageSize),
           schema: table.columns,
@@ -1052,8 +1056,9 @@ export function executionHandlers(db: MockDb) {
             return;
           }
           case "ResultPaginationRequest": {
-            const { requestID, operatorID, pageIndex, pageSize } = request;
-            const table = execution?.outputs[operatorID] ?? { columns: [], rows: [] };
+            const { requestID, operatorID, portIndex, pageIndex, pageSize } = request;
+            // An operator's first output is the only one the mock computes: another has no rows.
+            const table = (portIndex === 0 ? execution?.outputs[operatorID] : undefined) ?? { columns: [], rows: [] };
             const answer: ExecutionEvent = {
               type: "PaginatedResultEvent",
               requestID,

@@ -326,7 +326,7 @@ type Story = StoryObj<typeof meta>;
 export const Chain: Story = {
   args: {
     progress: { scan: done(0, 344), filter: done(344, 120), limit: done(120, 5) },
-    results: { limit: rows(5) },
+    results: { limit: { 0: rows(5) } },
     outputSchemas: outputsOf({ scan: 8, filter: 8, limit: 8 }),
   },
   play: async ({ canvasElement }) => {
@@ -411,7 +411,7 @@ export const TwoOutputs: Story = {
   args: {
     content: split,
     progress: { scan: done(0, 344), split: done(344, 344), train: done(275, 5), test: done(69, 5) },
-    results: { split: rows(275), train: rows(5), test: rows(5) },
+    results: { split: { 0: rows(275), 1: rows(69) }, train: { 0: rows(5) }, test: { 0: rows(5) } },
     outputSchemas: outputsOf({ scan: 8, split: [8, 8], train: 8, test: 8 }),
     executeUpTo: () => ({ start: () => undefined }),
   },
@@ -421,9 +421,9 @@ export const TwoOutputs: Story = {
 
     await expect(madeLines(flow, "split->")).toHaveLength(2);
     const [first, second] = [tileOf(flow, "Train and test, Output 1"), tileOf(flow, "Train and test, Output 2")];
+    // Each output says its own rows.
     await expect(first).toHaveTextContent("275 rows8 columns");
-    // What an operation kept of an output after its first is not read: it was made, and is not kept.
-    await expect(second).toHaveTextContent("Not kept8 columns");
+    await expect(second).toHaveTextContent("69 rows8 columns");
     // Each says which output it is, over it.
     for (const [tile, port] of [
       [first, "Output 1"],
@@ -456,7 +456,7 @@ export const OneDatasetReadTwice: Story = {
   args: {
     content: readTwice,
     progress: { biscoe: done(0, 168), dream: done(0, 124), union: done(292, 292), size: done(292, 292) },
-    results: { size: rows(292) },
+    results: { size: { 0: rows(292) } },
     outputSchemas: outputsOf({ biscoe: 8, dream: 8, union: 8, size: 9 }),
   },
   play: async ({ canvasElement }) => {
@@ -477,7 +477,7 @@ export const OneDatasetReadTwice: Story = {
 export const SomeoneElseThere: Story = {
   args: {
     progress: { scan: done(0, 344), filter: done(344, 120), limit: done(120, 5) },
-    results: { limit: rows(5) },
+    results: { limit: { 0: rows(5) } },
     collaborators: [grace],
   },
   play: async ({ canvasElement }) => {

@@ -18,12 +18,12 @@
  */
 
 // Where each result of a resource graph stands, from what the editor knows of the execution it shows: what each
-// operator did, what the execution kept of its first output, or an earlier execution that still holds, and the
+// operator did, what the execution kept of each of its outputs, or an earlier execution that still holds, and the
 // columns the compiling service says each output has. A result is planned until its operator works on it, running
 // while it does, kept when its rows are stored, not kept when it was made and nothing stored it, and failed when its
 // operator failed or was stopped. Its outline on the canvas says which (design/workflow-graph.md).
 
-import type { ExecutionSnapshot, OperatorProgress, OperatorResult } from "@/lib/execution/client";
+import { type ExecutionSnapshot, type OperatorProgress, type OperatorResults, resultOf } from "@/lib/execution/client";
 import type { ExecutionState } from "@/lib/execution/protocol";
 import type { PortSchemas } from "@/lib/workflow/compilation";
 import type { ResourceGraph } from "./graph";
@@ -49,8 +49,8 @@ export interface ResultStatus {
 export interface ExecutionShown {
   /** What each operator is doing, or did. */
   progress?: Record<string, OperatorProgress>;
-  /** What was kept of each operator's first output: by the execution shown, or by an earlier one that still holds. */
-  results?: Record<string, OperatorResult>;
+  /** What was kept of each output of each operator: by the execution shown, or by an earlier one that still holds. */
+  results?: Record<string, OperatorResults>;
   /** The columns each operator puts out on each of its outputs. */
   outputSchemas?: PortSchemas;
 }
@@ -104,8 +104,7 @@ export function resultStatusesOf(graph: ResourceGraph, shown: ExecutionShown): R
   for (const operation of graph.operations) {
     const progress = operation.disabled ? undefined : shown.progress?.[operation.id];
     operation.makes.forEach((id, port) => {
-      // The app reads only the first output of an operator: what is kept of the others cannot be shown.
-      const kept = port === 0 && !operation.disabled ? shown.results?.[operation.id] : undefined;
+      const kept = operation.disabled ? undefined : resultOf(shown.results, operation.id, port);
       const columns = shown.outputSchemas?.[operation.id]?.[port];
       const state = stateOf(progress?.state, kept !== undefined);
       // What an operator put out is counted over all its outputs, so it is one output's only where it has one.

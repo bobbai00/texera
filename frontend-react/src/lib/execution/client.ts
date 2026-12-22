@@ -56,12 +56,25 @@ export interface EarlierExecution {
 }
 
 /**
- * What an operator has put out: rows to page through, or a visualization as a page of HTML. One that is `earlier`
- * is not the execution's that is shown: an earlier execution kept it, and it still holds for the workflow as it is.
+ * What an output of an operator has put out: rows to page through, or a visualization as a page of HTML. One that is
+ * `earlier` is not the execution's that is shown: an earlier execution kept it, and it still holds for the workflow
+ * as it is.
  */
 export type OperatorResult = (
   { kind: "table"; totalRows: number; revision: number } | { kind: "visualization"; html: string; revision: number }
 ) & { earlier?: EarlierExecution };
+
+/** What an operator has put out on each of its outputs, by the output's index. */
+export type OperatorResults = Record<number, OperatorResult>;
+
+/** The result of output `port` of operator `operatorId` among `results`, by each operator's id, if there is one. */
+export function resultOf(
+  results: Record<string, OperatorResults> | undefined,
+  operatorId: string,
+  port: number
+): OperatorResult | undefined {
+  return results?.[operatorId]?.[port];
+}
 
 /** What is said of a result that is an earlier execution's, with when that one ended, where it is known. */
 export function earlierWords({ earlier }: Pick<OperatorResult, "earlier">): string | undefined {
@@ -110,7 +123,7 @@ export interface ExecutionSnapshot {
    */
   followedAtDashboard: boolean;
   operators: Record<string, OperatorProgress>;
-  results: Record<string, OperatorResult>;
+  results: Record<string, OperatorResults>;
   errors: ExecutionError[];
   console: Record<string, ConsoleMessage[]>;
   /**
@@ -322,8 +335,8 @@ export class ExecutionClient {
     else if (this.pendingStart !== undefined) this.killOnceCreated = true;
   }
 
-  /** One page of an operator's result rows. The first page is page 1. */
-  page(operatorId: string, pageIndex: number, pageSize: number): Promise<ResultPage> {
+  /** One page of the rows an output of an operator put out, by the output's index. The first page is page 1. */
+  page(operatorId: string, port: number, pageIndex: number, pageSize: number): Promise<ResultPage> {
     return new Promise((resolve, reject) => {
       if (this.socket?.readyState !== WebSocket.OPEN) {
         reject(new Error("Not connected to the computing unit."));
@@ -331,7 +344,14 @@ export class ExecutionClient {
       }
       const requestID = crypto.randomUUID();
       this.pages.set(requestID, { resolve, reject });
-      this.send({ type: "ResultPaginationRequest", requestID, operatorID: operatorId, pageIndex, pageSize });
+      this.send({
+        type: "ResultPaginationRequest",
+        requestID,
+        operatorID: operatorId,
+        portIndex: port,
+        pageIndex,
+        pageSize,
+      });
     });
   }
 
@@ -532,15 +552,21 @@ export class ExecutionClient {
         return;
       case "WebResultUpdateEvent": {
         const results = { ...this.current.results };
-        for (const [id, { mode, totalNumTuples, table }] of Object.entries(event.updates)) {
-          const revision = (results[id]?.revision ?? 0) + 1;
-          // A snapshot's last row is the whole of it: a visualization, as a page of HTML.
-          const html = table?.at(-1)?.["html-content"];
-          if (mode.type === "PaginationMode") results[id] = { kind: "table", totalRows: totalNumTuples ?? 0, revision };
-          else if (mode.type === "SetSnapshotMode" && typeof html === "string")
-            results[id] = { kind: "visualization", html, revision };
-          else continue;
-          this.replay?.results.add(id);
+        for (const [id, outputs] of Object.entries(event.updates)) {
+          const own: OperatorResults = { ...results[id] };
+          for (const [port, { mode, totalNumTuples, table }] of Object.entries(outputs)) {
+            const index = Number(port);
+            const revision = (own[index]?.revision ?? 0) + 1;
+            // A snapshot's last row is the whole of it: a visualization, as a page of HTML.
+            const html = table?.at(-1)?.["html-content"];
+            if (mode.type === "PaginationMode")
+              own[index] = { kind: "table", totalRows: totalNumTuples ?? 0, revision };
+            else if (mode.type === "SetSnapshotMode" && typeof html === "string")
+              own[index] = { kind: "visualization", html, revision };
+            else continue;
+            results[id] = own;
+            this.replay?.results.add(id);
+          }
         }
         this.update({ results });
         return;

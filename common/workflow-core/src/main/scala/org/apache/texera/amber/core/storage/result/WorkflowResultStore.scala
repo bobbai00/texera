@@ -20,9 +20,14 @@
 package org.apache.texera.amber.core.storage.result
 
 import org.apache.texera.amber.core.virtualidentity.OperatorIdentity
+import org.apache.texera.amber.core.workflow.PortIdentity
 
 case class OperatorResultMetadata(tupleCount: Int = 0, changeDetector: String = "")
 
+/**
+  * What a run has stored so far of each output of each operator: the result of output port
+  * `port` of operator `operator` is under `(operator, port)`, so each output has its own.
+  */
 case class WorkflowResultStore(
-    resultInfo: Map[OperatorIdentity, OperatorResultMetadata] = Map.empty
+    resultInfo: Map[(OperatorIdentity, PortIdentity), OperatorResultMetadata] = Map.empty
 )

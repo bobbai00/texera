@@ -35,7 +35,7 @@ import org.apache.texera.amber.core.virtualidentity.{
   WorkflowIdentity
 }
 import org.apache.texera.amber.core.workflow.OutputPort.OutputMode
-import org.apache.texera.amber.core.workflow.{PhysicalOp, PhysicalPlan, PortIdentity}
+import org.apache.texera.amber.core.workflow.{PhysicalPlan, PortIdentity}
 import org.apache.texera.amber.engine.architecture.coordinator.{
   ExecutionStateUpdate,
   FatalError,
@@ -62,13 +62,27 @@ import org.apache.texera.web.storage.{ExecutionStateStore, ResultUris, WorkflowS
 
 import java.net.URI
 import java.util.UUID
-import scala.collection.mutable
 import scala.concurrent.duration.DurationInt
 import scala.language.existentials
 
 object ExecutionResultService {
 
   private val defaultPageSize: Int = 5
+
+  /**
+    * How output port `portId` of logical operator `opId` writes its result: the mode of the
+    * external port of that id among the physical operators it compiles into.
+    */
+  private def outputModeOf(
+      physicalPlan: PhysicalPlan,
+      opId: OperatorIdentity,
+      portId: PortIdentity
+  ): OutputMode =
+    physicalPlan
+      .getPhysicalOpsOfLogicalOp(opId)
+      .flatMap(_.outputPorts.get(portId))
+      .map(_._1.mode)
+      .head
 
   /**
     * convert Tuple from engine's format to JSON format
@@ -89,25 +103,16 @@ object ExecutionResultService {
     *
     * Produces the WebResultUpdate to send to frontend from a result update from the engine.
     *
-    * @param storageUri where the operator's result is stored; None until its storage is made
+    * @param outputMode how the output port writes its result
+    * @param storageUri where the port's result is stored; None until its storage is made
     */
   private def convertWebResultUpdate(
       workflowIdentity: WorkflowIdentity,
-      physicalOps: List[PhysicalOp],
+      outputMode: OutputMode,
       storageUri: Option[URI],
       oldTupleCount: Int,
       newTupleCount: Int
   ): WebResultUpdate = {
-    val outputMode = physicalOps
-      .flatMap(op => op.outputPorts)
-      .filter({
-        case (portId, (port, links, schema)) => !portId.internal
-      })
-      .map({
-        case (portId, (port, links, schema)) => port.mode
-      })
-      .head
-
     val webOutputMode: WebOutputMode = {
       outputMode match {
         // currently, only table outputs are using these modes
@@ -288,50 +293,28 @@ class ExecutionResultService(
 
     addSubscription(
       workflowStateStore.resultStore.registerDiffHandler((oldState, newState) => {
-        val buf = mutable.HashMap[String, ExecutionResultService.WebResultUpdate]()
-        val allTableStats = mutable.Map[String, Map[String, Map[String, Any]]]()
-        newState.resultInfo
-          .filter(info => {
-            // only update those operators with changing tuple count.
-            !oldState.resultInfo
-              .contains(info._1) || oldState.resultInfo(info._1).tupleCount != info._2.tupleCount
-          })
-          .foreach {
-            case (opId, info) =>
-              val oldInfo = oldState.resultInfo.getOrElse(opId, OperatorResultMetadata())
-              // using the first port for now. TODO: support multiple ports
-              val storageUri = resultUris.of(opId, PortIdentity())
-              buf(opId.id) = ExecutionResultService.convertWebResultUpdate(
+        // Only the outputs whose count of rows changed are read again.
+        val changed = newState.resultInfo.filter {
+          case (output, info) =>
+            oldState.resultInfo.get(output).forall(_.tupleCount != info.tupleCount)
+        }
+        val updates = changed.toSeq
+          .map {
+            case (output @ (opId, portId), info) =>
+              val oldInfo = oldState.resultInfo.getOrElse(output, OperatorResultMetadata())
+              (opId.id, portId.id) -> ExecutionResultService.convertWebResultUpdate(
                 workflowIdentity,
-                physicalPlan.getPhysicalOpsOfLogicalOp(opId),
-                storageUri,
+                ExecutionResultService.outputModeOf(physicalPlan, opId, portId),
+                resultUris.of(opId, portId),
                 oldInfo.tupleCount,
                 info.tupleCount
               )
-              val outputPortsMap = physicalPlan
-                .getPhysicalOpsOfLogicalOp(opId)
-                .headOption
-                .map(_.outputPorts)
-                .getOrElse(Map.empty)
-              val hasSingleSnapshot = outputPortsMap.values.exists {
-                case (outputPort, _, _) =>
-                  // SINGLE_SNAPSHOT is used for HTML content
-                  outputPort.mode == OutputMode.SINGLE_SNAPSHOT
-              }
-
-              if (!hasSingleSnapshot) {
-                storageUri.foreach { uri =>
-                  allTableStats(opId.id) = DocumentFactory.openDocument(uri)._1.getTableStatistics
-                }
-              }
           }
-        Iterable(
-          WebResultUpdateEvent(
-            executionId.id,
-            buf.toMap,
-            allTableStats.toMap
-          )
-        )
+          .groupMap { case ((opId, _), _) => opId } { case ((_, port), update) => port -> update }
+          .view
+          .mapValues(_.toMap)
+          .toMap
+        Iterable(WebResultUpdateEvent(executionId.id, updates))
       })
     )
 
@@ -404,26 +387,24 @@ class ExecutionResultService(
       physicalPlan: PhysicalPlan
   ): Unit = {
     workflowStateStore.resultStore.updateState { _ =>
-      val newInfo: Map[OperatorIdentity, OperatorResultMetadata] =
+      val newInfo: Map[(OperatorIdentity, PortIdentity), OperatorResultMetadata] =
         resultUris.all.collect {
-          // One entry per operator, so it follows the first output port, as the result updates do.
-          // Keyed by operator, a second port's count would otherwise replace the first's.
-          case (globalPortId, uri) if globalPortId.portId == PortIdentity() =>
-            val document = DocumentFactory.openDocument(uri)._1
-            val count = document.getCount
-
-            // Retrieve the mode of the specified output port
-            val mode = physicalPlan
-              .getPhysicalOpsOfLogicalOp(globalPortId.opId.logicalOpId)
-              .flatMap(_.outputPorts.get(globalPortId.portId))
-              .map(_._1.mode)
-              .head
-
+          // An entry for each output of an operator as the workflow's users see it: a port
+          // between the physical operators it compiles into is none.
+          case (globalPortId, uri) if !globalPortId.portId.internal =>
+            val output = (globalPortId.opId.logicalOpId, globalPortId.portId)
+            val count = DocumentFactory.openDocument(uri)._1.getCount
             val changeDetector =
-              if (mode == OutputMode.SET_SNAPSHOT) {
+              if (
+                ExecutionResultService.outputModeOf(
+                  physicalPlan,
+                  output._1,
+                  output._2
+                ) == OutputMode.SET_SNAPSHOT
+              )
                 UUID.randomUUID.toString
-              } else ""
-            globalPortId.opId.logicalOpId -> OperatorResultMetadata(count.toInt, changeDetector)
+              else ""
+            output -> OperatorResultMetadata(count.toInt, changeDetector)
         }
       WorkflowResultStore(newInfo)
     }

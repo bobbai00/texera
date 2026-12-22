@@ -172,8 +172,8 @@ describe("the results an execution keeps", () => {
     const entries = await queryClient.fetchQuery(keptResultsQuery(eid));
 
     expect(entries).toEqual([
-      { operatorId: "chart", visualization: true },
-      { operatorId: "limit", visualization: false },
+      { operatorId: "chart", port: 0, visualization: true },
+      { operatorId: "limit", port: 0, visualization: false },
     ]);
     expect(await queryClient.fetchQuery(keptResultQuery(eid, entries[1]))).toEqual({ kind: "table", totalRows: 3 });
     expect(await queryClient.fetchQuery(keptResultQuery(eid, entries[0]))).toEqual({
@@ -187,12 +187,14 @@ describe("the results an execution keeps", () => {
     const { wid } = addWorkflow(db, { name: "Penguins" });
     const { eid } = addExecutionRecord(db, { wid, results: { limit: penguins } });
 
-    expect(await keptResultPage(eid, "limit", 2, 2)).toEqual({
+    expect(await keptResultPage(eid, "limit", 0, 2, 2)).toEqual({
       rows: [{ species: "Chinstrap", mass: 3500 }],
       columns: penguins.columns,
       totalRows: 3,
     });
-    await expect(keptResultPage(eid, "filter", 1, 2)).rejects.toMatchObject({ status: 404 });
+    await expect(keptResultPage(eid, "filter", 0, 1, 2)).rejects.toMatchObject({ status: 404 });
+    // The mock keeps an operator's first output alone: another output of the same operator kept nothing.
+    await expect(keptResultPage(eid, "limit", 1, 1, 2)).rejects.toMatchObject({ status: 404 });
   });
 
   it("refuses someone who neither started the execution nor may use its unit, though they may open the workflow", async () => {
@@ -207,7 +209,7 @@ describe("the results an execution keeps", () => {
     const read = (eid: number) => new QueryClient().fetchQuery(keptResultsQuery(eid));
 
     await expect(read(onMine.eid)).rejects.toMatchObject({ status: 403 });
-    await expect(keptResultPage(onMine.eid, "limit", 1, 1)).rejects.toMatchObject({ status: 403 });
+    await expect(keptResultPage(onMine.eid, "limit", 0, 1, 1)).rejects.toMatchObject({ status: 403 });
     expect(await read(onShared.eid)).toHaveLength(1);
     expect(await read(theirs.eid)).toHaveLength(1);
     // An execution there is not is refused the same, so that ids cannot be probed.
@@ -269,8 +271,8 @@ describe("the results that still hold for a workflow", () => {
     });
 
     expect(await savedResults(wid, workflow)).toEqual([
-      { operatorId: "chart", visualization: true, executionId: first.eid, endedAt: 5_000, totalRows: 1 },
-      { operatorId: "limit", visualization: false, executionId: second.eid, endedAt: 9_000, totalRows: 3 },
+      { operatorId: "chart", port: 0, visualization: true, executionId: first.eid, endedAt: 5_000, totalRows: 1 },
+      { operatorId: "limit", port: 0, visualization: false, executionId: second.eid, endedAt: 9_000, totalRows: 3 },
     ]);
     // Another limit: its result holds no more, and the chart's, which does not depend on it, does.
     expect((await savedResults(wid, taking(3))).map(each => each.operatorId)).toEqual(["chart"]);

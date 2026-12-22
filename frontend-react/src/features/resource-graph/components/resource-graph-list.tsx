@@ -23,7 +23,7 @@ import { useResultVersionWords } from "@/components/canvas/use-result-version-wo
 import { useVersionWords } from "@/components/canvas/use-version-words";
 import { EmptyState } from "@/components/feedback/empty-state";
 import { Button } from "@/components/ui/button";
-import type { OperatorProgress, OperatorResult } from "@/lib/execution/client";
+import type { OperatorProgress, OperatorResults } from "@/lib/execution/client";
 import {
   type ExternalResource,
   resourceGraphOf,
@@ -47,8 +47,8 @@ export interface ResourceGraphListProps {
   outputSchemas?: PortSchemas;
   /** What each operation is doing in the execution being shown, by its id. */
   progress?: Record<string, OperatorProgress>;
-  /** What the execution being shown kept of each operation's first output, by its id. */
-  results?: Record<string, OperatorResult>;
+  /** What the execution being shown kept of each operation's outputs, by its id and then each output's index. */
+  results?: Record<string, OperatorResults>;
   /** Who opens a version, among whose resources it is looked up then: the user's, or, for a guest, the public ones. */
   reader?: Reader;
   /**

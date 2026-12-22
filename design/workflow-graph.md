@@ -315,7 +315,7 @@ It is built in three parts, each ending with the app working:
 |---|---|
 | 1 | The SESSION kind and all that serves it; the Angular app and what builds, starts and documents it; the stack's old database |
 | 2 | The old document (operators, links, `operatorPositions`, part B's `resources`); `lib/workflow/plan.ts` and the agent service's plan building; the operator canvas and the Operators/Resources switch; the old examples; a version's path written by the app (`ResourceChip`, `lib/resource-path.ts`); a version's importance and the newest version rewritten by a move; `fast-json-patch` and `zjsonpatch`; the route that told who owns each dataset a workflow reads; `LogicalPlanPojo.upstreamOf` |
-| 3 | A kept result's expiry after a day (a result that is not kept still goes a day after its run); "0 rows" on an operation a run skips; the first output's rows shown for every output |
+| 3 | A kept result's expiry after a day (a result that is not kept still goes a day after its run); "0 rows" on an operation a run skips; the first output's rows shown for every output; the column statistics the live result updates carried, which only the Angular app read |
 
 ## Where This Comes From
 

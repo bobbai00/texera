@@ -476,42 +476,12 @@ class ExecutionResultServiceSpec
       // 7 rows at the default page size of 5 dirty two pages; the count sent to
       // the frontend is the new count, not the old one.
       events.updates.map(_.updates) shouldBe List(
-        Map("erss-snapshot" -> WebPaginationUpdate(PaginationMode(), 7L, List(1, 2)))
+        Map("erss-snapshot" -> Map(0 -> WebPaginationUpdate(PaginationMode(), 7L, List(1, 2))))
       )
     }
   }
 
-  it should "send the per-column statistics of a table-mode result" in {
-    val executionId = newExecution()
-    val schema = new Schema(
-      List(new Attribute("id", AttributeType.INTEGER), new Attribute("name", AttributeType.STRING))
-    )
-    storeResult(
-      executionId,
-      "erss-snapshot-stats",
-      schema,
-      List(
-        Tuple
-          .builder(schema)
-          .add("id", AttributeType.INTEGER, 1)
-          .add("name", AttributeType.STRING, "ada")
-          .build()
-      )
-    )
-    val plan = planOf(
-      physicalOp(executionId, "erss-snapshot-stats", PortIdentity() -> OutputMode.SET_SNAPSHOT)
-    )
-
-    withAttached(plan, executionId) { fixture =>
-      val events = new ResultEvents(fixture.workflowStateStore)
-      fixture.setResultCounts("erss-snapshot-stats" -> 1)
-
-      events.updates.head.tableStats.keySet shouldBe Set("erss-snapshot-stats")
-      events.updates.head.tableStats("erss-snapshot-stats").keySet shouldBe Set("id", "name")
-    }
-  }
-
-  it should "send the whole untruncated snapshot, and no statistics, for a SINGLE_SNAPSHOT port" in {
+  it should "send the whole untruncated snapshot for a SINGLE_SNAPSHOT port" in {
     val executionId = newExecution()
     val schema = new Schema(List(new Attribute("html", AttributeType.STRING)))
     val html = "a" * 150
@@ -530,14 +500,11 @@ class ExecutionResultServiceSpec
       val events = new ResultEvents(fixture.workflowStateStore)
       fixture.setResultCounts("erss-single" -> 2)
 
-      val update = dataUpdate(events.updates.head.updates("erss-single"))
+      val update = dataUpdate(events.updates.head.updates("erss-single")(0))
       update.mode shouldBe SetSnapshotMode()
       // SINGLE_SNAPSHOT carries rendered HTML, so the 100-character string
       // truncation must be switched off for it.
       update.table.map(_.get("html").asText()) shouldBe List(html, "<p>second</p>")
-      // A SINGLE_SNAPSHOT port's document is not a table, so no statistics are
-      // gathered for it -- while the data update itself is still sent.
-      events.updates.head.tableStats shouldBe empty
     }
   }
 
@@ -568,13 +535,15 @@ class ExecutionResultServiceSpec
       fixture.setResultCounts("erss-delta" -> 5)
 
       val tables =
-        events.updates.map(e => dataUpdate(e.updates("erss-delta")).table.map(_.get("id").asInt()))
+        events.updates.map(e =>
+          dataUpdate(e.updates("erss-delta")(0)).table.map(_.get("id").asInt())
+        )
       // The delta is read from the PREVIOUS count, so the second update repeats
       // nothing: reading from the new count would send an empty table, and
       // reading from zero would resend rows 0 and 1.
       tables shouldBe List(List(0, 1, 2, 3, 4), List(2, 3, 4))
 
-      val deltaUpdate = dataUpdate(events.updates.head.updates("erss-delta"))
+      val deltaUpdate = dataUpdate(events.updates.head.updates("erss-delta")(0))
       deltaUpdate.mode shouldBe SetDeltaMode()
       // Unlike SINGLE_SNAPSHOT, a delta is table data, so long strings are
       // truncated for display.
@@ -594,7 +563,7 @@ class ExecutionResultServiceSpec
       // Storage only exists once the operator's region has been scheduled. Until
       // then the reported count is zero, not the count the engine reported.
       events.updates.map(_.updates) shouldBe List(
-        Map("erss-unstored" -> WebPaginationUpdate(PaginationMode(), 0L, List.empty))
+        Map("erss-unstored" -> Map(0 -> WebPaginationUpdate(PaginationMode(), 0L, List.empty)))
       )
     }
   }
@@ -640,6 +609,52 @@ class ExecutionResultServiceSpec
         Set("erss-changed-a", "erss-changed-b"),
         Set("erss-changed-b")
       )
+    }
+  }
+
+  it should "send each output port its own update, in the port's own mode" in {
+    val executionId = newExecution()
+    val rowSchema = new Schema(List(new Attribute("id", AttributeType.INTEGER)))
+    val pageSchema = new Schema(List(new Attribute("html", AttributeType.STRING)))
+    storeResult(
+      executionId,
+      "erss-two-outputs",
+      rowSchema,
+      (0 until 8).map(i => Tuple.builder(rowSchema).add("id", AttributeType.INTEGER, i).build())
+    )
+    storeResult(
+      executionId,
+      "erss-two-outputs",
+      pageSchema,
+      List(Tuple.builder(pageSchema).add("html", AttributeType.STRING, "<p>chart</p>").build()),
+      port = PortIdentity(1)
+    )
+    val plan = planOf(
+      physicalOp(
+        executionId,
+        "erss-two-outputs",
+        PortIdentity() -> OutputMode.SET_SNAPSHOT,
+        PortIdentity(1) -> OutputMode.SINGLE_SNAPSHOT
+      )
+    )
+
+    withAttached(plan, executionId) { fixture =>
+      val events = new ResultEvents(fixture.workflowStateStore)
+      fixture.setPortResultCounts(
+        ("erss-two-outputs", PortIdentity(), 8),
+        ("erss-two-outputs", PortIdentity(1), 1)
+      )
+      fixture.setPortResultCounts(
+        ("erss-two-outputs", PortIdentity(), 8),
+        ("erss-two-outputs", PortIdentity(1), 2)
+      )
+
+      // The rows go out as pages and the chart whole, each read from its own port's table.
+      val first = events.updates.head.updates("erss-two-outputs")
+      first(0) shouldBe WebPaginationUpdate(PaginationMode(), 8L, List(1, 2))
+      dataUpdate(first(1)).table.map(_.get("html").asText()) shouldBe List("<p>chart</p>")
+      // A port whose count did not change is not read again, though another of its operator's is.
+      events.updates(1).updates("erss-two-outputs").keySet shouldBe Set(1)
     }
   }
 
@@ -728,11 +743,11 @@ class ExecutionResultServiceSpec
       val events = new ResultEvents(fixture.workflowStateStore)
       fixture.setResultCounts("erss-in-memory" -> 4)
       events.updates.map(_.updates) shouldBe List(
-        Map("erss-in-memory" -> WebPaginationUpdate(PaginationMode(), 4L, List(1)))
+        Map("erss-in-memory" -> Map(0 -> WebPaginationUpdate(PaginationMode(), 4L, List(1))))
       )
       fixture.client.fire(ExecutionStateUpdate(WorkflowAggregatedState.COMPLETED))
       fixture.workflowStateStore.resultStore.getState
-        .resultInfo(OperatorIdentity("erss-in-memory"))
+        .resultInfo(OperatorIdentity("erss-in-memory") -> PortIdentity())
         .tupleCount shouldBe 4
     }
   }
@@ -766,20 +781,25 @@ class ExecutionResultServiceSpec
 
       polling.cancelCount shouldBe 1
       val resultInfo = fixture.workflowStateStore.resultStore.getState.resultInfo
-      resultInfo.keySet.map(_.id) shouldBe Set("erss-final-snapshot", "erss-final-delta")
+      resultInfo.keySet.map { case (opId, _) => opId.id } shouldBe Set(
+        "erss-final-snapshot",
+        "erss-final-delta"
+      )
       // Counts come from the documents themselves, so the two operators must not
       // be reported with the same count.
-      resultInfo(OperatorIdentity("erss-final-snapshot")).tupleCount shouldBe 3
-      resultInfo(OperatorIdentity("erss-final-delta")).tupleCount shouldBe 2
+      resultInfo(OperatorIdentity("erss-final-snapshot") -> PortIdentity()).tupleCount shouldBe 3
+      resultInfo(OperatorIdentity("erss-final-delta") -> PortIdentity()).tupleCount shouldBe 2
       // A SET_SNAPSHOT result is replaced wholesale, so its content can change
       // without its count changing; the random change detector is what makes the
       // frontend re-read it. A delta is append-only and needs no such nudge.
-      resultInfo(OperatorIdentity("erss-final-snapshot")).changeDetector should not be empty
-      resultInfo(OperatorIdentity("erss-final-delta")).changeDetector shouldBe ""
+      resultInfo(
+        OperatorIdentity("erss-final-snapshot") -> PortIdentity()
+      ).changeDetector should not be empty
+      resultInfo(OperatorIdentity("erss-final-delta") -> PortIdentity()).changeDetector shouldBe ""
     }
   }
 
-  it should "report an operator with two output ports by its first port's count" in {
+  it should "report each output port of an operator by its own count" in {
     val executionId = newExecution()
     val schema = new Schema(List(new Attribute("id", AttributeType.INTEGER)))
     val rows = (n: Int) =>
@@ -798,10 +818,10 @@ class ExecutionResultServiceSpec
     withAttached(plan, executionId) { fixture =>
       fixture.client.fire(ExecutionStateUpdate(WorkflowAggregatedState.COMPLETED))
 
-      // The update for an operator reads its first port, so its count has to come from there
-      // too; the second port's 8 rows must not stand in for the first port's 3.
+      // Each output is counted from its own table: neither port's rows stand in for the other's.
       val resultInfo = fixture.workflowStateStore.resultStore.getState.resultInfo
-      resultInfo(OperatorIdentity("erss-final-two-ports")).tupleCount shouldBe 3
+      resultInfo(OperatorIdentity("erss-final-two-ports") -> PortIdentity()).tupleCount shouldBe 3
+      resultInfo(OperatorIdentity("erss-final-two-ports") -> PortIdentity(1)).tupleCount shouldBe 8
     }
   }
 
@@ -833,7 +853,9 @@ class ExecutionResultServiceSpec
           noException should be thrownBy fixture.client.fire(ExecutionStateUpdate(ended))
 
           val resultInfo = fixture.workflowStateStore.resultStore.getState.resultInfo
-          resultInfo(OperatorIdentity("erss-final-unpolled")).tupleCount shouldBe 4
+          resultInfo(
+            OperatorIdentity("erss-final-unpolled") -> PortIdentity()
+          ).tupleCount shouldBe 4
         }
       }
     }
@@ -970,11 +992,16 @@ class ExecutionResultServiceSpec
       val stateStore: ExecutionStateStore
   ) {
 
-    /** Publishes one engine-reported tuple count per operator, as the poller does. */
+    /** Publishes one engine-reported tuple count per operator's first output, as the poller does. */
     def setResultCounts(counts: (String, Int)*): Unit =
+      setPortResultCounts(counts.map { case (opId, count) => (opId, PortIdentity(), count) }: _*)
+
+    /** Publishes one engine-reported tuple count per output port, as the poller does. */
+    def setPortResultCounts(counts: (String, PortIdentity, Int)*): Unit =
       workflowStateStore.resultStore.updateState(_ =>
         WorkflowResultStore(counts.map {
-          case (opId, count) => OperatorIdentity(opId) -> OperatorResultMetadata(count)
+          case (opId, port, count) =>
+            (OperatorIdentity(opId), port) -> OperatorResultMetadata(count)
         }.toMap)
       )
   }

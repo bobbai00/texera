@@ -21,9 +21,14 @@ package org.apache.texera.web.model.websocket.event
 
 import org.apache.texera.web.service.ExecutionResultService.WebResultUpdate
 
+/**
+  * What a run has put out since its last update, on each output that changed.
+  *
+  * @param executionId the execution these updates belong to, whose pages result-service serves
+  *                    by this id
+  * @param updates     each output that changed, by its operator's id and then its port's index
+  */
 case class WebResultUpdateEvent(
-    // the execution these updates belong to, whose pages result-service serves by this id
     executionId: Long,
-    updates: Map[String, WebResultUpdate],
-    tableStats: Map[String, Map[String, Map[String, Any]]]
+    updates: Map[String, Map[Int, WebResultUpdate]]
 ) extends TexeraWebSocketEvent

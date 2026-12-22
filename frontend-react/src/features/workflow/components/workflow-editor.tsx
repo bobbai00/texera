@@ -25,7 +25,7 @@ import { FloatingArea } from "@/components/floating/floating-area";
 import { FloatingPanel } from "@/components/floating/floating-panel";
 import { useFloatingPanel } from "@/components/floating/use-floating-panel";
 import { PagePending } from "@/components/layout/page";
-import type { OperatorProgress, OperatorResult } from "@/lib/execution/client";
+import type { OperatorProgress, OperatorResults } from "@/lib/execution/client";
 import type { ExecutionUpTo, GraphOpening, Refusal } from "@/lib/resource-graph/canvas";
 import { codeLanguage } from "@/lib/workflow/code";
 import type { PortSchemas } from "@/lib/workflow/compilation";
@@ -73,10 +73,10 @@ export interface WorkflowEditorProps {
   user: { id: number; name: string };
   /** What each operation is doing in the execution being shown, by its id. */
   progress?: Record<string, OperatorProgress>;
-  /** What the execution being shown kept of each operation's output, by its id. */
-  results?: Record<string, OperatorResult>;
-  /** What the card of a kept result holds, from the feature that executes the workflow. */
-  result?: (operationId: string) => ReactNode;
+  /** What the execution being shown kept of each operation's outputs, by its id and then each output's index. */
+  results?: Record<string, OperatorResults>;
+  /** What the card of a kept result holds, by its operation and its output's index, from the feature that executes it. */
+  result?: (operationId: string, port: number) => ReactNode;
   /**
    * The workflow's canvas and the list of what is on it, from the feature that draws them: the editor gives each what
    * it shows of the workflow, and what changes it there.

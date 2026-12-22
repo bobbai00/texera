@@ -129,8 +129,7 @@ class TexeraWebSocketEventSpec extends AnyFlatSpec with Matchers {
     "OperatorStatisticsUpdateEvent" -> OperatorStatisticsUpdateEvent(Map("op-stats" -> metrics)),
     "WebResultUpdateEvent" -> WebResultUpdateEvent(
       26L,
-      Map("op-page" -> WebPaginationUpdate(PaginationMode(), 7L, List(1, 3))),
-      Map("op-page" -> Map("city" -> Map[String, Any]("distinct" -> 2)))
+      Map("op-page" -> Map(0 -> WebPaginationUpdate(PaginationMode(), 7L, List(1, 3))))
     ),
     "ConsoleUpdateEvent" -> ConsoleUpdateEvent("op-console", Seq(consoleMessage)),
     "PaginatedResultEvent" -> PaginatedResultEvent(
@@ -289,25 +288,23 @@ class TexeraWebSocketEventSpec extends AnyFlatSpec with Matchers {
     ofNoRequest.get("message").asText() shouldBe "why-2"
   }
 
-  "WebResultUpdateEvent" should "emit empty maps rather than omitting the keys" in {
+  "WebResultUpdateEvent" should "emit an empty map rather than omitting the key" in {
     // JSONUtils calls setSerializationInclusion twice (NON_NULL then NON_ABSENT) and
     // the second call replaces the first, so the effective rule is NON_ABSENT — which
     // subsumes NON_NULL but is NOT NON_EMPTY.
-    // The frontend's WorkflowResultUpdateEvent reads `updates` and `tableStats`
-    // unconditionally, so tightening the inclusion rule would break the result panel.
-    val json = objectMapper.readTree(write(WebResultUpdateEvent(27L, Map.empty, Map.empty)))
+    // The app's client reads `updates` unconditionally, so tightening the inclusion rule
+    // would leave it nothing to read.
+    val json = objectMapper.readTree(write(WebResultUpdateEvent(27L, Map.empty)))
     json.get("type").asText() shouldBe "WebResultUpdateEvent"
     json.has("updates") shouldBe true
     json.get("updates").isObject shouldBe true
     json.get("updates").size() shouldBe 0
-    json.has("tableStats") shouldBe true
-    json.get("tableStats").size() shouldBe 0
   }
 
   it should "carry the id of the execution its updates belong to" in {
     // The browser reads that execution's pages from result-service by this id, under the name the
     // the frontend's WorkflowResultUpdateEvent declares.
-    val json = objectMapper.readTree(write(WebResultUpdateEvent(28L, Map.empty, Map.empty)))
+    val json = objectMapper.readTree(write(WebResultUpdateEvent(28L, Map.empty)))
     json.get("executionId").isIntegralNumber shouldBe true
     json.get("executionId").asLong() shouldBe 28L
   }
@@ -319,12 +316,12 @@ class TexeraWebSocketEventSpec extends AnyFlatSpec with Matchers {
       write(
         WebResultUpdateEvent(
           29L,
-          Map("op-page" -> WebPaginationUpdate(PaginationMode(), 7L, List(1, 3))),
-          Map.empty
+          Map("op-page" -> Map(1 -> WebPaginationUpdate(PaginationMode(), 7L, List(1, 3))))
         )
       )
     )
-    val update = paginated.get("updates").get("op-page")
+    // Each output's update is under its operator's id and then its port's index.
+    val update = paginated.get("updates").get("op-page").get("1")
     update.get("mode").get("type").asText() shouldBe "PaginationMode"
     update.get("totalNumTuples").asLong() shouldBe 7L
     update.get("dirtyPageIndices").toString shouldBe "[1,3]"
@@ -333,12 +330,17 @@ class TexeraWebSocketEventSpec extends AnyFlatSpec with Matchers {
       write(
         WebResultUpdateEvent(
           30L,
-          Map("op-delta" -> WebDataUpdate(SetDeltaMode(), List.empty)),
-          Map.empty
+          Map("op-delta" -> Map(0 -> WebDataUpdate(SetDeltaMode(), List.empty)))
         )
       )
     )
-    delta.get("updates").get("op-delta").get("mode").get("type").asText() shouldBe "SetDeltaMode"
+    delta
+      .get("updates")
+      .get("op-delta")
+      .get("0")
+      .get("mode")
+      .get("type")
+      .asText() shouldBe "SetDeltaMode"
   }
 
   "PythonExpressionEvaluateResponse" should "emit a value object even for an empty proto Option" in {

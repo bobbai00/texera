@@ -28,6 +28,7 @@ import {
   type ExecutionSnapshot,
   type OperatorResult,
   type ResultPage,
+  resultOf,
 } from "@/lib/execution/client";
 import { formatRows, formatTime } from "@/lib/format";
 import { keptResultPage } from "../api";
@@ -48,6 +49,8 @@ export interface ResultViewProps {
   recorded?: RecordedExecution;
   /** The operator whose result it is. */
   operatorId: string;
+  /** Which of the operator's outputs, by its index. */
+  port: number;
 }
 
 const pageSize = 20;
@@ -59,17 +62,18 @@ const pageSize = 20;
  * kept it, or the user's last. It fills the room it is given, and is nothing while the execution has no result of
  * the operator.
  */
-export function ResultView({ client, snapshot, recorded, operatorId }: ResultViewProps) {
-  const result = snapshot.results[operatorId] as OperatorResult | undefined;
+export function ResultView({ client, snapshot, recorded, operatorId, port }: ResultViewProps) {
+  const result = resultOf(snapshot.results, operatorId, port);
   if (!result) return null;
   // The execution the result is read from, where that is not the one shown: an earlier one, which keeps it.
   const { earlier } = result;
   const kept = earlier?.executionId ?? recorded?.id;
+  const executionId = kept ?? snapshot.executionId;
   // A result an execution keeps is read from the result service, and one of an execution on a unit from the unit.
   const readPage: PageReader | undefined =
     kept !== undefined
-      ? (id, pageIndex) => keptResultPage(kept, id, pageIndex, pageSize)
-      : client && ((id, pageIndex) => client.page(id, pageIndex, pageSize));
+      ? pageIndex => keptResultPage(kept, operatorId, port, pageIndex, pageSize)
+      : client && (pageIndex => client.page(operatorId, port, pageIndex, pageSize));
   const of = earlier
     ? earlierWords({ earlier })
     : recorded && `Your last execution · ended ${formatTime(recorded.endedAt)}`;
@@ -85,8 +89,14 @@ export function ResultView({ client, snapshot, recorded, operatorId }: ResultVie
             readPage={readPage}
             // The pages an execution keeps are tried again as any call to a service is, and a unit's are not.
             retried={kept !== undefined}
-            executionId={kept ?? snapshot.executionId}
-            operatorId={operatorId}
+            // A page is of one execution's result: each execution counts the revisions of its results from 1 again.
+            // None is read while the unit names no execution, as a socket that opens is told the results before the
+            // execution they are of.
+            pagesKey={
+              executionId === undefined
+                ? undefined
+                : ["executionResult", executionId, operatorId, port, result.revision]
+            }
             result={result}
           />
         )}
@@ -95,35 +105,30 @@ export function ResultView({ client, snapshot, recorded, operatorId }: ResultVie
   );
 }
 
-/** Reads one page of an operator's result, pages counting from 1. */
-type PageReader = (operatorId: string, pageIndex: number) => Promise<ResultPage>;
+/** Reads one page of a result, pages counting from 1. */
+type PageReader = (pageIndex: number) => Promise<ResultPage>;
 
-/** One operator's result: a visualization as the page it is, or a table, a page of rows at a time. */
+/** One result: a visualization as the page it is, or a table, a page of rows at a time. */
 function ResultPages({
   readPage,
   retried,
-  executionId,
-  operatorId,
+  pagesKey,
   result,
 }: {
   readPage: PageReader;
   /** Whether a page that could not be read is asked for again, by the app's rule for its calls. */
   retried: boolean;
-  /** The execution whose result it is: the recorded one, or the one its unit names, while it names one. */
-  executionId: number | undefined;
-  operatorId: string;
+  /** What the pages are of, as the cache keeps them, each by its index after it: none is read without it. */
+  pagesKey: readonly unknown[] | undefined;
   result: OperatorResult;
 }) {
   const [pageIndex, setPageIndex] = useState(1);
   const totalRows = result.kind === "table" ? result.totalRows : 0;
   const pageCount = Math.max(1, Math.ceil(totalRows / pageSize));
   const { data: page, error } = useQuery({
-    // A page is of one execution's result: each execution counts the revisions of its results from 1 again. None is
-    // read while the unit names no execution, as a socket that opens is told the results before the execution they
-    // are of.
-    queryKey: ["executionResult", executionId, operatorId, result.revision, pageIndex],
-    queryFn: () => readPage(operatorId, pageIndex),
-    enabled: result.kind === "table" && executionId !== undefined,
+    queryKey: [...(pagesKey ?? []), pageIndex],
+    queryFn: () => readPage(pageIndex),
+    enabled: result.kind === "table" && pagesKey !== undefined,
     // The page on screen stays until the next one is there.
     placeholderData: keepPreviousData,
     staleTime: Infinity,

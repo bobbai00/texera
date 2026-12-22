@@ -21,7 +21,7 @@ import { screen, within } from "@testing-library/react";
 import { ws } from "msw";
 import { useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { earlierWords, ExecutionClient, type OperatorResult } from "@/lib/execution/client";
+import { earlierWords, ExecutionClient, type OperatorResults } from "@/lib/execution/client";
 import { sentWorkflow } from "@/lib/workflow/graph";
 import type { OperationNode } from "@/lib/workflow/model";
 import { admin } from "@/testing/fixtures";
@@ -33,6 +33,7 @@ import { renderWithProviders } from "@/testing/render";
 import { server } from "@/testing/server";
 import { signInAs } from "@/testing/sign-in";
 import { operation, read, readFile, version, workflowContent } from "@/testing/workflow";
+import { withEarlier } from "../earlier-results";
 import { ResultView } from "./result-view";
 
 const penguins = {
@@ -91,11 +92,11 @@ function Watched({
   operators = ["limit"],
 }: {
   client: ExecutionClient;
-  earlier?: Record<string, OperatorResult>;
+  earlier?: Record<string, OperatorResults>;
   operators?: string[];
 }) {
   const onUnit = useSyncExternalStore(client.subscribe, client.snapshot);
-  const snapshot = { ...onUnit, results: { ...onUnit.results, ...earlier } };
+  const snapshot = { ...onUnit, results: withEarlier(onUnit.results, earlier) };
   return (
     <>
       <p role="status">{snapshot.state}</p>
@@ -107,6 +108,7 @@ function Watched({
             client={client}
             snapshot={snapshot}
             operatorId={operatorId}
+            port={0}
           />
         </section>
       ))}
@@ -230,7 +232,7 @@ describe("ResultView", () => {
     renderWithProviders(
       <Watched
         client={client}
-        earlier={{ filter: { kind: "table", totalRows: 3, revision: 0, earlier } }}
+        earlier={{ filter: { 0: { kind: "table", totalRows: 3, revision: 0, earlier } } }}
         operators={["filter", "limit"]}
       />
     );

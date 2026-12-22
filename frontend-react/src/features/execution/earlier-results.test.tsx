@@ -23,7 +23,7 @@ import { http, HttpResponse } from "msw/http";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createQueryClient } from "@/app/query-client";
-import type { ExecutionSnapshot, OperatorResult } from "@/lib/execution/client";
+import type { ExecutionSnapshot, OperatorResult, OperatorResults } from "@/lib/execution/client";
 import { sentWorkflow } from "@/lib/workflow/graph";
 import type { WorkflowContent } from "@/lib/workflow/model";
 import { admin } from "@/testing/fixtures";
@@ -36,7 +36,7 @@ import { server } from "@/testing/server";
 import { signInAs } from "@/testing/sign-in";
 import { operation, read, readFile, version, workflowContent } from "@/testing/workflow";
 import type { SavedResult } from "./api";
-import { earlierResults, useEarlierResults } from "./earlier-results";
+import { earlierResults, useEarlierResults, withEarlier } from "./earlier-results";
 
 const penguins = {
   columns: [{ attributeName: "species", attributeType: "string" }],
@@ -61,23 +61,44 @@ const taking = (limit: number) =>
     [version("penguins", penguinsRid, 1)]
   );
 
+/** A result an execution has of its own. */
+const own = { kind: "table", totalRows: 2, revision: 1 } satisfies OperatorResult;
+
 describe("earlierResults", () => {
   const saved: SavedResult[] = [
-    { operatorId: "chart", visualization: true, executionId: 4, endedAt: 5_000, totalRows: 1 },
-    { operatorId: "limit", visualization: false, executionId: 6, totalRows: 3 },
+    { operatorId: "chart", port: 0, visualization: true, executionId: 4, endedAt: 5_000, totalRows: 1 },
+    { operatorId: "limit", port: 0, visualization: false, executionId: 6, totalRows: 3 },
+    { operatorId: "limit", port: 1, visualization: false, executionId: 6, totalRows: 5 },
   ];
 
   it("shows a table by the rows it is recorded to have and a visualization by its page, each as an earlier one", () => {
-    expect(earlierResults(saved, {}, { chart: { kind: "visualization", html: "<p>bars</p>" } })).toEqual({
-      chart: { kind: "visualization", html: "<p>bars</p>", revision: 0, earlier: { executionId: 4, endedAt: 5_000 } },
+    expect(earlierResults(saved, {}, { chart: { 0: { kind: "visualization", html: "<p>bars</p>" } } })).toEqual({
+      chart: {
+        0: { kind: "visualization", html: "<p>bars</p>", revision: 0, earlier: { executionId: 4, endedAt: 5_000 } },
+      },
       // Its execution's record is gone: when it ended is not said.
-      limit: { kind: "table", totalRows: 3, revision: 0, earlier: { executionId: 6 } },
+      limit: {
+        0: { kind: "table", totalRows: 3, revision: 0, earlier: { executionId: 6 } },
+        1: { kind: "table", totalRows: 5, revision: 0, earlier: { executionId: 6 } },
+      },
     });
   });
 
-  it("leaves out an operation the execution shown has a result of, and a visualization whose page is not read", () => {
-    expect(Object.keys(earlierResults(saved, { limit: {} }, {}))).toEqual([]);
+  it("leaves out an output the execution shown has a result of, and a visualization whose page is not read", () => {
+    expect(earlierResults(saved, { limit: { 0: own } }, {})).toEqual({
+      limit: { 1: { kind: "table", totalRows: 5, revision: 0, earlier: { executionId: 6 } } },
+    });
     expect(Object.keys(earlierResults(saved, {}, {}))).toEqual(["limit"]);
+  });
+});
+
+describe("withEarlier", () => {
+  it("shows the execution's own result of an output, and an earlier one of an output it has none of", () => {
+    const earlier = { ...own, revision: 0, earlier: { executionId: 6 } };
+    expect(withEarlier({ limit: { 0: own } }, { limit: { 1: earlier }, chart: { 0: earlier } })).toEqual({
+      limit: { 0: own, 1: earlier },
+      chart: { 0: earlier },
+    });
   });
 });
 
@@ -86,7 +107,7 @@ describe("useEarlierResults", () => {
     <QueryClientProvider client={createQueryClient()}>{children}</QueryClientProvider>
   );
   /** What the page shows of an execution: one that completed, with these results of its own. */
-  const showing = (results: Record<string, OperatorResult>, executionId = 9) => ({
+  const showing = (results: Record<string, OperatorResults>, executionId = 9) => ({
     snapshot: {
       connected: true,
       settled: true,
@@ -102,7 +123,7 @@ describe("useEarlierResults", () => {
     warehouse: undefined,
   });
   const none = {};
-  const ownLimit = { limit: { kind: "table", totalRows: 2, revision: 1 } } satisfies Record<string, OperatorResult>;
+  const ownLimit = { limit: { 0: own } } satisfies Record<string, OperatorResults>;
 
   /** A workflow of the admin's, with an execution of theirs that kept the limit's rows and the chart. */
   function executedOnce(content: WorkflowContent) {
@@ -147,10 +168,7 @@ describe("useEarlierResults", () => {
     await waitFor(() =>
       expect(result.current).toEqual({
         chart: {
-          kind: "visualization",
-          html: "<p>bars</p>",
-          revision: 0,
-          earlier: { executionId: eid, endedAt: 5_000 },
+          0: { kind: "visualization", html: "<p>bars</p>", revision: 0, earlier: { executionId: eid, endedAt: 5_000 } },
         },
       })
     );
@@ -184,7 +202,7 @@ describe("useEarlierResults", () => {
     await waitFor(() => expect(Object.keys(result.current)).toEqual(["chart"]));
   });
 
-  it("asks nothing while the execution shown has a result of every operation", async () => {
+  it("asks nothing while the execution shown has a result of every output", async () => {
     const content = taking(2);
     const { wid } = executedOnce(content);
     const asked = countingLookups();

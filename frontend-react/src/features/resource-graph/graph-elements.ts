@@ -23,9 +23,9 @@
 import { type Edge, MarkerType } from "@xyflow/react";
 import type { CSSProperties } from "react";
 import type { CommentNodeType } from "@/components/canvas/comment-node";
-import { earlierWords, type OperatorProgress, type OperatorResult } from "@/lib/execution/client";
+import { earlierWords, type OperatorProgress, type OperatorResults, resultOf } from "@/lib/execution/client";
 import type { GraphOpening } from "@/lib/resource-graph/canvas";
-import type { Operation, ResourceGraph, ResourceNode, ResultResource } from "@/lib/resource-graph/graph";
+import type { Operation, ResourceGraph, ResourceNode } from "@/lib/resource-graph/graph";
 import { joinedResult } from "@/lib/resource-graph/layout";
 import type { ResultStatus } from "@/lib/resource-graph/states";
 import type { Marks } from "@/lib/workflow/diff";
@@ -88,9 +88,8 @@ const markedLines = {
   removed: { stroke: "var(--destructive)", strokeDasharray: "4 4" },
 } as const;
 
-/** Whether a result shows what is kept of it: the app reads what an operation kept of its first output alone. */
-export const resultOpens = (node: ResultResource, status: ResultStatus | undefined) =>
-  status?.state === "kept" && node.port === 0;
+/** Whether a result shows what is kept of it: whichever output of its operation it is. */
+export const resultOpens = (status: ResultStatus | undefined) => status?.state === "kept";
 
 /** Who else is at each node, by its id: whoever selected it, and whoever edits the operation. */
 export function presenceOf(collaborators: Collaborator[]): Record<string, Collaborator[]> {
@@ -115,7 +114,7 @@ export function stillThere(
     return operationsOpen && graph.operations.some(operation => operation.id === opened.id);
   }
   const node = graph.resources.find(each => each.id === opened.id);
-  return resultsOpen && node?.kind === "result" && resultOpens(node, statuses[node.id]);
+  return resultsOpen && node?.kind === "result" && resultOpens(statuses[node.id]);
 }
 
 /** Each operation that makes exactly one result and that result, both ways: the two move as one. */
@@ -134,7 +133,7 @@ export interface Drawn {
   graph: ResourceGraph;
   places: Record<string, Point>;
   statuses: Record<string, ResultStatus>;
-  results: Record<string, OperatorResult> | undefined;
+  results: Record<string, OperatorResults> | undefined;
   schemas: Map<string, OperatorSchema>;
   marks: Marks | undefined;
   editable: boolean;
@@ -156,7 +155,7 @@ export function nodesOf({ graph, places, statuses, results, schemas, marks, edit
     }
     const operation = operations.get(resource.operation)!;
     const status = statuses[resource.id];
-    const result = resource.port === 0 ? results?.[operation.id] : undefined;
+    const result = resultOf(results, operation.id, resource.port);
     const earlier = result && status.state === "kept" ? earlierWords(result) : undefined;
     nodes.push({
       ...kept,
@@ -172,7 +171,7 @@ export function nodesOf({ graph, places, statuses, results, schemas, marks, edit
         // Of several outputs, each says which it is: by the name its operation gives it, or by its place.
         ...(operation.makes.length > 1 && { port: resource.portName || `Output ${resource.port + 1}` }),
         ...(earlier && { earlier }),
-        opens: resultOpens(resource, status),
+        opens: resultOpens(status),
         mark,
       },
     });

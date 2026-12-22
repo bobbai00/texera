@@ -106,7 +106,15 @@ export type ExecutionRequest =
   | { type: "WorkflowPauseRequest"; executionId: number }
   | { type: "WorkflowResumeRequest"; executionId: number }
   | { type: "WorkflowKillRequest"; executionId: number }
-  | { type: "ResultPaginationRequest"; requestID: string; operatorID: string; pageIndex: number; pageSize: number };
+  | {
+      type: "ResultPaginationRequest";
+      requestID: string;
+      operatorID: string;
+      /** Which of the operator's outputs, by its index. */
+      portIndex: number;
+      pageIndex: number;
+      pageSize: number;
+    };
 
 /** What the engine knows of one operator while it executes (OperatorAggregatedMetrics). */
 export interface OperatorStatistics {
@@ -124,7 +132,7 @@ export interface FatalError {
   operatorId?: string;
 }
 
-/** What an operator has put out so far (WebResultUpdate): rows to page through, or a single snapshot to show whole. */
+/** What an output has put out so far (WebResultUpdate): rows to page through, or a single snapshot to show whole. */
 export interface ResultUpdate {
   mode: { type: "PaginationMode" | "SetSnapshotMode" | "SetDeltaMode" };
   totalNumTuples?: number;
@@ -156,7 +164,11 @@ export type ExecutionEvent =
       message: string;
     }
   | { type: "OperatorStatisticsUpdateEvent"; operatorStatistics: Record<string, OperatorStatistics> }
-  | { type: "WebResultUpdateEvent"; updates: Record<string, ResultUpdate> }
+  | {
+      type: "WebResultUpdateEvent";
+      /** Each output that changed, by its operator's id and then its port's index. */
+      updates: Record<string, Record<string, ResultUpdate>>;
+    }
   | { type: "WorkflowErrorEvent"; fatalErrors: FatalError[] }
   | { type: "ConsoleUpdateEvent"; operatorId: string; messages: ConsoleMessageEvent[] }
   | {

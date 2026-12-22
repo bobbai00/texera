@@ -29,7 +29,7 @@ import {
   answeredState,
   type ExecutionSnapshot,
   type OperatorProgress,
-  type OperatorResult,
+  type OperatorResults,
   operatorsAt,
 } from "@/lib/execution/client";
 import type { ExecutionState, ExecutionStateAnswer } from "@/lib/execution/protocol";
@@ -64,7 +64,7 @@ export interface RecordedExecution extends Pick<ExecutionSnapshot, "state" | "op
 export function recordedExecution(
   standing: ExecutionStateAnswer,
   statistics: OperatorStatistics[],
-  kept: Record<string, KeptResult>,
+  kept: Record<string, Record<number, KeptResult>>,
   read: RecordedExecution["kept"] = "read"
 ): RecordedExecution | undefined {
   const ending = answeredState(standing);
@@ -77,8 +77,11 @@ export function recordedExecution(
     ])
   );
   // A recorded result is read once and does not change, so it has the one revision, before any that a unit counts.
-  const results: Record<string, OperatorResult> = Object.fromEntries(
-    Object.entries(kept).map(([operatorId, result]) => [operatorId, { ...result, revision: 0 }])
+  const results: Record<string, OperatorResults> = Object.fromEntries(
+    Object.entries(kept).map(([operatorId, outputs]) => [
+      operatorId,
+      Object.fromEntries(Object.entries(outputs).map(([port, result]) => [port, { ...result, revision: 0 }])),
+    ])
   );
   return {
     id: standing.eid,
@@ -143,13 +146,16 @@ interface ResultRead {
   isError: boolean;
 }
 
-/** The results that were read, by the operator of each: one that could not be read, or is not read yet, is left out. */
-function keptBy(entries: KeptResultEntry[], read: ResultRead[]): Record<string, KeptResult> {
-  const kept: Record<string, KeptResult> = {};
-  entries.forEach(({ operatorId }, index) => {
+/**
+ * The results that were read, by the operator of each and then its output's index: one that could not be read, or is
+ * not read yet, is left out.
+ */
+function keptBy(entries: KeptResultEntry[], read: ResultRead[]): Record<string, Record<number, KeptResult>> {
+  const kept: Record<string, Record<number, KeptResult>> = {};
+  entries.forEach(({ operatorId, port }, index) => {
     // Nothing is read while the execution is not wanted, whatever entries are remembered of it.
     const result = read.at(index)?.data;
-    if (result) kept[operatorId] = result;
+    if (result) (kept[operatorId] ??= {})[port] = result;
   });
   return kept;
 }

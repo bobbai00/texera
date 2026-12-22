@@ -46,8 +46,11 @@ export interface GraphCanvas extends NodeActions {
   opened?: GraphOpening;
   /** Opens a card, or, without one, closes the one that is open. */
   onOpen: (opened: GraphOpening | undefined) => void;
-  /** What the card of a kept result holds, by the operation that makes it: without it, a result does not open. */
-  result?: (operationId: string) => ReactNode;
+  /**
+   * What the card of a kept result holds, by the operation that makes it and the index of its output: without it, a
+   * result does not open.
+   */
+  result?: (operationId: string, port: number) => ReactNode;
   /** What the card of an operation holds under its name: its settings, to read or to change. */
   settings?: (operation: OperationNode) => ReactNode;
   /** Who opens a version, among whose resources it is looked up then. */

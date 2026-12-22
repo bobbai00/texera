@@ -20,6 +20,7 @@
 package org.apache.texera.amber.core.storage.result
 
 import org.apache.texera.amber.core.virtualidentity.OperatorIdentity
+import org.apache.texera.amber.core.workflow.PortIdentity
 import org.scalatest.flatspec.AnyFlatSpec
 
 class WorkflowResultStoreSpec extends AnyFlatSpec {
@@ -28,8 +29,9 @@ class WorkflowResultStoreSpec extends AnyFlatSpec {
   // Fixtures
   // ---------------------------------------------------------------------------
 
-  private val opA = OperatorIdentity("op-a")
-  private val opB = OperatorIdentity("op-b")
+  // The first output of each of two operators.
+  private val outputA = (OperatorIdentity("op-a"), PortIdentity())
+  private val outputB = (OperatorIdentity("op-b"), PortIdentity())
 
   // ---------------------------------------------------------------------------
   // Default state
@@ -44,22 +46,31 @@ class WorkflowResultStoreSpec extends AnyFlatSpec {
   // ---------------------------------------------------------------------------
 
   "WorkflowResultStore(...)" should
-    "preserve a Map carrying metadata entries for multiple operators" in {
+    "preserve a Map carrying metadata entries for the outputs of several operators" in {
     val store = WorkflowResultStore(
       Map(
-        opA -> OperatorResultMetadata(10, "h-a"),
-        opB -> OperatorResultMetadata(20, "h-b")
+        outputA -> OperatorResultMetadata(10, "h-a"),
+        outputB -> OperatorResultMetadata(20, "h-b")
       )
     )
     assert(store.resultInfo.size == 2)
-    assert(store.resultInfo(opA) == OperatorResultMetadata(10, "h-a"))
-    assert(store.resultInfo(opB) == OperatorResultMetadata(20, "h-b"))
+    assert(store.resultInfo(outputA) == OperatorResultMetadata(10, "h-a"))
+    assert(store.resultInfo(outputB) == OperatorResultMetadata(20, "h-b"))
+  }
+
+  it should "keep two outputs of one operator apart" in {
+    val secondOfA = (OperatorIdentity("op-a"), PortIdentity(1))
+    val store = WorkflowResultStore(
+      Map(outputA -> OperatorResultMetadata(3), secondOfA -> OperatorResultMetadata(8))
+    )
+    assert(store.resultInfo(outputA).tupleCount == 3)
+    assert(store.resultInfo(secondOfA).tupleCount == 8)
   }
 
   it should "preserve key identity (a missing key reads as None via .get)" in {
-    val store = WorkflowResultStore(Map(opA -> OperatorResultMetadata(1, "x")))
-    assert(store.resultInfo.get(opA).contains(OperatorResultMetadata(1, "x")))
-    assert(store.resultInfo.get(opB).isEmpty)
+    val store = WorkflowResultStore(Map(outputA -> OperatorResultMetadata(1, "x")))
+    assert(store.resultInfo.get(outputA).contains(OperatorResultMetadata(1, "x")))
+    assert(store.resultInfo.get(outputB).isEmpty)
   }
 
   // ---------------------------------------------------------------------------
@@ -68,9 +79,9 @@ class WorkflowResultStoreSpec extends AnyFlatSpec {
 
   "WorkflowResultStore equality" should
     "compare resultInfo by value (two stores with the same Map are equal)" in {
-    val s1 = WorkflowResultStore(Map(opA -> OperatorResultMetadata(1, "x")))
-    val s2 = WorkflowResultStore(Map(opA -> OperatorResultMetadata(1, "x")))
-    val s3 = WorkflowResultStore(Map(opA -> OperatorResultMetadata(2, "x")))
+    val s1 = WorkflowResultStore(Map(outputA -> OperatorResultMetadata(1, "x")))
+    val s2 = WorkflowResultStore(Map(outputA -> OperatorResultMetadata(1, "x")))
+    val s3 = WorkflowResultStore(Map(outputA -> OperatorResultMetadata(2, "x")))
     val s4 = WorkflowResultStore(Map.empty)
     assert(s1 == s2)
     assert(s1.hashCode == s2.hashCode)
@@ -83,12 +94,12 @@ class WorkflowResultStoreSpec extends AnyFlatSpec {
   // ---------------------------------------------------------------------------
 
   "WorkflowResultStore.copy" should "replace the resultInfo map" in {
-    val base = WorkflowResultStore(Map(opA -> OperatorResultMetadata(1, "x")))
-    val updated = base.copy(resultInfo = Map(opB -> OperatorResultMetadata(2, "y")))
-    assert(updated.resultInfo.keySet == Set(opB))
-    assert(updated.resultInfo(opB) == OperatorResultMetadata(2, "y"))
+    val base = WorkflowResultStore(Map(outputA -> OperatorResultMetadata(1, "x")))
+    val updated = base.copy(resultInfo = Map(outputB -> OperatorResultMetadata(2, "y")))
+    assert(updated.resultInfo.keySet == Set(outputB))
+    assert(updated.resultInfo(outputB) == OperatorResultMetadata(2, "y"))
     // Original is unchanged (immutable case-class semantics).
-    assert(base.resultInfo.keySet == Set(opA))
+    assert(base.resultInfo.keySet == Set(outputA))
   }
 
   // ---------------------------------------------------------------------------

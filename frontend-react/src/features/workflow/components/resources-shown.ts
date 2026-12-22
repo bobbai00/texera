@@ -22,7 +22,7 @@
 // The canvas's own props are these, so the page that puts the two together passes the one to the other.
 
 import type { ReactNode } from "react";
-import type { OperatorProgress, OperatorResult } from "@/lib/execution/client";
+import type { OperatorProgress, OperatorResults } from "@/lib/execution/client";
 import type { CanvasTarget, ExecutionUpTo, GraphEditing, GraphOpening, Refusal } from "@/lib/resource-graph/canvas";
 import type { Reader } from "@/lib/sign-in";
 import type { PortSchemas } from "@/lib/workflow/compilation";
@@ -38,10 +38,10 @@ export interface ResourcesShown {
   outputSchemas: PortSchemas;
   /** What each operation is doing in the execution being shown: none for a version. */
   progress?: Record<string, OperatorProgress>;
-  /** What the execution being shown kept of each operation's output: none for a version. */
-  results?: Record<string, OperatorResult>;
-  /** What the card of a kept result holds. */
-  result?: (operationId: string) => ReactNode;
+  /** What the execution being shown kept of each operation's outputs: none for a version. */
+  results?: Record<string, OperatorResults>;
+  /** What the card of a kept result holds, by its operation and its output's index. */
+  result?: (operationId: string, port: number) => ReactNode;
   /** Others in the workflow's room: none for a version. */
   collaborators?: Collaborator[];
   /** Who reads the workflow, among whose resources a version is looked up: the user's, or, for a guest, the public. */
