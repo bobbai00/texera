@@ -970,7 +970,7 @@ class SavedResultReuseSpec
     ended should not be empty
     // The second keeps the result the first computed: it is read as the second's, and it is
     // as old as the first.
-    val saved = SavedOperatorResult("search", 0, second.eid, ended, "SET_SNAPSHOT", 5L)
+    val saved = SavedOperatorResult("search", 0, second.eid, ended, "SET_SNAPSHOT", 5L, None)
     savedFor(wid) shouldBe Seq(saved)
     // The lookup made no execution and closed none: the second is still the newest, and open.
     closingOf(second) shouldBe empty
@@ -988,10 +988,11 @@ class SavedResultReuseSpec
     val ended = closingOf(first).map(_.endedAtMs)
     KeptResults.of(second.eid).map(_.port) shouldBe Seq(searchPort)
 
-    // Each operator has the result it saved last: the limit's is the first's to this day.
+    // Each operator has the result it saved last: the limit's is the first's to this day. The
+    // first's close made the search's result, which the workflow keeps, its first version.
     savedFor(wid, plan) shouldBe Seq(
-      SavedOperatorResult("limit", 0, first.eid, ended, "SET_SNAPSHOT", 4L),
-      SavedOperatorResult("search", 0, second.eid, ended, "SET_SNAPSHOT", 4L)
+      SavedOperatorResult("limit", 0, first.eid, ended, "SET_SNAPSHOT", 4L, None),
+      SavedOperatorResult("search", 0, second.eid, ended, "SET_SNAPSHOT", 4L, Some(1))
     )
     // Which results a workflow asks to keep is nothing of what holds for it.
     savedFor(wid, limitedPlan()) shouldBe savedFor(wid, plan)

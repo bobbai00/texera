@@ -63,11 +63,11 @@ export interface EarlierExecution {
 /**
  * What an output of an operator has put out: rows to page through, or a visualization as a page of HTML. One that is
  * `earlier` is not the execution's that is shown: an earlier execution kept it, and it still holds for the workflow
- * as it is.
+ * as it is. One that a version of a result the workflow keeps holds says which, by its number (`version`).
  */
 export type OperatorResult = (
   { kind: "table"; totalRows: number; revision: number } | { kind: "visualization"; html: string; revision: number }
-) & { earlier?: EarlierExecution };
+) & { earlier?: EarlierExecution; version?: number };
 
 /** What an operator has put out on each of its outputs, by the output's index. */
 export type OperatorResults = Record<number, OperatorResult>;

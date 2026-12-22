@@ -45,6 +45,8 @@ export interface ResultStatus {
   operatorState?: string;
   /** Whether the execution shown reused its operator: it did not execute it. */
   reused?: boolean;
+  /** The number of the version of a result the workflow keeps that holds it, where one does. */
+  version?: number;
 }
 
 /** What the editor knows of the execution it shows, and of the workflow's columns, each by operator. */
@@ -125,6 +127,7 @@ export function resultStatusesOf(graph: ResourceGraph, shown: ExecutionShown): R
         earlier: kept?.earlier !== undefined,
         ...(progress && { operatorState: progress.state }),
         ...(progress?.reused && { reused: true }),
+        ...(kept?.version !== undefined && { version: kept.version }),
       };
     });
   }

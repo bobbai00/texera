@@ -425,6 +425,8 @@ interface SavedResultAnswer {
   /** How the result was written: "SINGLE_SNAPSHOT" is a visualization. */
   outputMode: string;
   rowCount: number;
+  /** The number of the version of a result the workflow keeps that holds it, one with the same key. */
+  version: number | null;
 }
 
 /** A result that one of the user's executions keeps and that still holds for an output of a workflow as it is. */
@@ -434,6 +436,8 @@ export interface SavedResult extends KeptResultEntry {
   /** When the execution that computed it ended, in epoch milliseconds, where its record still says. */
   endedAt?: number;
   totalRows: number;
+  /** The number of the version of a result the workflow keeps that holds it, one with the same key, where one does. */
+  version?: number;
 }
 
 /**
@@ -451,12 +455,13 @@ export async function savedResults(
     method: "POST",
     json: { wid: workflowId, workflow, ...(warehouseId !== undefined && { warehouseId }) },
   });
-  return answers.map(({ operatorId, portIndex, executionId, endedAtMs, outputMode, rowCount }) => ({
+  return answers.map(({ operatorId, portIndex, executionId, endedAtMs, outputMode, rowCount, version }) => ({
     operatorId,
     port: portIndex,
     visualization: outputMode === "SINGLE_SNAPSHOT",
     executionId,
     ...(endedAtMs !== null && { endedAt: endedAtMs }),
     totalRows: rowCount,
+    ...(version !== null && { version }),
   }));
 }

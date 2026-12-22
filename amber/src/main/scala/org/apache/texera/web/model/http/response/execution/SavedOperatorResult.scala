@@ -32,6 +32,8 @@ package org.apache.texera.web.model.http.response.execution
   *                    that execution's row is gone
   * @param outputMode  how the result was written, as the result service names it:
   *                    "SINGLE_SNAPSHOT" is a visualization
+  * @param version     the number of the version of a result the workflow keeps that holds it,
+  *                    one with the same key; None when no version does
   */
 case class SavedOperatorResult(
     operatorId: String,
@@ -39,5 +41,6 @@ case class SavedOperatorResult(
     executionId: Long,
     endedAtMs: Option[Long],
     outputMode: String,
-    rowCount: Long
+    rowCount: Long,
+    version: Option[Int]
 )

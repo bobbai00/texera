@@ -308,6 +308,27 @@ object KeptResults {
       }
     }
 
+  /**
+    * The version of a result workflow `wid` keeps that holds what each port computes under its
+    * key: the newest version with the port's key that is a result of the port. A port none has
+    * is left out. What a saved result found under the same key holds is that version's.
+    *
+    * @param keys the hash of each port's key ([[keysOf]])
+    */
+  def versionsWith(
+      wid: Long,
+      keys: Map[GlobalPortIdentity, String]
+  ): Map[GlobalPortIdentity, Results.Version] = {
+    val versions =
+      Results.withKeys(context, Integer.valueOf(Math.toIntExact(wid)), keys.values.toSet)
+    keys.flatMap {
+      case (port, hash) =>
+        versions
+          .find(version => version.keyHash.contains(hash) && isResultOf(version.uri, wid, port))
+          .map(port -> _)
+    }
+  }
+
   /** Whether `uri` is the result table of `port` in an execution of `wid`. */
   private def isResultOf(uri: URI, wid: Long, port: GlobalPortIdentity): Boolean =
     Try {

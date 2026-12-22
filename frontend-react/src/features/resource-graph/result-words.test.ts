@@ -43,6 +43,16 @@ describe("resultWords", () => {
     ["a result made and not kept, without rows", status({ state: "not-kept" }), { headline: "Not kept" }],
     ["a failed result says so, whatever it holds", status({ state: "failed", rows: 7 }), { headline: "Failed" }],
     [
+      "the version of a result the workflow keeps that holds it, after its columns",
+      status({ state: "kept", rows: 10, columns: 3, version: 2 }),
+      { headline: "10 rows", detail: "3 columns · v2" },
+    ],
+    [
+      "the version that holds a visualization",
+      status({ state: "kept", visualization: true, version: 1 }),
+      { headline: "Visualization", detail: "v1" },
+    ],
+    [
       "a result of an operator the execution reused, which is not read, says so, and no rows",
       status({ state: "not-kept", reused: true, columns: 26 }),
       { headline: "Reused", detail: "26 columns" },

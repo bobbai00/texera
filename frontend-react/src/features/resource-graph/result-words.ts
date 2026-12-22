@@ -52,7 +52,8 @@ const columnsOf = (count: number) => `${count} ${count === 1 ? "column" : "colum
 /**
  * What a result's tile says of it: first how much it holds, or what it is, or, where neither is known, where it stands,
  * as that its operator was reused, and never that it holds no rows because its operator did not execute; then how many
- * columns it has. A failed result says so first, whatever it holds.
+ * columns it has, and the version of a result the workflow keeps that holds it. A failed result says so first,
+ * whatever it holds.
  */
 export function resultWords(status: ResultStatus): { headline: string; detail?: string } {
   const headline =
@@ -65,6 +66,8 @@ export function resultWords(status: ResultStatus): { headline: string; detail?: 
           : status.reused && status.state === "not-kept"
             ? "Reused"
             : headlines[status.state];
-  const detail = status.visualization || status.columns === undefined ? undefined : columnsOf(status.columns);
+  const columns = status.visualization || status.columns === undefined ? [] : [columnsOf(status.columns)];
+  const version = status.version === undefined ? [] : [`v${status.version}`];
+  const detail = [...columns, ...version].join(" · ");
   return { headline, ...(detail && { detail }) };
 }

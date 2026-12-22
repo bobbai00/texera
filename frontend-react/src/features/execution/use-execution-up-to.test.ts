@@ -82,6 +82,7 @@ function executionUpTo({ snapshot = {}, client: withClient, warehouseMissing = f
     warehouseMissing,
     client: withClient === false ? undefined : client,
     snapshot: { ...client.snapshot(), connected: true, settled: true, ...snapshot },
+    closed: false,
   };
   const { result } = renderHook(() => useExecutionUpTo(execution, setup.content ?? content, setup.problems ?? {}));
   return { upTo: result.current, start };

@@ -23,7 +23,7 @@ import { type ComputingUnit, computingUnitListQuery } from "@/components/resourc
 import { useStoredState } from "@/components/use-stored-state";
 import { activeStates, ExecutionClient, type ExecutionSnapshot } from "@/lib/execution/client";
 import { can } from "@/lib/resource";
-import { type Warehouse, warehouseListQuery, type Warehouses } from "./api";
+import { executionStateQuery, openExecutionPollMs, type Warehouse, warehouseListQuery, type Warehouses } from "./api";
 import { type RecordedExecution, useRecordedExecution } from "./recorded";
 
 /** A workflow's execution on the computing unit that is chosen for it. */
@@ -51,6 +51,11 @@ export interface Execution {
    * none. Its results are read from where it keeps them, not through the unit.
    */
   recorded?: RecordedExecution;
+  /**
+   * Whether the Dashboard service has closed the execution shown, once it ended: what it kept is counted then, and
+   * becomes a version of each result the workflow keeps (ExecutionCloser), a moment after its unit said it ended.
+   */
+  closed: boolean;
 }
 
 /**
@@ -157,6 +162,15 @@ export function useExecution(workflowId: number): Execution {
     [onUnit, recorded]
   );
 
+  // The execution shown, once it ended, is asked after until the Dashboard service has closed it.
+  const shownId = recorded?.id ?? snapshot.executionId;
+  const ended = shownId !== undefined && !activeStates.has(snapshot.state);
+  const { data: standing } = useQuery({
+    ...executionStateQuery(shownId ?? 0),
+    enabled: ended,
+    refetchInterval: query => (query.state.data?.open === false ? false : openExecutionPollMs),
+  });
+
   const { data: { required, warehouses } = noWarehouses } = useQuery(warehouseListQuery());
   const [warehouseId, setWarehouseId] = useState<number>();
   const warehouse = warehouses.find(candidate => candidate.id === warehouseId) ?? warehouses.at(0);
@@ -172,5 +186,6 @@ export function useExecution(workflowId: number): Execution {
     client,
     snapshot,
     recorded,
+    closed: ended && standing?.open === false,
   };
 }

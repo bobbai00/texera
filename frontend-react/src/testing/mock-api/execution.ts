@@ -796,6 +796,8 @@ export function executionHandlers(db: MockDb) {
                 endedAtMs: record.lastUpdateTime,
                 outputMode: isVisualization(table) ? "SINGLE_SNAPSHOT" : "SET_SNAPSHOT",
                 rowCount: table.rows.length,
+                // The mock keeps no results as resources, so no version holds one.
+                version: null,
               },
             ];
           })

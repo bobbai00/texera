@@ -223,12 +223,16 @@ class SavedResultLookup(
       warehouse: Option[String],
       plan: PhysicalPlan
   ): Seq[SavedOperatorResult] = {
+    val keys = KeptResults.keysOf(plan)
     val found = KeptResults
-      .find(wid, uid, warehouse, None, KeptResults.keysOf(plan))
+      .find(wid, uid, warehouse, None, keys)
       .values
       .toSeq
       // An operator's own outputs: a port between the operators it compiles into is none.
       .filterNot(_.port.portId.internal)
+    // The version of a result the workflow keeps that holds each, under the same key.
+    val versions =
+      KeptResults.versionsWith(wid, found.map(saved => saved.port -> keys(saved.port)).toMap)
     // When the execution that computed each ended: the one that keeps it, or one it reuses.
     val endedAt = found
       .map(_.offeredBy.writer)
@@ -244,7 +248,8 @@ class SavedResultLookup(
           executionId = saved.eid,
           endedAtMs = endedAt(saved.offeredBy.writer),
           outputMode = ExecutionsMetadataPersistService.outputModeEnumOf(mode).getLiteral,
-          rowCount = saved.rowCount
+          rowCount = saved.rowCount,
+          version = versions.get(saved.port).map(_.vno)
         )
       }
       .sortBy(result => (result.operatorId, result.portIndex))

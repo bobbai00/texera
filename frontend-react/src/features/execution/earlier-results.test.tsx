@@ -36,7 +36,7 @@ import { server } from "@/testing/server";
 import { signInAs } from "@/testing/sign-in";
 import { operation, read, readFile, version, workflowContent } from "@/testing/workflow";
 import type { SavedResult } from "./api";
-import { earlierResults, useEarlierResults, withEarlier } from "./earlier-results";
+import { earlierResults, useResultsShown, withEarlier, withVersions } from "./earlier-results";
 
 const penguins = {
   columns: [{ attributeName: "species", attributeType: "string" }],
@@ -84,6 +84,12 @@ describe("earlierResults", () => {
     });
   });
 
+  it("says the version of a result the workflow keeps that holds an earlier one", () => {
+    expect(earlierResults([{ ...saved[1], version: 2 }], {}, {})).toEqual({
+      limit: { 0: { kind: "table", totalRows: 3, revision: 0, earlier: { executionId: 6 }, version: 2 } },
+    });
+  });
+
   it("leaves out an output the execution shown has a result of, and a visualization whose page is not read", () => {
     expect(earlierResults(saved, { limit: { 0: own } }, {})).toEqual({
       limit: { 1: { kind: "table", totalRows: 5, revision: 0, earlier: { executionId: 6 } } },
@@ -102,7 +108,23 @@ describe("withEarlier", () => {
   });
 });
 
-describe("useEarlierResults", () => {
+describe("withVersions", () => {
+  it("gives the execution's own result the version that holds it, where the saved result of it is the execution's", () => {
+    const saved: SavedResult[] = [
+      { operatorId: "limit", port: 0, visualization: false, executionId: 9, totalRows: 2, version: 3 },
+      // Found under the key the scan has now, though not the execution's: the scan changed since.
+      { operatorId: "scan", port: 0, visualization: false, executionId: 4, totalRows: 2, version: 1 },
+      { operatorId: "chart", port: 0, visualization: false, executionId: 9, totalRows: 1 },
+    ];
+    expect(withVersions({ limit: { 0: own }, scan: { 0: own }, chart: { 0: own } }, saved, 9)).toEqual({
+      limit: { 0: { ...own, version: 3 } },
+      scan: { 0: own },
+      chart: { 0: own },
+    });
+  });
+});
+
+describe("useResultsShown", () => {
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={createQueryClient()}>{children}</QueryClientProvider>
   );
@@ -121,6 +143,7 @@ describe("useEarlierResults", () => {
     } satisfies ExecutionSnapshot,
     recorded: undefined,
     warehouse: undefined,
+    closed: true,
   });
   const none = {};
   const ownLimit = { limit: { 0: own } } satisfies Record<string, OperatorResults>;
@@ -163,10 +186,11 @@ describe("useEarlierResults", () => {
     // The execution shown was of the limit alone: it has no result of the chart, on the other branch.
     const execution = showing(ownLimit);
 
-    const { result } = renderHook(() => useEarlierResults(wid, content, none, execution), { wrapper });
+    const { result } = renderHook(() => useResultsShown(wid, content, none, execution), { wrapper });
 
     await waitFor(() =>
       expect(result.current).toEqual({
+        ...ownLimit,
         chart: {
           0: { kind: "visualization", html: "<p>bars</p>", revision: 0, earlier: { executionId: eid, endedAt: 5_000 } },
         },
@@ -178,7 +202,7 @@ describe("useEarlierResults", () => {
     const { wid } = executedOnce(taking(2));
     const execution = showing({});
     const { result, rerender } = renderHook(
-      ({ content }: { content: WorkflowContent }) => useEarlierResults(wid, content, none, execution),
+      ({ content }: { content: WorkflowContent }) => useResultsShown(wid, content, none, execution),
       { wrapper, initialProps: { content: taking(2) } }
     );
     await waitFor(() => expect(Object.keys(result.current).sort()).toEqual(["chart", "limit"]));
@@ -195,7 +219,7 @@ describe("useEarlierResults", () => {
     const execution = showing({});
 
     const { result } = renderHook(
-      () => useEarlierResults(wid, content, { limit: "The limit is not a number." }, execution),
+      () => useResultsShown(wid, content, { limit: "The limit is not a number." }, execution),
       { wrapper }
     );
 
@@ -209,18 +233,58 @@ describe("useEarlierResults", () => {
     const all = { ...ownLimit, scan: ownLimit.limit, chart: ownLimit.limit };
 
     const { result, rerender } = renderHook(
-      ({ execution }: { execution: ReturnType<typeof showing> }) => useEarlierResults(wid, content, none, execution),
+      ({ execution }: { execution: ReturnType<typeof showing> }) => useResultsShown(wid, content, none, execution),
       { wrapper, initialProps: { execution: showing(all) } }
     );
     await new Promise(resolve => setTimeout(resolve, 50));
     expect(asked.times).toBe(0);
-    expect(result.current).toEqual({});
+    expect(result.current).toEqual(all);
 
     // The execution shown next was of the limit alone: the others are asked about.
     rerender({ execution: showing(ownLimit, 10) });
 
-    await waitFor(() => expect(Object.keys(result.current)).toEqual(["chart"]));
+    await waitFor(() => expect(Object.keys(result.current).sort()).toEqual(["chart", "limit"]));
     expect(asked.times).toBe(1);
+  });
+
+  it("asks, for a workflow that keeps a result, which version holds each result shown, and again once it is closed", async () => {
+    const content = taking(2);
+    content.results = content.results.map(result =>
+      result.operation === "limit" ? { ...result, kept: true } : result
+    );
+    const { wid } = executedOnce(content);
+    const asked = { times: 0 };
+    server.use(
+      http.post("/api/executions/saved-results", () => {
+        asked.times += 1;
+        // The close of execution 9 made what it kept of the limit the result's second version.
+        const version = asked.times > 1 ? 2 : null;
+        return HttpResponse.json([
+          {
+            operatorId: "limit",
+            portIndex: 0,
+            executionId: 9,
+            endedAtMs: 5_000,
+            outputMode: "SET_SNAPSHOT",
+            rowCount: 2,
+            version,
+          },
+        ]);
+      })
+    );
+    const all = { ...ownLimit, scan: ownLimit.limit, chart: ownLimit.limit };
+
+    const { result, rerender } = renderHook(
+      ({ execution }: { execution: ReturnType<typeof showing> }) => useResultsShown(wid, content, none, execution),
+      { wrapper, initialProps: { execution: { ...showing(all), closed: false } } }
+    );
+    await waitFor(() => expect(asked.times).toBe(1));
+    expect(result.current).toEqual(all);
+
+    rerender({ execution: showing(all) });
+
+    await waitFor(() => expect(result.current.limit[0]).toEqual({ ...own, version: 2 }));
+    expect(asked.times).toBe(2);
   });
 
   it("asks about the workflow as it is once it stops changing, and nothing of one with no operations", async () => {
@@ -228,7 +292,7 @@ describe("useEarlierResults", () => {
     const asked = countingLookups();
     const execution = showing({});
     const { result, rerender } = renderHook(
-      ({ content }: { content: WorkflowContent }) => useEarlierResults(wid, content, none, execution),
+      ({ content }: { content: WorkflowContent }) => useResultsShown(wid, content, none, execution),
       { wrapper, initialProps: { content: workflowContent([], []) } }
     );
     await new Promise(resolve => setTimeout(resolve, 50));
@@ -255,7 +319,7 @@ describe("useEarlierResults", () => {
       })
     );
 
-    const { result } = renderHook(() => useEarlierResults(wid, content, none, showing({})), { wrapper });
+    const { result } = renderHook(() => useResultsShown(wid, content, none, showing({})), { wrapper });
 
     await waitFor(() => expect(answered).toBe(true));
     expect(result.current).toEqual({});

@@ -36,7 +36,7 @@ import { ExecutionControls } from "@/features/execution/components/execution-con
 import { ExecutionHistory } from "@/features/execution/components/execution-history";
 import { ExecutionPanel } from "@/features/execution/components/execution-panel";
 import { ResultView } from "@/features/execution/components/result-view";
-import { useEarlierResults, withEarlier } from "@/features/execution/earlier-results";
+import { useResultsShown } from "@/features/execution/earlier-results";
 import { useExecution } from "@/features/execution/use-execution";
 import { useExecutionUpTo } from "@/features/execution/use-execution-up-to";
 import { ResourceGraphCanvas } from "@/features/resource-graph/components/resource-graph-canvas";
@@ -168,16 +168,13 @@ function Editor({
   const { content, problems, schemas } = editing;
   const executeUpTo = useExecutionUpTo(execution, content, problems);
   // What is shown of the execution: its own results, and after them, for an output it has none of, the result an
-  // earlier execution kept, while that one still holds for the workflow as it is. An operator that went wrong, or
-  // that a stop left at work, is shown failed (progressOf).
-  const earlier = useEarlierResults(workflowId, content, problems, execution);
+  // earlier execution kept, while that one still holds for the workflow as it is; each with the version of a result
+  // the workflow keeps that holds it. An operator that went wrong, or that a stop left at work, is shown failed
+  // (progressOf).
+  const results = useResultsShown(workflowId, content, problems, execution);
   const shown = useMemo(
-    () => ({
-      ...execution.snapshot,
-      operators: progressOf(execution.snapshot),
-      results: withEarlier(execution.snapshot.results, earlier),
-    }),
-    [earlier, execution.snapshot]
+    () => ({ ...execution.snapshot, operators: progressOf(execution.snapshot), results }),
+    [results, execution.snapshot]
   );
   // What the card of a result holds, which its tile opens on the canvas: the result as the execution shows it.
   const { client, recorded } = execution;

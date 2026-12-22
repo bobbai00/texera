@@ -2882,7 +2882,7 @@ class ExecutionResourceSpec
   "POST /executions/saved-results" should "answer what the lookup finds for the signed-in user, asked with the user's own token" in {
     val asked = mutable.ListBuffer.empty[(SavedResultsRequest, Integer, String)]
     val found =
-      Seq(SavedOperatorResult("search", 0, 345L, Some(1794873600000L), "SET_SNAPSHOT", 5L))
+      Seq(SavedOperatorResult("search", 0, 345L, Some(1794873600000L), "SET_SNAPSHOT", 5L, Some(2)))
     val lookup = new SavedResultLookup(new FixtureCompilingService(), warehousesEnabled = false) {
       override def find(
           request: SavedResultsRequest,
@@ -3694,17 +3694,18 @@ class ExecutionResourceSpec
       objectMapper.readTree("""{"eid": 345, "messages": [], "lastSeq": 0, "more": false}""")
   }
 
-  "A saved result" should "be written as {operatorId, portIndex, executionId, endedAtMs, outputMode, rowCount}, and its request read with or without a warehouse" in {
-    val saved = SavedOperatorResult("search", 0, 345L, Some(1794873600000L), "SET_SNAPSHOT", 5L)
+  "A saved result" should "be written as {operatorId, portIndex, executionId, endedAtMs, outputMode, rowCount, version}, and its request read with or without a warehouse" in {
+    val saved =
+      SavedOperatorResult("search", 0, 345L, Some(1794873600000L), "SET_SNAPSHOT", 5L, Some(2))
 
     dashboardMapper.readTree(
-      dashboardMapper.writeValueAsString(List(saved, saved.copy(endedAtMs = None)))
+      dashboardMapper.writeValueAsString(List(saved, saved.copy(endedAtMs = None, version = None)))
     ) shouldBe
       objectMapper.readTree(
         """[{"operatorId": "search", "portIndex": 0, "executionId": 345,
-          |  "endedAtMs": 1794873600000, "outputMode": "SET_SNAPSHOT", "rowCount": 5},
+          |  "endedAtMs": 1794873600000, "outputMode": "SET_SNAPSHOT", "rowCount": 5, "version": 2},
           | {"operatorId": "search", "portIndex": 0, "executionId": 345,
-          |  "endedAtMs": null, "outputMode": "SET_SNAPSHOT", "rowCount": 5}]""".stripMargin
+          |  "endedAtMs": null, "outputMode": "SET_SNAPSHOT", "rowCount": 5, "version": null}]""".stripMargin
       )
 
     val workflow = """{"operations": [], "settings": {"dataTransferBatchSize": 400}}"""

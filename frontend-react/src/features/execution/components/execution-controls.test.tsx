@@ -65,6 +65,7 @@ function renderControls(
     warehouseMissing,
     client,
     snapshot: { ...client.snapshot(), connected: true, settled: true, ...snapshot },
+    closed: false,
   };
   const rendered = renderWithProviders(
     <ExecutionControls
