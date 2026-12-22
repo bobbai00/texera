@@ -29,7 +29,9 @@ public enum ResourceKind {
   
   EXTERNAL_RESOURCE("external-resource"),
   
-  PROJECT("project");
+  PROJECT("project"),
+  
+  RESULT("result");
 
   private String value;
 

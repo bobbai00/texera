@@ -23,6 +23,7 @@ import org.apache.texera.dao.jooq.generated.Tables.{
   DATASET_VERSION,
   ENVIRONMENT_VERSION,
   MODEL_VERSION,
+  RESULT_VERSION,
   WORKFLOW_VERSION
 }
 import org.apache.texera.dao.jooq.generated.enums.ResourceKindEnum
@@ -33,9 +34,10 @@ import java.sql.Timestamp
 import scala.jdk.CollectionConverters._
 
 /**
-  * The versions of the kinds that have them: a workflow, a dataset, a model, an environment. A version is
-  * identified by its resource and its number within it, `vno`, numbered from 1 in the order the
-  * versions were made. What a version holds is its kind's own service's to answer.
+  * The versions of the kinds that have them: a workflow, a dataset, a model, an environment, a
+  * result a workflow keeps. A version is identified by its resource and its number within it,
+  * `vno`, numbered from 1 in the order the versions were made. What a version holds is its kind's
+  * own service's to answer.
   */
 object Versions {
 
@@ -78,6 +80,13 @@ object Versions {
       ENVIRONMENT_VERSION.ENVID,
       ENVIRONMENT_VERSION.VNO,
       ENVIRONMENT_VERSION.CREATION_TIME,
+      DSL.castNull(SQLDataType.VARCHAR)
+    ),
+    ResourceKindEnum.RESULT -> VersionTable(
+      RESULT_VERSION,
+      RESULT_VERSION.RID,
+      RESULT_VERSION.VNO,
+      RESULT_VERSION.CREATION_TIME,
       DSL.castNull(SQLDataType.VARCHAR)
     )
   )

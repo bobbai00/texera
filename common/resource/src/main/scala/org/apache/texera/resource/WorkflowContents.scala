@@ -53,8 +53,13 @@ object WorkflowContents {
   /** An external resource, a repository whose code operations were made from. */
   final case class ExternalResourceNode(id: String, rid: Int)
 
-  /** What an output port of an operation makes: the operation is its "makes" edge. */
-  final case class ResultNode(id: String, operation: String)
+  /**
+    * What an output port of an operation makes: the operation is its "makes" edge.
+    *
+    * @param port its output port's place, from 0
+    * @param kept whether executions keep it, as a result of the workflow (Results)
+    */
+  final case class ResultNode(id: String, operation: String, port: Int, kept: Boolean)
 
   /**
     * An operation, with the name it goes by on the workflow, if it was given one, and whether
@@ -94,6 +99,9 @@ object WorkflowContents {
 
   private val json = new ObjectMapper()
 
+  // An output port's id, as the contract writes it: its side and its place on that side.
+  private val OutputPort = "output-(0|[1-9][0-9]{0,8})".r
+
   /** The graph of a workflow's content, as JSON text: an empty one for text that is no JSON. */
   def graphOf(content: String): Graph =
     graphOf(
@@ -120,7 +128,8 @@ object WorkflowContents {
         for {
           id <- text(node.get("id"))
           operation <- text(node.get("operation"))
-        } yield ResultNode(id, operation)
+          port <- text(node.get("port")).collect { case OutputPort(place) => place.toInt }
+        } yield ResultNode(id, operation, port, node.path("kept").asBoolean(false))
       },
       operations = objectsIn(content, Operations).flatMap { node =>
         text(node.get("id")).map(id =>

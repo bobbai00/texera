@@ -601,7 +601,7 @@ export type GrantAccess = {
 /**
  * A kind as a path names it: its plural.
  */
-export type KindPlural = 'workflows' | 'datasets' | 'models' | 'computing-units' | 'warehouses' | 'environments' | 'executions' | 'conversations' | 'external-resources' | 'projects';
+export type KindPlural = 'workflows' | 'datasets' | 'models' | 'computing-units' | 'warehouses' | 'environments' | 'executions' | 'conversations' | 'external-resources' | 'projects' | 'results';
 
 /**
  * The lineage of a resource: what it came from and what came of it, version by version.
@@ -1075,7 +1075,7 @@ export type Resource = {
 /**
  * The kinds of resource. A resource says its kind in the singular; a path names it in the plural (KindPlural).
  */
-export type ResourceKind = 'workflow' | 'dataset' | 'model' | 'computing-unit' | 'warehouse' | 'environment' | 'execution' | 'conversation' | 'external-resource' | 'project';
+export type ResourceKind = 'workflow' | 'dataset' | 'model' | 'computing-unit' | 'warehouse' | 'environment' | 'execution' | 'conversation' | 'external-resource' | 'project' | 'result';
 
 /**
  * One page of a list.

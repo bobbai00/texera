@@ -67,8 +67,10 @@ class WorkflowContentsSpec extends AnyFlatSpec with Matchers {
     graphOf(workflow) shouldBe Graph(
       versions = Seq(VersionNode("version-1", 7, 2)),
       externalResources = Seq(ExternalResourceNode("external-resource-1", 21)),
-      results =
-        Seq(ResultNode("op-scan:output-0", "op-scan"), ResultNode("op-udf:output-0", "op-udf")),
+      results = Seq(
+        ResultNode("op-scan:output-0", "op-scan", 0, kept = true),
+        ResultNode("op-udf:output-0", "op-udf", 0, kept = false)
+      ),
       operations = Seq(
         OperationNode("op-scan", Some("CSVFileScan"), None, disabled = false),
         OperationNode("op-udf", Some("PythonUDFV2"), Some("Count"), disabled = true)

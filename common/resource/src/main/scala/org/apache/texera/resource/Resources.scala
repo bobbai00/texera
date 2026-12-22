@@ -166,6 +166,14 @@ object Resources {
     "A project is shared with named people only, never made public."
 
   /**
+    * Why a result is not shared, made public or put in a project on its own: whoever may read
+    * what it was made from may read it, and nobody else ([[ResourceAccess]]).
+    */
+  final val ResultNotShared =
+    "A result is read by whoever may read what it was made from, so it is not shared, made " +
+      "public or put in a project on its own."
+
+  /**
     * Puts `resource` into the project `project`, out of the one it was in, or, with None, takes
     * it out of its project. Whoever asks must be able to write in the project it goes into; that
     * they own the resource is the caller's to check, as only its owner moves it.
@@ -187,6 +195,8 @@ object Resources {
   ): Option[Refusal] =
     projectFor(ctx, resource.getKind, uid, project) match {
       case Left(refusal) => Some(refusal)
+      case Right(Some(_)) if resource.getKind == ResourceKindEnum.RESULT =>
+        Some(Refusal.BadRequest(ResultNotShared))
       // Whoever the project is shared with would write in it.
       case Right(Some(_)) if SystemAccount.owns(resource.getOwnerUid) =>
         Some(Refusal.BadRequest(SystemAccount.NotShared))
@@ -236,6 +246,10 @@ object Resources {
           if isPublic
             .contains(true) && find(ctx, rid).exists(_.getKind == ResourceKindEnum.PROJECT) =>
         Some(Refusal.BadRequest(ProjectNotPublic))
+      case _
+          if isPublic
+            .contains(true) && find(ctx, rid).exists(_.getKind == ResourceKindEnum.RESULT) =>
+        Some(Refusal.BadRequest(ResultNotShared))
       case valid =>
         val changes = new java.util.HashMap[org.jooq.Field[_], Any]()
         valid.foreach(_.foreach(value => changes.put(RESOURCE.NAME, value)))

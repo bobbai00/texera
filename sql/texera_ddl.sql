@@ -46,6 +46,9 @@ SET search_path TO texera_db, public;
 -- 3. Drop all tables if they exist
 --    (CASCADE handles FK dependencies)
 -- ============================================
+DROP TABLE IF EXISTS result_source CASCADE;
+DROP TABLE IF EXISTS result_version CASCADE;
+DROP TABLE IF EXISTS result CASCADE;
 DROP TABLE IF EXISTS operator_port_executions CASCADE;
 DROP TABLE IF EXISTS operator_port_cache CASCADE;
 DROP TABLE IF EXISTS user_config CASCADE;
@@ -116,7 +119,7 @@ CREATE TYPE output_mode_enum AS ENUM ('SET_SNAPSHOT', 'SET_DELTA', 'SINGLE_SNAPS
 DROP TYPE IF EXISTS resource_kind_enum CASCADE;
 CREATE TYPE resource_kind_enum AS ENUM
     ('WORKFLOW', 'DATASET', 'MODEL', 'COMPUTING_UNIT', 'WAREHOUSE', 'ENVIRONMENT', 'EXECUTION', 'CONVERSATION',
-     'EXTERNAL_RESOURCE', 'PROJECT');
+     'EXTERNAL_RESOURCE', 'PROJECT', 'RESULT');
 -- How far a build of an environment version has come (environment_build.status).
 DROP TYPE IF EXISTS environment_build_status_enum CASCADE;
 CREATE TYPE environment_build_status_enum AS ENUM ('PENDING', 'BUILDING', 'READY', 'FAILED');
@@ -912,7 +915,15 @@ CREATE TABLE IF NOT EXISTS model_upload_session_part
 -- that reuses a result keeps no copy of it: it has a row for each saved result it reads, whether
 -- or not the workflow keeps that port's result, which names the same table (result_uri), with
 -- the count, and reused_from is the execution that wrote the table. A result table is kept for
--- as long as a row names it, and dropped once none does.
+-- as long as a row or a version of a kept result names it, and dropped once none does.
+--
+-- A port whose result the workflow keeps (design/workflow-graph.md, "Step 3") has the result's
+-- node, name and sources in its row, as the run's workflow had them when the execution was
+-- created: once the execution counts the result, which it computed itself, the result becomes a
+-- version of that kept result (result_version), unless one has its key already.
+--   result_node     the id of the result's node in the workflow
+--   result_name     the name the kept result is made with, if this run makes it
+--   result_sources  every resource the result was made from (result_source)
 CREATE TABLE operator_port_executions
 (
     workflow_execution_id INT NOT NULL,
@@ -923,6 +934,9 @@ CREATE TABLE operator_port_executions
     result_count          BIGINT,
     cache_key_hash        CHAR(64),
     reused_from           INT,
+    result_node           VARCHAR(200),
+    result_name           VARCHAR(256),
+    result_sources        INT[],
     PRIMARY KEY (workflow_execution_id, global_port_id),
     FOREIGN KEY (workflow_execution_id) REFERENCES workflow_executions(eid) ON DELETE CASCADE,
     FOREIGN KEY (reused_from) REFERENCES workflow_executions(eid) ON DELETE SET NULL
@@ -933,6 +947,69 @@ CREATE TABLE operator_port_executions
 CREATE INDEX idx_operator_port_executions_cache_key ON operator_port_executions (cache_key_hash, global_port_id)
     WHERE result_count IS NOT NULL;
 CREATE INDEX idx_operator_port_executions_result_uri ON operator_port_executions (result_uri);
+
+-- result
+-- A resource of the kind RESULT (rid is its rid): a result that a workflow keeps
+-- (design/workflow-graph.md, "Step 3"). It is made by the first run that computes it, and its
+-- owner is whoever asked for that run; its name is its operation's when it was made. It is the
+-- result of one node of its workflow, and each run that computes that result anew adds a version.
+--   wid   the workflow it is kept in; NULL once the workflow is deleted
+--   node  the id of the result's node in the workflow
+CREATE TABLE IF NOT EXISTS result
+(
+    rid  INT PRIMARY KEY REFERENCES resource(rid) ON DELETE CASCADE,
+    wid  INT REFERENCES workflow(wid) ON DELETE SET NULL,
+    node VARCHAR(200) NOT NULL,
+    UNIQUE (wid, node)
+);
+
+-- result_version
+-- A weak entity: what one run computed of a kept result, numbered 1, 2, 3... within the result
+-- in the order they are made (Versions.next). A run makes one only when no version of the result
+-- has the key of its port (operator_port_executions.cache_key_hash), so a change to the operation
+-- or to anything upstream of it makes a new version, and the old ones stay. A version never
+-- changes, and nothing expires it: its table is dropped only once no row and no version names it.
+--   eid          the run that computed it; NULL once that run is deleted
+--   creator_uid  who asked for the run
+--   result_uri   the table that holds its rows, in the namespace of the run that wrote it
+--   row_count    how many rows it holds
+--   columns      its columns, in their order: [{"attributeName": ..., "attributeType": ...}]
+--   output_mode  how the run wrote it, as operator_port_executions.output_mode says: a
+--                visualization is one page of HTML, sent whole
+--   key_hash     the key of its port; NULL for a run of a plan with a loop, which has none
+CREATE TABLE IF NOT EXISTS result_version
+(
+    rvid          SERIAL PRIMARY KEY,
+    rid           INT NOT NULL REFERENCES result(rid) ON DELETE CASCADE,
+    vno           INT NOT NULL,
+    eid           INT REFERENCES workflow_executions(eid) ON DELETE SET NULL,
+    creator_uid   INT NOT NULL,
+    creation_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    result_uri    TEXT NOT NULL,
+    row_count     BIGINT NOT NULL,
+    columns       JSONB NOT NULL,
+    output_mode   output_mode_enum,
+    key_hash      CHAR(64),
+    FOREIGN KEY (creator_uid) REFERENCES "user"(uid) ON DELETE CASCADE,
+    UNIQUE (rid, vno)
+);
+
+-- What a run looks a saved result up by among the versions, and whether a version names a table.
+CREATE INDEX idx_result_version_key ON result_version (key_hash) WHERE key_hash IS NOT NULL;
+CREATE INDEX idx_result_version_result_uri ON result_version (result_uri);
+
+-- result_source
+-- What a kept result was made from: the workflow it is kept in, and each dataset, model and
+-- external resource that one of its versions read upstream of it, with what a kept result read
+-- upstream was made from. Whoever may read all of them may read the result (ResourceAccess). A
+-- source is no foreign key: once one is deleted, its row stays, and only the result's owner may
+-- read the result.
+CREATE TABLE IF NOT EXISTS result_source
+(
+    rid    INT NOT NULL REFERENCES result(rid) ON DELETE CASCADE,
+    source INT NOT NULL,
+    PRIMARY KEY (rid, source)
+);
 
 -- operator_port_cache
 -- Caches a materialized output port result so it can be reused across executions.

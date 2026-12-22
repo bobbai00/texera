@@ -2191,6 +2191,7 @@ components:
         - conversations
         - external-resources
         - projects
+        - results
       description: 'A kind as a path names it: its plural.'
     Lineage:
       type: object
@@ -2755,6 +2756,7 @@ components:
         - conversation
         - external-resource
         - project
+        - result
       description: The kinds of resource. A resource says its kind in the singular; a path names it in the plural (KindPlural).
       x-texera-kind:
         - kind: workflow
@@ -2787,6 +2789,9 @@ components:
         - kind: project
           plural: projects
           versioned: false
+        - kind: result
+          plural: results
+          versioned: true
     ResourcePage:
       type: object
       required:

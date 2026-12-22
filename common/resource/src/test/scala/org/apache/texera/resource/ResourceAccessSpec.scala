@@ -21,7 +21,12 @@ package org.apache.texera.resource
 
 import jakarta.ws.rs.{BadRequestException, ForbiddenException, NotFoundException}
 import org.apache.texera.dao.MockTexeraDB
-import org.apache.texera.dao.jooq.generated.Tables.{RESOURCE, RESOURCE_ACCESS}
+import org.apache.texera.dao.jooq.generated.Tables.{
+  RESOURCE,
+  RESOURCE_ACCESS,
+  RESULT,
+  RESULT_SOURCE
+}
 import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, ResourceKindEnum, UserRoleEnum}
 import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
@@ -30,8 +35,8 @@ import org.scalatest.matchers.should.Matchers
 import org.scalatest.{BeforeAndAfterAll, BeforeAndAfterEach}
 
 /**
-  * The one access rule: owner, access list, public, and through the conversation a resource was
-  * made in and the project it is in.
+  * The one access rule: owner, access list, public, through the conversation a resource was made
+  * in and the project it is in, and, for a result a workflow keeps, through what it was made from.
   */
 class ResourceAccessSpec
     extends AnyFlatSpec
@@ -78,6 +83,20 @@ class ResourceAccessSpec
 
   private def level(rid: Integer, user: User): AccessLevel =
     ResourceAccess.levelOf(ctx, rid, user.getUid)
+
+  // A result a workflow keeps, owned by `creator`, made from `sources`, as Results makes one.
+  private def keptResult(creator: User, sources: Integer*): Integer = {
+    val rid = make(ResourceKindEnum.RESULT, "result", creator)
+    ctx.insertInto(RESULT).set(RESULT.RID, rid).set(RESULT.NODE, s"node-$rid").execute()
+    sources.foreach(source =>
+      ctx
+        .insertInto(RESULT_SOURCE)
+        .set(RESULT_SOURCE.RID, rid)
+        .set(RESULT_SOURCE.SOURCE, source)
+        .execute()
+    )
+    rid
+  }
 
   override protected def beforeAll(): Unit = {
     initializeDBAndReplaceDSLContext()
@@ -353,5 +372,54 @@ class ResourceAccessSpec
     Resources.move(ctx, alices, None, alice.getUid)
     projectOf(alices.getRid) shouldBe None
     level(alices.getRid, bob) shouldBe AccessLevel.None
+  }
+
+  "A result a workflow keeps" should "be read by whoever may read everything it was made from" in {
+    val workflow = make(ResourceKindEnum.WORKFLOW, "w", bob)
+    val dataset = make(ResourceKindEnum.DATASET, "d", carol)
+    val result = keptResult(bob, workflow, dataset)
+    level(result, bob) shouldBe AccessLevel.Own
+    level(result, alice) shouldBe AccessLevel.None
+
+    // The workflow alone is not enough, nor the dataset alone.
+    ResourceAccess.grant(ctx, workflow, alice.getUid, PrivilegeEnum.WRITE)
+    level(result, alice) shouldBe AccessLevel.None
+    ResourceAccess.grant(ctx, dataset, dan.getUid, PrivilegeEnum.READ)
+    level(result, dan) shouldBe AccessLevel.None
+
+    // Both, by any way of reaching them, give reading it and no more.
+    val lab = make(ResourceKindEnum.PROJECT, "lab", carol)
+    Resources.move(ctx, Resources.find(ctx, dataset).get, Some(lab), carol.getUid)
+    ResourceAccess.grant(ctx, lab, alice.getUid, PrivilegeEnum.READ)
+    level(result, alice) shouldBe AccessLevel.Read
+    ResourceAccess.list(ctx, alice.getUid).map(_._1.getRid).toSet should contain(result)
+    Resources.update(ctx, workflow, isPublic = Some(true))
+    level(result, dan) shouldBe AccessLevel.Read
+
+    // A source that is gone leaves it to its owner.
+    Resources.delete(ctx, dataset)
+    level(result, alice) shouldBe AccessLevel.None
+    level(result, dan) shouldBe AccessLevel.None
+    level(result, bob) shouldBe AccessLevel.Own
+  }
+
+  it should "be read by nobody but its owner when it names no source" in {
+    val result = keptResult(bob)
+    make(ResourceKindEnum.WORKFLOW, "w", bob, isPublic = true)
+    level(result, bob) shouldBe AccessLevel.Own
+    level(result, alice) shouldBe AccessLevel.None
+  }
+
+  it should "never be shared, made public or put in a project on its own" in {
+    val result = keptResult(bob, make(ResourceKindEnum.WORKFLOW, "w", bob))
+    val lab = make(ResourceKindEnum.PROJECT, "lab", bob)
+    a[BadRequestException] should be thrownBy
+      ResourceAccess.grant(ctx, result, alice.getUid, PrivilegeEnum.READ)
+    a[BadRequestException] should be thrownBy
+      Resources.update(ctx, result, isPublic = Some(true))
+    a[BadRequestException] should be thrownBy
+      Resources.move(ctx, Resources.find(ctx, result).get, Some(lab), bob.getUid)
+    Resources.update(ctx, result, name = Some("Spots by region"))
+    Resources.find(ctx, result).map(_.getName) shouldBe Some("Spots by region")
   }
 }
