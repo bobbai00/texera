@@ -302,7 +302,7 @@ describe("edit_workflow: reading versions", () => {
       ...context,
       approve: async (question, details) => {
         asked.push([question, details]);
-        return true;
+        return {};
       },
     };
 
@@ -442,7 +442,7 @@ describe("edit_workflow: reading versions", () => {
       ...context,
       approve: async (question, details) => {
         asked.push([question, details]);
-        return true;
+        return {};
       },
     };
 
@@ -813,7 +813,7 @@ describe("edit_workflow: reading code", () => {
       ...context,
       approve: async (_question, details) => {
         asked.push(details);
-        return true;
+        return {};
       },
     };
 

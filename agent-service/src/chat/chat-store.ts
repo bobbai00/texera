@@ -51,6 +51,8 @@ export interface ChatMessage {
   sender?: ChatAuthor;
   /** When it was sent, in milliseconds since 1970. */
   sentAt: number;
+  /** Its place in the chat, counted from 1, once it is kept: what a run the agent asks for in answer to it names. */
+  seq?: number;
   /**
    * The step it is part of. A person's message is a step, and so is each message of the agent together with the
    * results of the tools it called.

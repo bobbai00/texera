@@ -28,6 +28,7 @@ import {
   executeAndFormat,
   requestAfterEdit,
   TOOL_NAME_EXECUTE_WORKFLOW,
+  type ExecuteToolOptions,
   type ExecutionConfig,
   type ExecutionRequest,
 } from "./workflow-execution-tools";
@@ -965,8 +966,8 @@ describe("execute_workflow", () => {
   const toolOf = (
     state: WorkflowState,
     getConfig: () => ExecutionConfig = () => makeConfig(),
-    onResult?: OnResult
-  ): ExecuteTool => createExecuteWorkflowTool(state, getConfig, onResult) as unknown as ExecuteTool;
+    options: ExecuteToolOptions = {}
+  ): ExecuteTool => createExecuteWorkflowTool(state, getConfig, options) as unknown as ExecuteTool;
   /** Calls the tool, naming a result to execute up to or none. */
   const call = (state: WorkflowState, named?: string) =>
     toolOf(state).execute(named === undefined ? {} : { result: named }, {});
@@ -1068,10 +1069,68 @@ describe("execute_workflow", () => {
     unitAnswers(unitAnswer({ scan: counted(1200), keep: stored(900, { a: 1 }) }));
     const { onResult, told } = recorder();
 
-    await toolOf(stateOf(sales()), () => makeConfig(), onResult).execute({ result: "keep:output-0" }, {});
+    await toolOf(stateOf(sales()), () => makeConfig(), { onResult }).execute({ result: "keep:output-0" }, {});
 
     expect([...told.keys()].sort()).toEqual(["keep", "scan"]);
     expect(told.get("scan")?.outputTuples).toBe(1200);
+  });
+
+  test("asks the person first what it executes, and executes as approved by whoever approved it", async () => {
+    unitAnswers(unitAnswer({ scan: counted(1200), keep: stored(900, { a: 1 }) }));
+    const asked: [string, string[]][] = [];
+    const approve = async (question: string, details: string[]) => {
+      asked.push([question, details]);
+      return { by: 7 };
+    };
+
+    await toolOf(stateOf(sales()), () => makeConfig(), { approve }).execute({ result: "keep:output-0" }, {});
+    unitAnswers(unitAnswer({ scan: counted(1200), keep: stored(900, { a: 1 }) }));
+    await toolOf(stateOf(sales()), () => makeConfig(), { approve }).execute({}, {});
+
+    expect(asked).toEqual([
+      ["Execute the workflow up to keep:output-0?", ["scan (Load sales)", "keep (Keep 2024)"]],
+      [
+        "Execute the whole workflow?",
+        ["scan (Load sales)", "keep (Keep 2024)", "count (Count by region)", "chart (Chart counts)", "other"],
+      ],
+    ]);
+    expect(createBody(0).approverUid).toBe(7);
+  });
+
+  test("executes as approved by no one where nothing was asked", async () => {
+    unitAnswers(unitAnswer({ scan: counted(1200), keep: stored(900, { a: 1 }) }));
+
+    await toolOf(stateOf(sales()), () => makeConfig(), { approve: async () => ({}) }).execute({}, {});
+
+    expect(Object.keys(createBody())).not.toContain("approverUid");
+  });
+
+  test("asks nothing about an execution that is not made, and answers why", async () => {
+    const content = sales();
+    operationOf(content, "count").disabled = true;
+    const asked: string[] = [];
+    const approve = async (question: string) => {
+      asked.push(question);
+      return { by: 7 };
+    };
+
+    const out = await toolOf(stateOf(content), () => makeConfig(), { approve }).execute(
+      { result: "count:output-0" },
+      {}
+    );
+
+    expect(out).toBe("[ERROR] Not executed: count, which makes count:output-0, is disabled.");
+    expect(asked).toEqual([]);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  test("executes nothing when the person declines, and says so for the agent to ask them", async () => {
+    const tool = toolOf(stateOf(sales()), () => makeConfig(), { approve: async () => undefined });
+
+    expect(await tool.execute({ result: "keep:output-0" }, {})).toBe(
+      "[ERROR] Nothing was executed: the person declined this execution. Ask them what they would like instead."
+    );
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   test("answers with its words alone when no execution was created", async () => {

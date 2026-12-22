@@ -47,6 +47,7 @@ import { WorkflowSystemMetadata } from "../util/workflow-system-metadata";
 import { validateOperation } from "../util/operation-validation";
 import { executedOperations, isExecuted, makerOf, readersOf, resultsOf, upstreamOf } from "../util/workflow-graph";
 import { DEFAULT_AGENT_SETTINGS } from "../../types/agent";
+import type { Approved } from "../approvals";
 import {
   executeWorkflowHttp,
   getWorkflowMutex,
@@ -70,6 +71,8 @@ export interface ExecutionRequest {
   target?: string;
   /** Operations that were written and that the execution does not reach, for the answer to say. */
   leftOut?: string[];
+  /** The uid of whoever approved the execution, where someone was asked. */
+  approverUid?: number;
 }
 
 function formatExecutionError(
@@ -155,6 +158,38 @@ function labelOf(content: WorkflowContent, operationId: string): string {
 }
 
 /**
+ * Why the workflow is not executed up to `target`, or whole: it has no such result, the operation that makes it is
+ * disabled, or an operation the execution executes is not filled in as its type needs. Nothing where it is executed.
+ */
+function whyNotExecuted(workflow: WorkflowContent, target: string | undefined): string | undefined {
+  if (target !== undefined && !workflow.results.some(result => result.id === target)) {
+    return `Not executed: the workflow has no result ${target}.`;
+  }
+  const asked = executedOperations(workflow, target);
+  if (asked.length === 0) {
+    return target === undefined
+      ? "Cannot execute: the workflow has no operation that is executed."
+      : `Not executed: ${makerOf(workflow, target)}, which makes ${target}, is disabled.`;
+  }
+  // Only what the execution executes stops it here.
+  const metadataStore = WorkflowSystemMetadata.getInstance();
+  const problems = asked.flatMap(operationId => {
+    const validation = validateOperation(
+      workflow,
+      workflow.operations.find(each => each.id === operationId)!,
+      metadataStore
+    );
+    return validation.isValid
+      ? []
+      : [
+          `Operation ${labelOf(workflow, operationId)}:`,
+          ...Object.entries(validation.messages).map(([field, message]) => `  - ${field}: ${message}`),
+        ];
+  });
+  return problems.length > 0 ? problems.join("\n") : undefined;
+}
+
+/**
  * Executes the workflow for what a request names, and words what the execution gave: the rows of each operation it
  * executed, and the columns and records of the result it was for, or of the last operations of a workflow executed
  * whole that it keeps; or why it was not executed, or how it failed.
@@ -176,19 +211,9 @@ export async function executeAndFormat(
   try {
     const workflow = workflowState.getWorkflowContent();
     const { target } = request;
-    if (target !== undefined && !workflow.results.some(result => result.id === target)) {
-      return { text: createErrorResult(`Not executed: the workflow has no result ${target}.`) };
-    }
+    const why = whyNotExecuted(workflow, target);
+    if (why !== undefined) return { text: createErrorResult(why) };
     const asked = executedOperations(workflow, target);
-    if (asked.length === 0) {
-      return {
-        text: createErrorResult(
-          target === undefined
-            ? "Cannot execute: the workflow has no operation that is executed."
-            : `Not executed: ${makerOf(workflow, target)}, which makes ${target}, is disabled.`
-        ),
-      };
-    }
     // The records shown: of the operation that makes the result asked for, or of the operations whose results no
     // operation executed reads. Only a stored result has records: one the execution was for, or that is kept.
     const shown =
@@ -196,26 +221,9 @@ export async function executeAndFormat(
         ? asked.filter(operationId => !readersOf(workflow, operationId).some(reader => asked.includes(reader)))
         : [makerOf(workflow, target)!];
 
-    // Only what the execution executes stops it here.
-    const metadataStore = WorkflowSystemMetadata.getInstance();
-    const problems = asked.flatMap(operationId => {
-      const validation = validateOperation(
-        workflow,
-        workflow.operations.find(each => each.id === operationId)!,
-        metadataStore
-      );
-      return validation.isValid
-        ? []
-        : [
-            `Operation ${labelOf(workflow, operationId)}:`,
-            ...Object.entries(validation.messages).map(([field, message]) => `  - ${field}: ${message}`),
-          ];
-    });
-    if (problems.length > 0) return { text: createErrorResult(problems.join("\n")) };
-
     const { summary: result, executionId } = await executeWorkflowHttp(
       config,
-      { workflow, target, operationIds: asked },
+      { workflow, target, operationIds: asked, approverUid: request.approverUid },
       { abortSignal: options.abortSignal }
     );
     // A written operation the execution does not reach: one that is disabled, or that the result does not come from.
@@ -329,10 +337,23 @@ function targetOf(content: WorkflowContent, named: string): { target: string } |
   return first ? { target: first.id } : { mistake: `Not executed: ${named} makes no result to execute up to.` };
 }
 
+/** What the tool that executes the workflow is told besides the workflow and where it executes. */
+export interface ExecuteToolOptions {
+  /** Told what each operation an execution was for gave, or the failure it has no result for. */
+  onResult?: (operationId: string, operatorInfo: OperatorExecutionSummary) => void;
+  /**
+   * Asks the person whether the workflow may be executed, where they approve what the agent does: what is asked, and
+   * a line for each operation it executes. Without it every execution goes ahead, approved by no one.
+   *
+   * @returns who approved it, or nothing where it is declined
+   */
+  approve?: (question: string, details: string[]) => Promise<Approved | undefined>;
+}
+
 export function createExecuteWorkflowTool(
   workflowState: WorkflowState,
   getConfig: () => ExecutionConfig,
-  onResult?: (operationId: string, operatorInfo: OperatorExecutionSummary) => void
+  { onResult, approve }: ExecuteToolOptions = {}
 ) {
   return tool({
     description:
@@ -355,14 +376,34 @@ export function createExecuteWorkflowTool(
       args: { result?: string },
       options: { abortSignal?: AbortSignal }
     ): Promise<RichToolResult | string> => {
+      const content = workflowState.getWorkflowContent();
       let target: string | undefined;
       if (args.result !== undefined) {
-        const found = targetOf(workflowState.getWorkflowContent(), args.result);
+        const found = targetOf(content, args.result);
         if ("mistake" in found) return createErrorResult(found.mistake);
         target = found.target;
       }
+      let approved: Approved | undefined = {};
+      // Nothing is asked about an execution that is not made: its answer says why.
+      if (approve && whyNotExecuted(content, target) === undefined) {
+        const question = target === undefined ? "Execute the whole workflow?" : `Execute the workflow up to ${target}?`;
+        approved = await approve(
+          question,
+          executedOperations(content, target).map(operationId => labelOf(content, operationId))
+        );
+        if (!approved) {
+          return createErrorResult(
+            "Nothing was executed: the person declined this execution. Ask them what they would like instead."
+          );
+        }
+      }
       return executionResult(
-        await executeAndFormat(workflowState, getConfig(), { target }, { abortSignal: options?.abortSignal, onResult })
+        await executeAndFormat(
+          workflowState,
+          getConfig(),
+          { target, ...(approved.by !== undefined && { approverUid: approved.by }) },
+          { abortSignal: options?.abortSignal, onResult }
+        )
       );
     },
   });

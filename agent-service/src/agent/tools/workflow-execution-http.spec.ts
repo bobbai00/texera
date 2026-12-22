@@ -181,6 +181,22 @@ describe("executeWorkflowHttp - create, then wait", () => {
     expect("warehouseId" in createBody(2)).toBe(false);
   });
 
+  test("names the chat message it is asked in and who approved it, and leaves both out where there is none", async () => {
+    routeFetch(createdResponse(), completed());
+    await executeWorkflowHttp(makeConfig({ computingUnitId: 3, askedIn: { conversation: 9, seq: 4 } }), {
+      ...upToOp3(),
+      approverUid: 6,
+    });
+    expect(createBody(0)).toMatchObject({ askedIn: { conversation: 9, seq: 4 }, approverUid: 6 });
+    // The unit is told neither: the Dashboard records them with the execution.
+    expect(Object.keys(waitBody(1))).not.toContain("askedIn");
+
+    routeFetch(createdResponse(), completed());
+    await executeWorkflowHttp(makeConfig({ computingUnitId: 3 }), upToOp3());
+    expect(Object.keys(createBody(2))).not.toContain("askedIn");
+    expect(Object.keys(createBody(2))).not.toContain("approverUid");
+  });
+
   test("waits as long as the agent's settings say, for records of the size they say, where the config says nothing", async () => {
     routeFetch(createdResponse(), completed());
 

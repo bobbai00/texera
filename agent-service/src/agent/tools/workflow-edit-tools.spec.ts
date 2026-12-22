@@ -86,14 +86,14 @@ const inputOf = (toolContext: ToolContext) =>
   createEditWorkflowTool(new WorkflowState(), toolContext).inputSchema as unknown as z.ZodObject<z.ZodRawShape>;
 
 describe("edit_workflow: a batch the person is asked about first", () => {
-  /** A context that asks the person, who answers this, and keeps what they were asked. */
+  /** A context that asks the person, user 7, who answers this, and keeps what they were asked. */
   function asking(approves: boolean) {
     const asked: [string, string[]][] = [];
     const toolContext: ToolContext = {
       ...context,
       approve: async (question, details) => {
         asked.push([question, details]);
-        return approves;
+        return approves ? { by: 7 } : undefined;
       },
     };
     return { asked, toolContext };
@@ -252,9 +252,9 @@ describe("edit_workflow: executing what a batch wrote", () => {
 
   /** A context whose executions give `outcome`, or throw it when it is an error, and record each one asked for. */
   function executingContext(outcome: ExecutionOutcome | Error) {
-    const calls: { operationIds: string[]; abortSignal?: AbortSignal }[] = [];
-    const executeWritten: ToolContext["executeWritten"] = async (operationIds, options) => {
-      calls.push({ operationIds, abortSignal: options.abortSignal });
+    const calls: { operationIds: string[]; abortSignal?: AbortSignal; approverUid?: number }[] = [];
+    const executeWritten: ToolContext["executeWritten"] = async (operationIds, { abortSignal, approverUid }) => {
+      calls.push({ operationIds, abortSignal, ...(approverUid !== undefined && { approverUid }) });
       if (outcome instanceof Error) throw outcome;
       return outcome;
     };
@@ -272,6 +272,15 @@ describe("edit_workflow: executing what a batch wrote", () => {
     expect(written).toHaveLength(2);
     expect(answer).toEqual({ text: `${madeBy(answer)}\n\n${EXECUTED}`, operations: written, execution: { id: 31 } });
     expect(calls).toEqual([{ operationIds: written, abortSignal }]);
+  });
+
+  test("executes as approved by whoever approved the batch, and by no one where nothing was asked", async () => {
+    const { calls, context: executing } = executingContext({ text: EXECUTED, executionId: 31 });
+
+    await edit(new WorkflowState(), TWO, { ...executing, approve: async () => ({ by: 7 }) });
+    await edit(new WorkflowState(), TWO, { ...executing, approve: async () => ({}) });
+
+    expect(calls.map(call => call.approverUid)).toEqual([7, undefined]);
   });
 
   test("answers with its words and what it wrote when no execution was created", async () => {

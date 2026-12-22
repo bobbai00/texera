@@ -44,6 +44,12 @@ function makeWorkflowError(type: WorkflowFatalErrorType, message: string, operat
   };
 }
 
+/** The chat message a run is asked for in: the chat, and the message's place in it. Mirrors amber's `AskedIn`. */
+export interface AskedIn {
+  conversation: number;
+  seq: number;
+}
+
 /** The body of `POST /api/executions` on the Dashboard service. Mirrors amber's `CreateExecutionRequest`. */
 export interface CreateExecutionRequest {
   wid: number;
@@ -58,6 +64,10 @@ export interface CreateExecutionRequest {
   // refused while they are disabled.
   warehouseId?: number;
   emailNotificationEnabled: boolean;
+  // The person's message the agent answers by asking for the run, which the run is recorded as asked in.
+  askedIn?: AskedIn;
+  // Who approved the run, where the agent asked someone: one who may write in the chat it is asked in.
+  approverUid?: number;
 }
 
 /**

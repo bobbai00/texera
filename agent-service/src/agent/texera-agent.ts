@@ -102,7 +102,8 @@ import { readExternalResource, readVersion } from "../api/catalog-api";
 import { createWorkflow, newestVersion } from "../api/workflow-api";
 import type { WorkflowContent } from "../types/workflow";
 import type { AgentMode, Approval, Reference } from "../types/chat";
-import { Approvals, APPROVE_OR_DECLINE, type Asked } from "./approvals";
+import { Approvals, APPROVE_OR_DECLINE, type Approved, type Asked } from "./approvals";
+import type { AskedIn } from "../api/execution-api";
 import type { ChatMessage } from "../chat/chat-store";
 
 const PERSIST_DEBOUNCE_MS = 500;
@@ -150,8 +151,8 @@ const LOOKUP_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The tools of the agent's own that a person approves in a way of their own, or never: a batch once it is checked,
- * a new workflow by its name, a computing unit among the others, and an execution, which makes nothing.
+ * The tools of the agent's own that a person approves in a way of their own: a batch once it is checked, a new
+ * workflow by its name, a computing unit among the others, and an execution by what it executes.
  */
 const NOT_ASKED_HERE: ReadonlySet<string> = new Set([
   TOOL_NAME_EDIT_WORKFLOW,
@@ -331,6 +332,8 @@ export class TexeraAgent {
   private units: UnitChoice | undefined;
 
   private currentMessageId: string | undefined = undefined;
+  /** The person's message the turn under way answers, in a chat: what an execution it asks for is asked in. */
+  private askedIn: AskedIn | undefined = undefined;
 
   private delegateConfig?: DelegateConfig;
 
@@ -554,6 +557,7 @@ export class TexeraAgent {
       workflowId: config.workflowId,
       computingUnitId: config.computingUnitId,
       warehouseId: config.warehouseId,
+      ...(this.askedIn && { askedIn: this.askedIn }),
       maxOperatorResultCharLimit: this.settings.maxOperatorResultCharLimit,
       maxOperatorResultCellCharLimit: this.settings.maxOperatorResultCellCharLimit,
       executionTimeoutMs: this.settings.executionTimeoutMs,
@@ -580,12 +584,18 @@ export class TexeraAgent {
             if (!request) {
               return { text: "Not executed: no operation the batch wrote is executed and makes a result." };
             }
-            return await executeAndFormat(this.workflowState, getExecutionConfig(), request, {
-              ...options,
-              onResult: (operationId, operatorInfo) => {
-                this.recordResult(operationId, this.stepInProgress ?? this.head, operatorInfo);
-              },
-            });
+            const { abortSignal, approverUid } = options;
+            return await executeAndFormat(
+              this.workflowState,
+              getExecutionConfig(),
+              { ...request, ...(approverUid !== undefined && { approverUid }) },
+              {
+                abortSignal,
+                onResult: (operationId, operatorInfo) => {
+                  this.recordResult(operationId, this.stepInProgress ?? this.head, operatorInfo);
+                },
+              }
+            );
           }
         : undefined,
       commitChange: operationIds => this.commitChange(operationIds),
@@ -637,13 +647,15 @@ export class TexeraAgent {
     };
 
     if (getExecutionConfig) {
-      tools[TOOL_NAME_EXECUTE_WORKFLOW] = createExecuteWorkflowTool(
-        this.workflowState,
-        getExecutionConfig,
-        (opId, operatorInfo) => {
+      tools[TOOL_NAME_EXECUTE_WORKFLOW] = createExecuteWorkflowTool(this.workflowState, getExecutionConfig, {
+        onResult: (opId, operatorInfo) => {
           this.recordResult(opId, this.head, operatorInfo);
-        }
-      );
+        },
+        // In a chat the person may be asked before the workflow is executed, as before it is changed.
+        ...(this.conversational && {
+          approve: (question: string, details: string[]) => this.approved(question, details),
+        }),
+      });
     }
 
     // What the agent finds and asks beyond the workflow, in a chat that shows it: the user's datasets and models,
@@ -698,7 +710,8 @@ export class TexeraAgent {
           return workflowId === undefined ? undefined : { id: workflowId, name: workflowName ?? `#${workflowId}` };
         },
         startWorkflow: (name: string) => this.startWorkflow(name),
-        ask: (asked: () => Promise<Asked>) => this.approvals.ask(asked, this.abortController?.signal),
+        ask: async (asked: () => Promise<Asked>) =>
+          (await this.approvals.ask(asked, this.abortController?.signal)).option,
         asks: () => this.approvals.mode === "manual",
       };
       this.units = createUnitChoice(conversation);
@@ -765,12 +778,16 @@ export class TexeraAgent {
   }
 
   /**
-   * Whether to go on with what makes or changes something: the person is asked and waited for in manual mode, and
-   * nothing is asked in auto mode.
+   * Whether to go on with what makes or changes something, and who approved it: the person is asked and waited for in
+   * manual mode, and nothing is asked in auto mode, where no one approves it.
+   *
+   * @returns who approved it, or nothing where it is declined
    */
-  private async approved(question: string, details: string[]): Promise<boolean> {
+  private async approved(question: string, details: string[]): Promise<Approved | undefined> {
     const asked = { question, ...(details.length > 0 && { details }), options: APPROVE_OR_DECLINE };
-    return (await this.approvals.ask(asked, this.abortController?.signal)) === 0;
+    const { option, by } = await this.approvals.ask(asked, this.abortController?.signal);
+    if (option !== 0) return undefined;
+    return by === undefined ? {} : { by };
   }
 
   /** How the agent goes about what makes or changes something, from here on. Auto takes what it waits for. */
@@ -783,9 +800,9 @@ export class TexeraAgent {
     return this.approvals.asking;
   }
 
-  /** Takes the person's pick of what the agent waits for. Whether it was taken. */
-  decide(id: string, option: number): boolean {
-    return this.approvals.decide(id, option);
+  /** Takes a person's pick of what the agent waits for, with the uid of whoever picked. Whether it was taken. */
+  decide(id: string, option: number, by?: number): boolean {
+    return this.approvals.decide(id, option, by);
   }
 
   /** Who is told whenever what the agent waits on the person for changes. */
@@ -931,11 +948,12 @@ export class TexeraAgent {
    * of its turn, and then the step is told, with its messages as they are kept. So what anyone is told of a step is
    * in the conversation already.
    */
-  private async record(step: ReActStep, messages: StepMessage[]): Promise<void> {
+  private async record(step: ReActStep, messages: StepMessage[]): Promise<ChatMessage[]> {
     const kept = await this.conversation.append(
       messages.map(each => ({ ...each, sentAt: step.timestamp, step: step.id, turn: step.messageId }))
     );
     this.addStep(step, kept);
+    return kept;
   }
 
   /** What the model reads: the conversation's messages as they are kept, each person's under their name. */
@@ -1295,7 +1313,7 @@ export class TexeraAgent {
           totalTokens: estimatedInputTokens,
         },
       };
-      await this.record(step, [
+      const [said] = await this.record(step, [
         {
           message: { role: "user", content: userMessage },
           ...(turn && { sender: { uid: turn.author.uid, name: turn.author.name } }),
@@ -1303,6 +1321,10 @@ export class TexeraAgent {
         },
       ]);
       this.head = userStepId = step.id;
+      // In a chat, an execution the turn asks for is asked in this message: by the chat, and the message's place.
+      const conversation = this.conversation.rid;
+      this.askedIn =
+        conversation !== undefined && said?.seq !== undefined ? { conversation, seq: said.seq } : undefined;
       // The datasets and models the person picked are what the chat read, as far as the conversation keeps that. An
       // operator they picked is part of the chat's own workflow.
       await Promise.all(
@@ -1554,6 +1576,7 @@ export class TexeraAgent {
       this.stepInProgress = undefined;
       this.callOrder.clear();
       this.currentMessageId = undefined;
+      this.askedIn = undefined;
       this.state = AgentStateEnum.AVAILABLE;
       void this.leaveRoom();
     }

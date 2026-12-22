@@ -28,6 +28,7 @@ import {
   adaptCreateExecutionFailure,
   adaptLegacySyncExecutionResult,
   parseCreateExecutionResponse,
+  type AskedIn,
   type CreateExecutionRequest,
   type SyncWaitRequest,
 } from "../../api/execution-api";
@@ -50,6 +51,8 @@ export interface ExecutionConfig {
   // The warehouse the user picked in the UI; forwarded alongside computingUnitId so
   // the run writes into their own warehouse rather than shared storage (#7751).
   warehouseId?: number;
+  // The person's message the agent answers, in a chat: the execution is recorded as asked for in it.
+  askedIn?: AskedIn;
   maxOperatorResultCharLimit?: number;
   maxOperatorResultCellCharLimit?: number;
   executionTimeoutMs?: number;
@@ -102,13 +105,18 @@ export function makeExecutionFailure(message: string, operatorId: string): Workf
   };
 }
 
-/** What is executed: the workflow as it stands, the result it is executed up to, and the operations that executes. */
+/**
+ * What is executed: the workflow as it stands, the result it is executed up to, and the operations that executes; and
+ * who approved it.
+ */
 export interface ExecutedWorkflow {
   workflow: WorkflowContent;
   /** The id of the result to execute up to; none for the whole workflow. */
   target?: string;
   /** The operations the execution executes, whose results the unit answers with. */
   operationIds: string[];
+  /** The uid of whoever approved the execution, where someone was asked. */
+  approverUid?: number;
 }
 
 /**
@@ -123,7 +131,7 @@ export interface ExecutedWorkflow {
  */
 export async function executeWorkflowHttp(
   config: ExecutionConfig,
-  { workflow, target, operationIds }: ExecutedWorkflow,
+  { workflow, target, operationIds, approverUid }: ExecutedWorkflow,
   options: { abortSignal?: AbortSignal } = {}
 ): Promise<{ summary: WorkflowExecutionSummary; executionId?: number }> {
   const backendConfig = getBackendConfig();
@@ -162,6 +170,8 @@ export async function executeWorkflowHttp(
       warehouseId: config.warehouseId,
       emailNotificationEnabled: false,
       ...(target !== undefined && { target }),
+      ...(config.askedIn && { askedIn: config.askedIn }),
+      ...(approverUid !== undefined && { approverUid }),
     };
 
     log.debug({ url: createUrl, computingUnitId, target }, "creating execution");

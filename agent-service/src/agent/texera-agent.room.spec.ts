@@ -157,7 +157,8 @@ const wordsIn = (said: Said | undefined) => String(said?.tool?.[0]?.output.value
 
 /**
  * A conversation kept outside the agent, as a chat's is in the chat store: what it was given, in order, each step's
- * messages together, and what the agent asked of it besides.
+ * messages together, and what the agent asked of it besides. One of the catalog's, named by `rid`, keeps each message
+ * with its place, as the catalog does.
  */
 function keptConversation(rid?: number): Conversation & {
   kept: ChatMessage[];
@@ -177,7 +178,9 @@ function keptConversation(rid?: number): Conversation & {
     reads,
     messages: async () => structuredClone(kept),
     append: async messages => {
-      const added = structuredClone(messages);
+      const added = structuredClone(messages).map((message, at) =>
+        rid === undefined ? message : { ...message, seq: kept.length + at + 1 }
+      );
       appends.push(added);
       kept.push(...added);
       return structuredClone(added);
@@ -1540,6 +1543,44 @@ describe("an agent whose chat is a conversation of the catalog", () => {
       isError: false,
       output: { text: expect.stringContaining("- Onset-risk (rid 26, owner: alice@example.com)") },
     });
+  });
+});
+
+describe("an agent whose executions are asked for in a chat of the catalog", () => {
+  knowingTypes(csvScanType);
+
+  test("names the person's message each execution is asked in, and whoever approved it where someone was asked", async () => {
+    const state = services();
+    const conversation = keptConversation(41);
+    const model = scripted(
+      { tool: "use_computing_unit", input: { computingUnitId: 4 } },
+      "Chosen.",
+      { tool: "execute_workflow", input: { result: "op1" } },
+      "Executed.",
+      { tool: "execute_workflow", input: { result: "op1" } },
+      "Executed again."
+    );
+    const { agent } = chatAgent(model, { conversation });
+    // Bob, who has the chat open, approves whatever the agent asks.
+    agent.setAskingCallback(() => {
+      const asking = agent.getAsking();
+      if (asking) agent.decide(asking.id, 0, bob.author.uid);
+    });
+
+    await agent.sendMessage("Use my unit", "chat", alice);
+    await agent.sendMessage("Load the cohort", "chat", { ...alice, mode: "manual" });
+    await agent.sendMessage("Load it again", "chat", alice);
+
+    const placeOf = (said: string) => conversation.kept.find(each => each.message.content === said)?.seq;
+    const created = state.asked.filter(each => each.path === "/api/executions").map(each => each.body);
+    expect(created).toHaveLength(2);
+    expect(created[0]).toMatchObject({
+      askedIn: { conversation: 41, seq: placeOf("Load the cohort") },
+      approverUid: bob.author.uid,
+    });
+    // In auto mode nobody is asked, so nobody approved it.
+    expect(created[1]).toMatchObject({ askedIn: { conversation: 41, seq: placeOf("Load it again") } });
+    expect(created[1]).not.toHaveProperty("approverUid");
   });
 });
 

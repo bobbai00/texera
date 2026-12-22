@@ -32,6 +32,7 @@ import { ChangeRefused } from "../../api/room-api";
 import { TOOL_NAME_GET_OPERATOR_SCHEMA, TOOL_NAME_LIST_OPERATOR_TYPES } from "./operator-tools";
 import { createErrorResult, wordsForModel, type RichToolResult } from "./tools-utility";
 import type { ExecutionOutcome } from "./workflow-execution-tools";
+import type { Approved } from "../approvals";
 import type { WorkflowSystemMetadata } from "../util/workflow-system-metadata";
 import { planBatch, type EditArguments } from "./workflow-edit-batch";
 
@@ -52,10 +53,13 @@ export interface ToolContext {
    */
   placeOnlyNew?: boolean;
   /**
-   * Executes the workflow after a batch, for the operations it wrote. When it is set, a batch that writes operations
-   * is followed by that one execution, and answers with what it gave.
+   * Executes the workflow after a batch, for the operations it wrote, approved by whoever approved the batch. When it
+   * is set, a batch that writes operations is followed by that one execution, and answers with what it gave.
    */
-  executeWritten?: (operationIds: string[], options: { abortSignal?: AbortSignal }) => Promise<ExecutionOutcome>;
+  executeWritten?: (
+    operationIds: string[],
+    options: { abortSignal?: AbortSignal; approverUid?: number }
+  ) => Promise<ExecutionOutcome>;
   /**
    * Makes a change where the workflow is kept besides the agent's own copy of it, such as its room, where the people
    * who have it open see it at once. It is asked before what the batch wrote is executed, with the operations the
@@ -77,11 +81,12 @@ export interface ToolContext {
   externalResource?: (rid: number) => Promise<ExternalResource>;
   /**
    * Asks the person whether a checked batch may be made, where they approve what the agent changes: what is asked,
-   * and a line for each operation the batch adds, changes or deletes. Without it every checked batch is made.
+   * and a line for each operation the batch adds, changes or deletes. Without it every checked batch is made. Whoever
+   * approves a batch approves the execution that follows it, which is part of the same call.
    *
-   * @returns whether to make it
+   * @returns who approved it, or nothing where it is declined
    */
-  approve?: (question: string, details: string[]) => Promise<boolean>;
+  approve?: (question: string, details: string[]) => Promise<Approved | undefined>;
 }
 
 const writtenRead = z.object({
@@ -226,13 +231,15 @@ export function createEditWorkflowTool(workflowState: WorkflowState, context: To
       }
       const { planned } = checked;
 
+      let approved: Approved | undefined = {};
       if (context.approve) {
         const { asked, adding } = planned;
         const question =
           adding === asked.length
             ? `Add ${adding} operation${adding === 1 ? "" : "s"} to the workflow?`
             : `Make ${asked.length} change${asked.length === 1 ? "" : "s"} to the workflow?`;
-        if (!(await context.approve(question, asked))) {
+        approved = await context.approve(question, asked);
+        if (!approved) {
           return createErrorResult(
             "Nothing was changed: the person declined this batch. Ask them what they would like instead."
           );
@@ -268,7 +275,10 @@ export function createEditWorkflowTool(workflowState: WorkflowState, context: To
       let outcome: ExecutionOutcome | undefined;
       if (context.executeWritten && planned.written.length > 0) {
         try {
-          outcome = await context.executeWritten(planned.written, { abortSignal: options?.abortSignal });
+          outcome = await context.executeWritten(planned.written, {
+            abortSignal: options?.abortSignal,
+            ...(approved.by !== undefined && { approverUid: approved.by }),
+          });
         } catch (error) {
           const why = error instanceof Error ? error.message : String(error);
           outcome = { text: createErrorResult(`Execution did not finish: ${why}`) };

@@ -408,7 +408,7 @@ export class Chat {
       if (!(await this.mayWrite(key, member))) return;
       if (command.type === "mode") {
         if (command.mode === "manual" || command.mode === "auto") this.agent.setMode(command.mode);
-      } else if (!this.agent.decide(String(command.id), Number(command.option))) {
+      } else if (!this.agent.decide(String(command.id), Number(command.option), member.user.uid)) {
         this.tell(key, { type: "error", message: "The agent is not waiting for that any more." });
       }
       return;

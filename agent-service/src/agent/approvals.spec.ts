@@ -25,7 +25,7 @@ const asked = { question: "Start a new workflow?", options: APPROVE_OR_DECLINE }
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
 describe("what the agent asks before it makes or changes something", () => {
-  test("asks nothing in auto mode: the first option is taken, and no question is made", async () => {
+  test("asks nothing in auto mode: the first option is taken, by no one, and no question is made", async () => {
     const approvals = new Approvals();
     let made = 0;
 
@@ -34,12 +34,12 @@ describe("what the agent asks before it makes or changes something", () => {
       return asked;
     });
 
-    expect(picked).toBe(0);
+    expect(picked).toEqual({ option: 0 });
     expect(made).toBe(0);
     expect(approvals.asking).toBeUndefined();
   });
 
-  test("waits in manual mode for the person's pick, which names what is asked and one of its options", async () => {
+  test("waits in manual mode for a person's pick, which names what is asked and one of its options, with who picked", async () => {
     const approvals = new Approvals();
     approvals.setMode("manual");
     let told = 0;
@@ -54,8 +54,8 @@ describe("what the agent asks before it makes or changes something", () => {
     // A pick of something else, or of no option of it, is not taken.
     expect(approvals.decide("another", 0)).toBe(false);
     expect(approvals.decide(asking.id, 2)).toBe(false);
-    expect(approvals.decide(asking.id, 1)).toBe(true);
-    expect(await picked).toBe(1);
+    expect(approvals.decide(asking.id, 1, 7)).toBe(true);
+    expect(await picked).toEqual({ option: 1, by: 7 });
     expect(approvals.asking).toBeUndefined();
     expect(told).toBe(2);
     expect(approvals.decide(asking.id, 0)).toBe(false);
@@ -71,11 +71,11 @@ describe("what the agent asks before it makes or changes something", () => {
 
     expect(approvals.asking?.question).toBe("First?");
     approvals.decide(approvals.asking!.id, 0);
-    expect(await first).toBe(0);
+    expect(await first).toEqual({ option: 0 });
     await settle();
     expect(approvals.asking?.question).toBe("Second?");
     approvals.decide(approvals.asking!.id, 1);
-    expect(await second).toBe(1);
+    expect(await second).toEqual({ option: 1 });
   });
 
   test("takes the first option of what is waited for, and of what is asked next, once the mode is auto", async () => {
@@ -87,8 +87,9 @@ describe("what the agent asks before it makes or changes something", () => {
     await settle();
     approvals.setMode("auto");
 
-    expect(await waited).toBe(0);
-    expect(await next).toBe(0);
+    // No one picked it.
+    expect(await waited).toEqual({ option: 0 });
+    expect(await next).toEqual({ option: 0 });
     expect(approvals.asking).toBeUndefined();
   });
 
@@ -107,6 +108,6 @@ describe("what the agent asks before it makes or changes something", () => {
     const after = approvals.ask(asked);
     await settle();
     expect(approvals.decide(approvals.asking!.id, 0)).toBe(true);
-    expect(await after).toBe(0);
+    expect(await after).toEqual({ option: 0 });
   });
 });

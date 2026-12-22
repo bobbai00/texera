@@ -101,6 +101,7 @@ export function fromCatalog(items: Message[]): ChatMessage[] {
       message: { role, content } as ModelMessage,
       ...(sender && { sender: { uid: sender.uid, name: sender.name } }),
       sentAt: typeof meta.sentAt === "number" ? meta.sentAt : Date.parse(creationTime),
+      seq,
       step: typeof meta.step === "string" ? meta.step : `message-${seq}`,
       turn: typeof meta.turn === "string" ? meta.turn : `message-${seq}`,
       ...((references?.length || outputs) && {

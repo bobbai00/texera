@@ -154,6 +154,10 @@ describe("a kept message, as the catalog takes it", () => {
   });
 });
 
+/** Messages as the catalog keeps them: each with its place in the chat, the first of them at `from`. */
+const keptFrom = (from: number, messages: ChatMessage[]): ChatMessage[] =>
+  messages.map((message, at) => ({ ...message, seq: from + at }));
+
 describe("the catalog's message, as it is kept here", () => {
   const stored = (seq: number, message: ChatMessage, more: Partial<Message> = {}): Message => ({
     seq,
@@ -162,12 +166,12 @@ describe("the catalog's message, as it is kept here", () => {
     ...more,
   });
 
-  test("comes back as it was kept, with the sender the catalog names", () => {
+  test("comes back as it was kept, with the sender the catalog names and its place in the chat", () => {
     const items = turn.map((message, at) =>
       stored(at + 1, message, at === 0 ? { sender: { uid: 3, name: "Alice", email: "alice@example.com" } } : {})
     );
 
-    expect(fromCatalog(items)).toEqual(turn);
+    expect(fromCatalog(items)).toEqual(keptFrom(1, turn));
   });
 
   test("has the sender the catalog says, whoever the message was kept for here", () => {
@@ -208,12 +212,14 @@ describe("the catalog's message, as it is kept here", () => {
       {
         message: { role: "user", content: "Hello from a script" },
         sentAt: Date.parse("2026-11-30T10:00:00Z"),
+        seq: 7,
         step: "message-7",
         turn: "message-7",
       },
       {
         message: { role: "assistant", content: "Hello." },
         sentAt: Date.parse("2026-11-30T10:00:01Z"),
+        seq: 8,
         step: "message-8",
         turn: "message-8",
       },
@@ -266,8 +272,8 @@ describe("the catalog's message, as it is kept here", () => {
 
     const [asked, results] = fromCatalog([picked, answered]);
 
-    expect(asked).toEqual(turn[0]);
-    expect(results).toEqual(turn[2]);
+    expect(asked).toEqual({ ...turn[0], seq: 1 });
+    expect(results).toEqual({ ...turn[2], seq: 3 });
     // What the model reads of a person's message is made from it by name: the same to the letter in any order.
     expect(asRead(asked).content).toBe(asRead(turn[0]).content);
     expect(asRead(asked).content).toBe(
@@ -390,8 +396,8 @@ describe("the chat store that is the catalog", () => {
     );
 
     // What an append answers is what was added, as it is kept: the catalog says who sent a person's message.
-    expect(first).toEqual({ messages: [turn[0]], last: 1 });
-    expect(rest).toEqual({ messages: turn.slice(1), last: 5 });
+    expect(first).toEqual({ messages: keptFrom(1, [turn[0]]), last: 1 });
+    expect(rest).toEqual({ messages: keptFrom(2, turn.slice(1)), last: 5 });
     // The catalog holds each message's content as it was sent, the arguments of a call in the order the model wrote
     // them, and answers it so: what is read back is what was given, to the letter.
     const atTheCatalog = catalog.conversations.get(id)!.messages;
@@ -409,7 +415,7 @@ describe("the chat store that is the catalog", () => {
     expect(his.last).toBe(6);
     // Whoever reads them, a reader too, reads the same.
     const read = await catalogChatStore(carol).messages(id);
-    expect(read.messages).toEqual([...turn, ...his.messages]);
+    expect(read.messages).toEqual([...keptFrom(1, turn), ...his.messages]);
     expect(read.last).toBe(6);
     // The catalog was given each person's own words, and named the chat after the first.
     expect(catalog.conversations.get(id)!.messages[0].content).toBe("What data is there?");
@@ -433,10 +439,10 @@ describe("the chat store that is the catalog", () => {
     const later = await catalogChatStore(alice).messages(id, 5);
     const none = await catalogChatStore(alice).messages(id, 7);
 
-    expect(all).toEqual({ messages: many, last: 7 });
+    expect(all).toEqual({ messages: keptFrom(1, many), last: 7 });
     // Three at a time: 3, 3 and 1.
     expect(reads).toBe(3);
-    expect(later).toEqual({ messages: many.slice(5), last: 7 });
+    expect(later).toEqual({ messages: keptFrom(6, many.slice(5)), last: 7 });
     expect(none).toEqual({ messages: [], last: 7 });
     expect(await catalogChatStore(alice).messages(catalog.start(alice))).toEqual({ messages: [], last: 0 });
   });
