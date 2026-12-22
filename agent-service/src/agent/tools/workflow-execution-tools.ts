@@ -19,9 +19,10 @@
 
 // The execution of a workflow by the agent: `execute_workflow`, and the one execution that follows a batch of
 // `edit_workflow`. An execution sends the workflow as it stands in its room, up to one result or whole: up to a
-// result, it executes the operation that makes the result and every operation that one reads from. Its answer gives
-// each operation's rows and columns, and the records of the result it was for, or of the workflow's last operations.
-// The results the workflow keeps are stored, and the one an execution is for; another's rows are counted only.
+// result, it executes the operation that makes the result and every operation that one reads from. The results the
+// workflow keeps are stored, and the one an execution is for; another's rows are counted only. Of an operation, the
+// unit stores its first result alone. So an execution's answer gives each operation's rows, and the columns and
+// records of the result it was for; of a workflow executed whole, those of its last operations that it keeps.
 
 import { z } from "zod";
 import { tool } from "ai";
@@ -44,7 +45,7 @@ import {
 } from "../../types/execution";
 import { WorkflowSystemMetadata } from "../util/workflow-system-metadata";
 import { validateOperation } from "../util/operation-validation";
-import { executedOperations, isExecuted, makerOf, readersOf, readFrom, resultsOf } from "../util/workflow-graph";
+import { executedOperations, isExecuted, makerOf, readersOf, resultsOf, upstreamOf } from "../util/workflow-graph";
 import { DEFAULT_AGENT_SETTINGS } from "../../types/agent";
 import {
   executeWorkflowHttp,
@@ -108,23 +109,43 @@ function formatExecutionError(
 }
 
 /**
- * What an execution is asked for after a batch wrote some operations: up to the result of the batch's last
+ * What an execution is asked for after a batch wrote some operations: up to the first result of the batch's last
  * operation. That is the last written of the operations an execution can go up to, those it executes that make a
- * result, that no other of them reads. None where the batch wrote no such operation.
+ * result, that no other of them reads from, directly or through others. None where the batch wrote no such operation.
  */
 export function requestAfterEdit(content: WorkflowContent, written: string[]): ExecutionRequest | undefined {
   const reachable = written.filter(operationId => {
     const operation = content.operations.find(each => each.id === operationId);
     return operation !== undefined && isExecuted(operation) && resultsOf(content, operationId).length > 0;
   });
-  // Only an operation the execution can go up to makes another one not the last: a disabled one reads nothing then.
-  const readByBatch = new Set(reachable.flatMap(operationId => readFrom(content, operationId)));
+  // Only an operation the execution can go up to makes another one not the last, and only through operations it
+  // executes: a disabled one reads nothing then.
+  const readByBatch = new Set(
+    reachable.flatMap(operationId =>
+      [...upstreamOf(content, operationId, isExecuted)].filter(upstream => upstream !== operationId)
+    )
+  );
   const chosen = reachable.filter(operationId => !readByBatch.has(operationId)).at(-1);
   if (chosen === undefined) return undefined;
   const target = resultsOf(content, chosen)[0].id;
   const reached = new Set(executedOperations(content, target));
   const leftOut = written.filter(operationId => !reached.has(operationId));
   return { target, ...(leftOut.length > 0 && { leftOut }) };
+}
+
+/**
+ * Why the records an execution shows are not of the result it was for, where that is not its operation's first: the
+ * unit stores an operation's first result alone. Nothing where it is, and for a workflow executed whole.
+ */
+function otherResultNote(content: WorkflowContent, target: string | undefined): string | undefined {
+  if (target === undefined) return undefined;
+  const maker = makerOf(content, target)!;
+  const first = resultsOf(content, maker).at(0);
+  if (!first || first.id === target) return undefined;
+  return (
+    `${target} is not the first result of ${maker}, and an execution gives the records of an operation's first ` +
+    `result alone: the records below are of ${first.id}.`
+  );
 }
 
 /** An operation as an execution's answer names it: by its id, with its name. */
@@ -134,9 +155,9 @@ function labelOf(content: WorkflowContent, operationId: string): string {
 }
 
 /**
- * Executes the workflow for what a request names, and words what the execution gave: the rows and columns of each
- * operation it executed, and the records of the result it was for, or of the last operations of a workflow executed
- * whole; or why it was not executed, or how it failed.
+ * Executes the workflow for what a request names, and words what the execution gave: the rows of each operation it
+ * executed, and the columns and records of the result it was for, or of the last operations of a workflow executed
+ * whole that it keeps; or why it was not executed, or how it failed.
  *
  * @param options.onResult told what each operation the execution was for gave, or the failure it has no result for
  */
@@ -168,7 +189,8 @@ export async function executeAndFormat(
         ),
       };
     }
-    // The records shown: of the result asked for, or of the operations whose results no operation executed reads.
+    // The records shown: of the operation that makes the result asked for, or of the operations whose results no
+    // operation executed reads. Only a stored result has records: one the execution was for, or that is kept.
     const shown =
       target === undefined
         ? asked.filter(operationId => !readersOf(workflow, operationId).some(reader => asked.includes(reader)))
@@ -267,10 +289,12 @@ export async function executeAndFormat(
       target === undefined
         ? `the whole workflow, ${asked.length} operation${asked.length === 1 ? "" : "s"}`
         : `${asked.length} operation${asked.length === 1 ? "" : "s"}, up to ${target}`;
+    const note = otherResultNote(workflow, target);
     const text = [
       `Executed ${executed}:`,
       ...asked.map(operationId => formatOperatorShape(labelOf(workflow, operationId), result.operators[operationId])),
       ...leftOut,
+      ...(note ? ["", note] : []),
       ...shown.flatMap(operationId => {
         const records = formatOperatorRecords(result.operators[operationId], charLimit);
         return records ? ["", `Records of ${operationId}:`, records] : [];
@@ -313,9 +337,10 @@ export function createExecuteWorkflowTool(
   return tool({
     description:
       "Execute the workflow as it is, without changing it: the whole workflow, or up to one result, with every " +
-      "operation it is made from. The answer gives the rows and columns of each operation it executed, and the " +
-      "records of the result you named, or of the workflow's last operations; or the error. Use it to execute what " +
-      "a change of yours did not: a batch you wrote is executed by the call that wrote it.",
+      "operation it is made from. The answer gives the rows of each operation it executed, and the columns and " +
+      "records of the result you named; a result that is neither named nor kept is only counted, and an execution " +
+      "gives the records of an operation's first result alone. Or the error. Use it to execute what a change of " +
+      "yours did not: a batch you wrote is executed by the call that wrote it.",
     inputSchema: z.object({
       result: z
         .string()

@@ -41,7 +41,7 @@ Records of Filter-operator-5c1e…:
 ```
 
 - There is a line for each operation the execution executed, with the rows and the columns of its result. Compare the lines to see where rows were lost or a column went missing. An operation whose result the workflow does not keep is only counted: its line says `not kept`, and its columns and records are not at hand.
-- The records follow for the result the execution was for, or for the last operations of a workflow executed whole. `get_operator_result` gives the latest result of any operation the execution kept.
+- The records follow for the result the execution was for, or for the last operations of a workflow executed whole whose results it keeps. An execution gives the records of an operation's first result alone: for another result of an operation that makes several, the answer says so, and the records are of its first. `get_operator_result` gives the latest result of any operation the execution kept.
 - The records are a sample, within a size limit: rows from the table's start and from its end. The first column is each row's position in the table. Where the positions jump, rows were left out, and a row of `...` may mark the place.
 - A missing value reads `NaN`. A chart's content reads `<skipped: visualization content>`: the person sees the chart on the workflow's page.
 - Lines that start with `WARNING:` are what the operation warned of.

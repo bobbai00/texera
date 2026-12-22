@@ -221,6 +221,11 @@ describe("requestAfterEdit", () => {
     expect(requestAfterEdit(sales(), ["count", "keep"])).toEqual({ target: "count:output-0" });
   });
 
+  test("finds the batch's last through operations it did not write: one that another of them reads from at all", () => {
+    // chart reads count, which reads keep: chart is the batch's last, though keep was written after it.
+    expect(requestAfterEdit(sales(), ["chart", "keep"])).toEqual({ target: "chart:output-0" });
+  });
+
   test("says which written operations an execution up to that result does not reach", () => {
     // Neither reads the other: other was written last, and the execution up to its result does not reach keep.
     expect(requestAfterEdit(sales(), ["keep", "other"])).toEqual({ target: "other:output-0", leftOut: ["keep"] });
@@ -539,6 +544,27 @@ describe("executeAndFormat - the answer", () => {
         "Records of count:\n\tregion\ttotal\n0\tN\t30",
       executionId: 345,
     });
+  });
+
+  test("says that the records are of an operation's first result where the execution was for another of its results", async () => {
+    const content = workflowOf({
+      operations: [
+        operation("scan", "TestScan", { name: "Load sales" }),
+        operation("split", "TestSplit", { name: "Split by year" }),
+      ],
+      reads: [read("scan:output-0", "split")],
+    });
+    // The unit stores the first result of the operation that makes the result an execution is for.
+    unitAnswers(unitAnswer({ scan: counted(1200), split: stored(700, { region: "N", sales: 3 }) }));
+
+    expect(await executeUpTo(stateOf(content), "split:output-1")).toBe(
+      "Executed 2 operations, up to split:output-1:\n" +
+        "- scan (Load sales): 1200 rows, not kept\n" +
+        "- split (Split by year): 700 rows, 2 columns (region, sales)\n\n" +
+        "split:output-1 is not the first result of split, and an execution gives the records of an operation's " +
+        "first result alone: the records below are of split:output-0.\n\n" +
+        "Records of split:\n\tregion\tsales\n0\tN\t3"
+    );
   });
 
   test("gives the columns of a result the workflow keeps, and the records of the result it was for alone", async () => {
