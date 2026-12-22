@@ -299,13 +299,13 @@ object WorkflowGraph {
 
   /**
     * What port `port` of operation `node` is, if the operation has it: a setting that takes a
-    * version, a parameter of its own that takes one, the code it holds, or one of its inputs. Any
-    * other setting or parameter, or the code of an operation that holds none, is no port, as
-    * nothing can be read into it.
+    * version, a parameter of its own that takes one, the code it was made from, which any operation
+    * may say, or one of its inputs. Any other setting or parameter is no port, as nothing can be
+    * read into it.
     */
   def kindOfPort(node: OperationNode, port: String): Option[PortKind] =
     Option(port).flatMap {
-      case Code => Option.when(holdsCode(node))(CodePort)
+      case Code => Some(CodePort)
       case setting if setting.startsWith(SettingPrefix) =>
         Option.when(VersionSettings.contains(setting.stripPrefix(SettingPrefix)))(SettingPort)
       case parameter if parameter.startsWith(ParameterPrefix) =>
@@ -334,11 +334,6 @@ object WorkflowGraph {
   // The names of the parameters of `node` that take a version.
   private def versionParametersOf(node: OperationNode): Seq[String] =
     parametersOf(settingsOf(node)).filter(takesVersion).map(nameOf)
-
-  // Whether `node` holds code, as a user-defined function does, in its setting `code`
-  // (frontend-react/src/lib/workflow/code.ts, codeProperty).
-  private def holdsCode(node: OperationNode): Boolean =
-    Option(settingsOf(node).get(Code)).exists(_.isTextual)
 
   private def settingsOf(node: OperationNode): JsonNode =
     objectMapper.valueToTree[JsonNode](node.getSettings)

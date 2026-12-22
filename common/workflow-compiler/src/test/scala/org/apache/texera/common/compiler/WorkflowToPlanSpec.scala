@@ -245,21 +245,23 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
       List("hello", "/dataset/alice@example.org/NHANES/v1")
   }
 
-  it should "put nothing in the plan for the code an operation was made from" in {
+  it should "put nothing in the plan for the code an operation was made from, of any type" in {
     val repository =
       new ExternalResourceNode("brainglobe", 7, "brainglobe-utils", "4f2a9c1", origin)
-    val code = read("brainglobe", "udf", "code")._file("analysis.py").symbol("count_points")
-    def withUdf(reads: Seq[Read], external: Seq[ExternalResourceNode]): WorkflowContent =
+    val code = read("brainglobe", "search", "code")._file("analysis.py").symbol("count_points")
+    val withCode = WorkflowToPlan.make(
       WorkflowOf(
-        Seq(scan(), udfWith()),
-        Seq(scanned(), read("scan:output-0", "udf")) ++ reads,
-        Seq(onDisk),
-        external
-      )
+        chain().getOperations.asScala.toSeq,
+        chain().getReads.asScala.toSeq :+ code,
+        chain().getVersions.asScala.toSeq,
+        Seq(repository)
+      ),
+      paths
+    )
 
-    objectMapper.writeValueAsString(
-      WorkflowToPlan.make(withUdf(Seq(code), Seq(repository)), paths)
-    ) shouldBe objectMapper.writeValueAsString(WorkflowToPlan.make(withUdf(Nil, Nil), paths))
+    objectMapper.writeValueAsString(withCode) shouldBe objectMapper.writeValueAsString(
+      WorkflowToPlan.make(chain(), paths)
+    )
   }
 
   it should "leave out a disabled operation and the links to and from it" in {
@@ -388,8 +390,6 @@ class WorkflowToPlanSpec extends AnyFlatSpec with Matchers {
         "parameter reads a version as a whole, not a file of it."),
       WorkflowOf(Seq(udfWith()), Seq(read("v", "udf", "code")), Seq(nhanesV1)) ->
         "Read v->udf:code reads v into code of operation udf: code is read from an external resource.",
-      withReads(read("repo", "search", "code")) ->
-        "Read repo->search:code reads repo into code of operation search, which has no such port.",
       WorkflowOf(
         Seq(udfWith()),
         Seq(
