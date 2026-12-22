@@ -76,33 +76,27 @@ object WorkflowVersionResource {
     * Records that the workflow's content is now `content`, with the lineage of a new version, what
     * the content names ([[WorkflowLineage.record]]), in one transaction. A workflow without a
     * version gets its first. After that, a save is a new version only where it differs from the
-    * newest one beyond the places of its nodes ([[WorkflowContents.differBeyondPlaces]]); a save
-    * that only moves nodes is written into the newest version instead, so the newest version is
-    * always the content as it is saved, and what it names stays as it was.
+    * newest one beyond the places of its nodes ([[WorkflowContents.differBeyondPlaces]]). A save
+    * that only moves nodes writes no version: a version is never changed once it is written,
+    * because an execution's record names the version that ran (design/workflow-graph.md, "The
+    * Record Of What Ran"). The workflow's own content keeps the places as they were last saved.
     */
   def insertVersion(ctx: DSLContext, wid: Integer, content: String): Unit = {
     val current = objectMapper.readTree(content)
     SqlServer.withTransaction(ctx) { tx =>
-      newestOf(tx, wid) match {
-        case Some(newest)
-            if !WorkflowContents.differBeyondPlaces(
-              objectMapper.readTree(newest.getContent),
-              current
-            ) =>
-          if (newest.getContent != content)
-            tx.update(WORKFLOW_VERSION)
-              .set(WORKFLOW_VERSION.CONTENT, content)
-              .where(WORKFLOW_VERSION.VID.eq(newest.getVid))
-              .execute()
-        case _ =>
-          val version = insertNewVersion(tx, wid, content)
-          WorkflowLineage.record(tx, version.getVid, current)
+      val sameBeyondPlaces = newestOf(tx, wid).exists(newest =>
+        !WorkflowContents.differBeyondPlaces(objectMapper.readTree(newest.getContent), current)
+      )
+      if (!sameBeyondPlaces) {
+        val version = insertNewVersion(tx, wid, content)
+        WorkflowLineage.record(tx, version.getVid, current)
       }
     }
   }
 
   /**
-    * The newest version of workflow `wid`, which holds its content as it is saved.
+    * The newest version of workflow `wid`: its content as it was last saved beyond the places of
+    * its nodes.
     *
     * @throws NotFoundException if the workflow has no version: every workflow gets its first as
     *                           it is made ([[Workflows.create]])

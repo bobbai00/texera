@@ -183,20 +183,20 @@ class WorkflowVersionResourceSpec
       List((1, contentOf("Scan")), (2, contentOf("Scan penguins")))
   }
 
-  it should "write a save that only moves nodes into the newest version, and make no new one" in {
+  it should "leave every version as it was written when a save only moves nodes" in {
     val first = seedVersion(contentOf("Scan"), minutesAgo = 2)
     val newest = seedVersion(contentOf("Scan penguins"), minutesAgo = 1)
 
     save(contentOf("Scan penguins", x = 300))
 
+    // An execution's record names the version that ran, so no version changes once written.
     versions().map(version => (version.getVid, version.getContent)) shouldBe List(
       (first.getVid, contentOf("Scan")),
-      (newest.getVid, contentOf("Scan penguins", x = 300))
+      (newest.getVid, contentOf("Scan penguins"))
     )
-    // It is the same version, of the time it was made.
     versions().last.getCreationTime shouldBe newest.getCreationTime
-    // A save of what the newest version holds changes nothing.
-    save(contentOf("Scan penguins", x = 300))
+    // A save of what the newest version holds makes no version either.
+    save(contentOf("Scan penguins"))
     versions() should have size 2
   }
 
