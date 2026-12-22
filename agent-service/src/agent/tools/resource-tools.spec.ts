@@ -80,6 +80,7 @@ function fileService() {
           { name: "contract.json", type: "file", size: 20 },
         ],
       }),
+    "/api/model/1/version/11/rootFileNodes": () => json({ fileNodes: [{ name: "README.md", type: "file", size: 23 }] }),
     "/api/dataset/list": () => json([]),
   };
   /** What was asked: a path, and for a file the path the File Service names it by. */
@@ -239,6 +240,30 @@ describe("describe_resource", () => {
     expect(opened).toEqual([1]);
   });
 
+  test("gives the files of the version it is asked for, and what that version's README says", async () => {
+    fileService();
+
+    const result = (await run(TOOL_NAME_DESCRIBE_RESOURCE, {
+      kind: "model",
+      name: "Onset-risk",
+      vno: 1,
+    })) as RichToolResult;
+
+    expect(result.text).toContain(`Versions, newest first: vno 2 "${NEWEST}", vno 1 "${FIRST}"`);
+    expect(result.text).toContain(
+      `Files of vno 1 "${FIRST}":\n- README.md (23 bytes)\n\nREADME.md:\n# Onset risk\nFirst fit.`
+    );
+    expect(result.text).not.toContain("model.joblib");
+  });
+
+  test("refuses a version the resource does not have, naming those it has", async () => {
+    fileService();
+
+    expect(await run(TOOL_NAME_DESCRIBE_RESOURCE, { kind: "model", name: "Onset-risk", vno: 7 })).toBe(
+      `[ERROR] Onset-risk has no version 7. Its versions are: vno 2 "${NEWEST}", vno 1 "${FIRST}".`
+    );
+  });
+
   test("describes one without a version by what is known of it", async () => {
     fileService();
 
@@ -269,9 +294,15 @@ describe("read_file", () => {
     const result = await run(TOOL_NAME_READ_FILE, { kind: "model", rid: 1, vno: 2, file: "README.md" });
 
     expect(result).toBe("README.md (29 bytes):\n# Onset risk\nFor adult women.");
-    // The File Service is asked for the file by the path it names it by, made from the version the vno names.
+    // The File Service is asked for the model and its versions once, and for the file by the path it names it by,
+    // made from the version the vno names.
     const file = pathOf(NEWEST, "README.md");
-    expect(asked.slice(-2)).toEqual([`/api/model/presign-download ${file}`, `/api/model/download ${file}`]);
+    expect(asked).toEqual([
+      "/api/model/1",
+      "/api/model/1/version/list",
+      `/api/model/presign-download ${file}`,
+      `/api/model/download ${file}`,
+    ]);
     // The model the file is of was opened.
     expect(opened).toEqual([1]);
   });
@@ -302,9 +333,10 @@ describe("read_file", () => {
     expect(await run(TOOL_NAME_READ_FILE, { kind: "model", rid: 2, vno: 1, file: "README.md" })).toBe(
       "[ERROR] Readmission-risk has no version 1. Its versions are: none."
     );
-    // The file is named as the agent named it, and the path the File Service was asked by is not given.
+    // The file is named as the agent named it, and neither the path the File Service was asked by nor its answer,
+    // which names that path, is given.
     expect(await run(TOOL_NAME_READ_FILE, { kind: "model", rid: 1, vno: 1, file: "contract.json" })).toBe(
-      `[ERROR] Reading contract.json of Onset-risk "${FIRST}" failed (404): File not found`
+      `[ERROR] Reading contract.json of Onset-risk "${FIRST}" failed (404): the version has no such file`
     );
   });
 

@@ -29,7 +29,7 @@ The person keeps data in datasets and trained models in models. Each has version
 ## Finding and reading
 
 1. `list_resources` with `kind` `dataset` or `model` lists them, each with its rid, its description, its newest version's vno and its link. Add `query` with words from the question, such as `diabetes risk`, to narrow a long list. A search that finds nothing lists all there are.
-2. `describe_resource` describes one: its versions, each with its vno, the files of its newest version with their sizes, and what its `README.md` and, for a model, its `contract.json` say.
+2. `describe_resource` describes one: its versions, each with its vno, the files of its newest version with their sizes, and what its `README.md` and, for a model, its `contract.json` say. Give it a `vno` to see the files of another version.
 3. `read_file` reads the start of a file, by the resource's rid, the version's vno and the file's name in the version. A file that is not text, such as a saved model, is only said to be so.
 
 Never guess a rid, a vno or a file's name: take each from what these tools return.

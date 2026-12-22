@@ -33,6 +33,7 @@ import {
   listVersions,
   readFileStart,
   type ResourceKind,
+  type ResourceVersion,
 } from "../../api/resource-api";
 import { resourceLink, type ResourceReference } from "../../types/chat";
 import { createErrorResult, wordsForModel, type RichToolResult } from "./tools-utility";
@@ -75,6 +76,11 @@ function line(resource: ResourceReference): string {
       : "\n  no version yet") +
     `\n  link: ${resourceLink(resource.kind, resource.id)}`
   );
+}
+
+/** A resource's versions, each by its vno and its name, as the tools list them. */
+function versionsText(versions: ResourceVersion[]): string {
+  return versions.map(version => `vno ${version.vno} "${version.name}"`).join(", ") || "none";
 }
 
 function sizeText(bytes: number | undefined): string {
@@ -151,42 +157,53 @@ export function createResourceTools(context: ResourceToolContext) {
 
     [TOOL_NAME_DESCRIBE_RESOURCE]: tool({
       description:
-        "Describe one dataset or model: its rid, its versions each with its vno, the files of its newest version " +
-        "with their sizes, and what its README.md and, for a model, its contract.json say. A model's contract names " +
-        "the columns it reads and the columns it adds. Use it before reading a dataset's file or applying a model.",
+        "Describe one dataset or model: its rid, its versions each with its vno, the files of its newest version, " +
+        "or of the version you name, with their sizes, and what that version's README.md and, for a model, its " +
+        "contract.json say. A model's contract names the columns it reads and the columns it adds. Use it before " +
+        "reading a dataset's file or applying a model.",
       inputSchema: z.object({
         kind: kindSchema,
         name: z.string().describe(`The name of the dataset or the model, as ${TOOL_NAME_LIST_RESOURCES} gives it`),
         ownerEmail: z.string().optional().describe("Its owner's email, when several owners have one of that name"),
+        vno: z
+          .number()
+          .int()
+          .optional()
+          .describe("The vno of the version whose files to list. Leave it out for the newest version."),
       }),
       toModelOutput: wordsForModel,
       execute: async ({
         kind,
         name,
         ownerEmail,
+        vno,
       }: {
         kind: ResourceKind;
         name: string;
         ownerEmail?: string;
+        vno?: number;
       }): Promise<RichToolResult | string> => {
         try {
           const token = tokenOr();
           const resource = await find(token, kind, name, ownerEmail);
           await context.onRead?.(resource.id);
           const versions = await listVersions(token, kind, resource.id);
-          const newest = versions.at(0);
+          const described = vno === undefined ? versions.at(0) : versions.find(each => each.vno === vno);
+          if (vno !== undefined && !described) {
+            return createErrorResult(
+              `${resource.name} has no version ${vno}. Its versions are: ${versionsText(versions)}.`
+            );
+          }
           const lines = [line(resource)];
-          if (!newest) return { text: lines.join("\n"), resources: [resource] };
-          lines.push(
-            `Versions, newest first: ${versions.map(version => `vno ${version.vno} "${version.name}"`).join(", ")}`
-          );
-          const files = await listFiles(token, kind, resource.id, newest.id);
-          lines.push(`Files of vno ${newest.vno} "${newest.name}":`);
+          if (!described) return { text: lines.join("\n"), resources: [resource] };
+          lines.push(`Versions, newest first: ${versionsText(versions)}`);
+          const files = await listFiles(token, kind, resource.id, described.id);
+          lines.push(`Files of vno ${described.vno} "${described.name}":`);
           lines.push(...files.slice(0, describedFiles).map(file => `- ${file.path}${sizeText(file.size)}`));
           if (files.length > describedFiles) lines.push(`- … and ${files.length - describedFiles} more`);
           for (const said of ["README.md", "contract.json"]) {
             if (!files.some(file => file.path === said)) continue;
-            const start = await readFileStart(token, resource, newest.name, said, describedBytes);
+            const start = await readFileStart(token, resource, described.name, said, describedBytes);
             lines.push("", `${said}:`, start.text.trimEnd() + (start.truncated ? "\n…" : ""));
           }
           return { text: lines.join("\n"), resources: [resource] };
@@ -229,13 +246,12 @@ export function createResourceTools(context: ResourceToolContext) {
       }): Promise<string> => {
         try {
           const token = tokenOr();
-          const resource = await getResource(token, kind, rid);
+          const { resource, versions } = await getResource(token, kind, rid);
           await context.onRead?.(resource.id);
-          const versions = await listVersions(token, kind, rid);
           const version = versions.find(each => each.vno === vno);
           if (!version) {
             return createErrorResult(
-              `${resource.name} has no version ${vno}. Its versions are: ${versions.map(each => `vno ${each.vno} "${each.name}"`).join(", ") || "none"}.`
+              `${resource.name} has no version ${vno}. Its versions are: ${versionsText(versions)}.`
             );
           }
           const named = file.replace(/^\/+/, "");

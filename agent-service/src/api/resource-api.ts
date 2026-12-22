@@ -123,12 +123,21 @@ function versionPath(kind: ResourceKind, ownerEmail: string, name: string, versi
   return `/${kind}/${ownerEmail}/${name}/${version}`;
 }
 
-/** A dataset or a model as the File Service answers with one, with its newest version. */
-async function referenceOf(token: string, kind: ResourceKind, answer: ListedAnswer): Promise<ResourceReference> {
+/** The id of a dataset or a model the File Service answered with. */
+function idOf(kind: ResourceKind, answer: ListedAnswer): number {
+  return (kind === "dataset" ? answer.dataset?.did : answer.model?.mid)!;
+}
+
+/** The versions of a dataset or a model, newest first: none for one that nothing was put into yet. */
+async function versionsOf(token: string, kind: ResourceKind, id: number): Promise<ResourceVersion[]> {
+  return listVersions(token, kind, id).catch(() => []);
+}
+
+/** A dataset or a model as the File Service answers with one, with the newest of its versions. */
+function referenceOf(kind: ResourceKind, answer: ListedAnswer, versions: ResourceVersion[]): ResourceReference {
   const resource = (kind === "dataset" ? answer.dataset : answer.model)!;
-  const id = (kind === "dataset" ? resource.did : resource.mid)!;
-  // A dataset or a model nothing was put into yet has no version to name.
-  const newest = (await listVersions(token, kind, id).catch(() => [])).at(0);
+  const id = idOf(kind, answer);
+  const newest = versions.at(0);
   return {
     kind,
     id,
@@ -144,12 +153,20 @@ async function referenceOf(token: string, kind: ResourceKind, answer: ListedAnsw
 /** The user's datasets or models, their own and those shared with them, each with its newest version. */
 export async function listResources(token: string, kind: ResourceKind): Promise<ResourceReference[]> {
   const listed = await ask<ListedAnswer[]>(token, `/${kind}/list`);
-  return Promise.all(listed.map(answer => referenceOf(token, kind, answer)));
+  return Promise.all(
+    listed.map(async answer => referenceOf(kind, answer, await versionsOf(token, kind, idOf(kind, answer))))
+  );
 }
 
-/** One dataset or model by its id, as the user may read it, with its newest version. */
-export async function getResource(token: string, kind: ResourceKind, id: number): Promise<ResourceReference> {
-  return referenceOf(token, kind, await ask<ListedAnswer>(token, `/${kind}/${id}`));
+/** One dataset or model by its id, as the user may read it, with its versions, newest first. */
+export async function getResource(
+  token: string,
+  kind: ResourceKind,
+  id: number
+): Promise<{ resource: ResourceReference; versions: ResourceVersion[] }> {
+  const answer = await ask<ListedAnswer>(token, `/${kind}/${id}`);
+  const versions = await versionsOf(token, kind, id);
+  return { resource: referenceOf(kind, answer, versions), versions };
 }
 
 /** The versions of a dataset or of a model, newest first. */
@@ -200,6 +217,16 @@ export interface FileStart {
 }
 
 /**
+ * Why the File Service gave no file, in words of the agent's own. What the service answers names the file by the path
+ * it was asked with, which holds the email of the resource's owner and which the agent is not to write anywhere.
+ */
+function whyUnread(status: number): string {
+  if (status === 401 || status === 403) return "you may not read it";
+  if (status === 404) return "the version has no such file";
+  return "the File Service did not give it";
+}
+
+/**
  * Reads the start of a file of a version, at most `maxBytes` of it. The File Service is asked for a link to the
  * file with the user's token, and gives one to whoever may read the dataset or the model. The link carries a token
  * of its own, which reads the bytes: it is relative to the service's origin, so it is followed at the gateway.
@@ -207,8 +234,8 @@ export interface FileStart {
  * @param resource the dataset or the model, as listResources or getResource gives it
  * @param version the version's name
  * @param file the file's path in the version, such as "islands/biscoe.csv"
- * @throws ServiceError naming the file by the resource, the version and the file, and never by the path the File
- *   Service is asked with: what the agent is told holds no path for it to write into a workflow
+ * @throws ServiceError naming the file by the resource, the version and the file, with why in words of its own: never
+ *   by the path the File Service is asked with, nor in the service's words, which name that path
  */
 export async function readFileStart(
   token: string,
@@ -228,14 +255,14 @@ export async function readFileStart(
       headers: { Authorization: `Bearer ${token}` },
     }
   );
-  if (!linked.ok) throw new ServiceError(linked.status, reading, await linked.text().catch(() => ""));
+  if (!linked.ok) throw new ServiceError(linked.status, reading, whyUnread(linked.status));
   const { presignedUrl } = (await linked.json()) as { presignedUrl: string };
   const response = await fetch(new URL(presignedUrl, env.TEXERA_GATEWAY_ENDPOINT), {
     headers: { Range: `bytes=0-${maxBytes - 1}` },
   });
   // An empty file has no first byte for a range to name, which the service answers as a range it cannot satisfy.
   if (response.status === 416) return { text: "", size: 0, truncated: false, binary: false };
-  if (!response.ok) throw new ServiceError(response.status, reading, await response.text().catch(() => ""));
+  if (!response.ok) throw new ServiceError(response.status, reading, whyUnread(response.status));
   const bytes = new Uint8Array(await response.arrayBuffer());
   // "bytes 0-199/739" names the whole size; an answer without a range is the whole file.
   const whole = Number(/\/(\d+)$/.exec(response.headers.get("content-range") ?? "")?.[1]);

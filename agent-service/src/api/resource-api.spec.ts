@@ -108,22 +108,34 @@ describe("listResources", () => {
 });
 
 describe("getResource", () => {
-  test("gives one dataset by its rid, as the user may read it, with its newest version", async () => {
+  test("gives one dataset by its rid, as the user may read it, with its versions, newest first", async () => {
     const asked = backend({
       "/api/dataset/5": () =>
         json({ dataset: { did: 5, name: "Penguins", description: "Three islands" }, ownerEmail: "alice@example.com" }),
-      "/api/dataset/5/version/list": () => json([{ dvid: 8, vno: 1, name: "v1", creationTime: 1 }]),
+      "/api/dataset/5/version/list": () =>
+        json([
+          { dvid: 8, vno: 1, name: "v1", creationTime: 1 },
+          { dvid: 9, vno: 2, name: "v2", creationTime: 2 },
+        ]),
     });
 
     expect(await getResource(TOKEN, "dataset", 5)).toEqual({
-      kind: "dataset",
-      id: 5,
-      name: "Penguins",
-      ownerEmail: "alice@example.com",
-      description: "Three islands",
-      version: "v1",
-      vno: 1,
+      resource: {
+        kind: "dataset",
+        id: 5,
+        name: "Penguins",
+        ownerEmail: "alice@example.com",
+        description: "Three islands",
+        version: "v2",
+        vno: 2,
+      },
+      versions: [
+        { id: 9, vno: 2, name: "v2", createdAt: 2 },
+        { id: 8, vno: 1, name: "v1", createdAt: 1 },
+      ],
     });
+    // The versions are asked for once, for the newest and for the list alike.
+    expect(asked.map(each => each.path)).toEqual(["/api/dataset/5", "/api/dataset/5/version/list"]);
     expect(asked[0].init.headers).toMatchObject({ Authorization: `Bearer ${TOKEN}` });
   });
 
@@ -321,23 +333,39 @@ describe("readFileStart", () => {
     // The file is named by the dataset, the version and the file, as whoever asked named it: the agent is told no
     // path, which it could write into a workflow.
     expect((failure as ServiceError).message).toBe(
-      'Reading secret.csv of Payroll "v1" failed (403): {"code":403,"message":"You do not have access to this dataset."}'
+      'Reading secret.csv of Payroll "v1" failed (403): you may not read it'
     );
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
-  test("fails when the link no longer reads the file, as when its version was deleted meanwhile", async () => {
-    fileService(() => new Response('{"code":404,"message":"The file is no longer there."}', { status: 404 }));
+  test("fails for a file the version does not have, in words that name no path, though the service's name one", async () => {
+    // As the File Service answers it (ResourceUploadService): by the path it was asked with, the owner's email in it.
+    const spy = spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(`{"code":404,"message":"File '${biscoe}' not found"}`, { status: 404 })
+    );
 
     const failure = await readFileStart(TOKEN, penguins, "v2 - by island", "by island/biscoe.csv", 100).catch(
       error => error
     );
 
     expect((failure as ServiceError).message).toBe(
-      'Reading by island/biscoe.csv of Penguins "v2 - by island" failed (404): ' +
-        '{"code":404,"message":"The file is no longer there."}'
+      'Reading by island/biscoe.csv of Penguins "v2 - by island" failed (404): the version has no such file'
     );
-    expect((failure as ServiceError).message).not.toContain(biscoe);
+    expect((failure as ServiceError).message).not.toContain(penguins.ownerEmail);
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  test("fails when the link no longer reads the file, as when its version was deleted meanwhile", async () => {
+    fileService(() => new Response(`{"code":404,"message":"File '${biscoe}' not found"}`, { status: 404 }));
+
+    const failure = await readFileStart(TOKEN, penguins, "v2 - by island", "by island/biscoe.csv", 100).catch(
+      error => error
+    );
+
+    expect((failure as ServiceError).message).toBe(
+      'Reading by island/biscoe.csv of Penguins "v2 - by island" failed (404): the version has no such file'
+    );
+    expect((failure as ServiceError).message).not.toContain(penguins.ownerEmail);
   });
 });
 
