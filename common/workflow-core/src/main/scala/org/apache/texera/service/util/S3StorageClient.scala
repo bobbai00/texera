@@ -30,7 +30,7 @@ import software.amazon.awssdk.core.sync.RequestBody
 
 import java.io.{ByteArrayInputStream, InputStream}
 import java.net.URI
-import java.time.Duration
+import java.time.{Duration, Instant}
 import scala.jdk.CollectionConverters._
 
 /**
@@ -133,9 +133,30 @@ object S3StorageClient {
   def deleteDirectory(bucketName: String, directoryPrefix: String): Unit = {
     require(directoryPrefix.nonEmpty, "directoryPrefix must not be empty")
     val prefix = if (directoryPrefix.endsWith("/")) directoryPrefix else directoryPrefix + "/"
+    deleteListed(ListObjectsV2Request.builder().bucket(bucketName).prefix(prefix).build())
+  }
 
-    val listRequest = ListObjectsV2Request.builder().bucket(bucketName).prefix(prefix).build()
+  /**
+    * Deletes the objects in a directory that were written before `olderThan`, and none of those in
+    * the directories below it.
+    *
+    * @param directoryPrefix The directory's key prefix, which ends with `/`.
+    */
+  def deleteObjectsIn(bucketName: String, directoryPrefix: String, olderThan: Instant): Unit =
+    deleteListed(
+      ListObjectsV2Request
+        .builder()
+        .bucket(bucketName)
+        .prefix(directoryPrefix)
+        .delimiter("/")
+        .build(),
+      _.lastModified().isBefore(olderThan)
+    )
 
+  private def deleteListed(
+      listRequest: ListObjectsV2Request,
+      selected: S3Object => Boolean = _ => true
+  ): Unit = {
     // Delete in batches capped at the per-request key limit. Attempt every batch before raising,
     // so one undeletable key can't strand the rest; `quiet(true)` keeps each response to just the
     // failures.
@@ -144,6 +165,7 @@ object S3StorageClient {
       .contents()
       .asScala
       .iterator
+      .filter(selected)
       .map(obj => ObjectIdentifier.builder().key(obj.key()).build())
       .grouped(MAX_KEYS_PER_DELETE_REQUEST)
       .flatMap { batch =>
@@ -151,7 +173,7 @@ object S3StorageClient {
           .deleteObjects(
             DeleteObjectsRequest
               .builder()
-              .bucket(bucketName)
+              .bucket(listRequest.bucket())
               .delete(Delete.builder().objects(batch.asJava).quiet(true).build())
               .build()
           )
@@ -160,7 +182,7 @@ object S3StorageClient {
       }
       .toList
 
-    throwOnDeleteErrors(prefix, errors)
+    throwOnDeleteErrors(listRequest.prefix(), errors)
   }
 
   /** Raise if any object failed to delete, listing up to `MAX_LISTED_DELETE_ERRORS` keys. */

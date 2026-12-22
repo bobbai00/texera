@@ -66,8 +66,9 @@ import java.util.concurrent.CyclicBarrier
 import java.util.{Collections, Date, Locale, Optional}
 import scala.concurrent.duration._
 import scala.concurrent.{Await, ExecutionContext, Future}
+import scala.io.Source
 import scala.jdk.CollectionConverters._
-import scala.util.Random
+import scala.util.{Random, Using}
 
 object StressMultipart extends Tag("org.apache.texera.stress.multipart")
 
@@ -3809,11 +3810,11 @@ class DatasetResourceSpec
     )
 
     response.getStatus shouldEqual 200
-    // The address is a physical object URL, so assert it belongs to this dataset and
-    // is actually signed — never on the mock's port or on the logical file name.
+    // Where a storage keeps the file's bytes is its own affair, so assert that the address is
+    // actually signed and serves this file — never on its port or path.
     val presigned = entityAsScalaMap(response)("presignedUrl").toString
-    presigned should include(dataset.getRepositoryName)
     presigned should include("X-Amz-Signature")
+    Using.resource(Source.fromURL(presigned))(_.mkString) shouldEqual "a,b"
   }
 
   it should "reject a request that supplies a repository name without a commit hash" in {
@@ -3837,8 +3838,8 @@ class DatasetResourceSpec
 
     response.getStatus shouldEqual 200
     val presigned = entityAsScalaMap(response)("presignedUrl").toString
-    presigned should include(dataset.getRepositoryName)
     presigned should include("X-Amz-Signature")
+    Using.resource(Source.fromURL(presigned))(_.mkString) shouldEqual "weights"
   }
 
   it should "decode a percent-encoded file path before resolving it" in {

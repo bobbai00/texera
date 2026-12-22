@@ -22,7 +22,7 @@ package org.apache.texera.amber.core.storage.util
 import com.fasterxml.jackson.databind.{DeserializationFeature, ObjectMapper}
 import com.fasterxml.jackson.module.scala.DefaultScalaModule
 import com.google.common.cache.{Cache, CacheBuilder, Weigher}
-import com.typesafe.scalalogging.LazyLogging
+import org.apache.texera.amber.core.storage.util.VersionedFileStorageClient.PathOrder
 import org.apache.texera.common.config.StorageConfig
 import org.apache.texera.common.util.RetryUtil
 import org.apache.texera.dao.SqlServer
@@ -31,23 +31,13 @@ import org.apache.texera.dao.jooq.generated.tables.VersionedFileStagedChange.VER
 import org.apache.texera.dao.jooq.generated.tables.records.VersionedFileStagedChangeRecord
 import org.apache.texera.service.util.S3StorageClient
 import org.jooq.{DSLContext, InsertSetMoreStep}
-import software.amazon.awssdk.core.exception.SdkClientException
-import software.amazon.awssdk.services.s3.model.{
-  NoSuchKeyException,
-  NoSuchUploadException,
-  S3Exception
-}
 
-import java.io.{File, InputStream}
-import java.nio.charset.StandardCharsets.UTF_8
-import java.nio.file.{Files, StandardCopyOption}
+import java.io.File
 import java.security.MessageDigest
-import java.time.{Duration, Instant, OffsetDateTime}
-import java.util.UUID
+import java.time.{Instant, OffsetDateTime}
 import scala.jdk.CollectionConverters._
 import scala.jdk.OptionConverters._
 import scala.util.Using
-import scala.util.control.NonFatal
 
 /**
   * Versioned file storage on an S3 bucket, keeping the version history itself.
@@ -70,7 +60,7 @@ import scala.util.control.NonFatal
   * It answers as [[LakeFSStorageClient]] does, case by case, including the status of each
   * failure; the file service's `VersionedFileStorageClientBehaviors` checks both.
   */
-object S3VersionedFileStorageClient extends VersionedFileStorageClient with LazyLogging {
+object S3VersionedFileStorageClient extends S3BucketStorage {
 
   /** One file of a version. `mtime` is when it was uploaded, in Unix epoch seconds. */
   private[util] case class ManifestFile(
@@ -121,18 +111,11 @@ object S3VersionedFileStorageClient extends VersionedFileStorageClient with Lazy
 
   private val VersionHashPattern = "^[0-9a-f]{64}$".r
 
-  /** How long a presigned URL serves its file; LakeFS's default. */
-  private val PresignedUrlExpiry = Duration.ofMinutes(15)
-
   /** Cached manifests together hold at most this many files. */
   private val ManifestCacheMaxFiles = 200000L
 
   private val HealthCheckMaxAttempts = 5
   private val HealthCheckInitialDelayMillis = 200L
-
-  /** Paths sort by their UTF-8 bytes, as object stores and LakeFS order keys. */
-  private val PathOrder: Ordering[String] =
-    (a, b) => java.util.Arrays.compareUnsigned(a.getBytes(UTF_8), b.getBytes(UTF_8))
 
   private val manifestMapper: ObjectMapper = new ObjectMapper()
     .registerModule(DefaultScalaModule)
@@ -148,7 +131,7 @@ object S3VersionedFileStorageClient extends VersionedFileStorageClient with Lazy
     })
     .build[(String, String), Version]()
 
-  private def bucket: String = StorageConfig.s3VersionedFilesBucket
+  override protected def bucket: String = StorageConfig.s3VersionedFilesBucket
 
   // The file service calls this storage inside its own database transactions, as it calls LakeFS.
   // With connections from the same pool, enough such callers at once would hold every connection
@@ -156,45 +139,11 @@ object S3VersionedFileStorageClient extends VersionedFileStorageClient with Lazy
   private def db: DSLContext = SqlServer.getInstance().createIndependentDSLContext()
 
   // ---------------------------------------------------------------------------------------------
-  // Failures
+  // Versions and staged changes
   // ---------------------------------------------------------------------------------------------
-
-  private def notFound(what: String): VersionedFileStorageException =
-    new VersionedFileStorageException(404, s"$what does not exist")
 
   private def repositoryNotFound(repoName: String): VersionedFileStorageException =
     notFound(s"Repository '$repoName'")
-
-  /**
-    * Runs an S3 call, rethrowing its failure as a [[VersionedFileStorageException]] with the
-    * status LakeFS gives when its object store fails the same way: 404 for a missing object or
-    * upload, and 500 for anything else the store refuses, such as parts that do not assemble.
-    * When the store gives no answer the status is 0.
-    */
-  private def s3[T](call: => T): T =
-    try call
-    catch {
-      case e: S3Exception =>
-        val code = Option(e.awsErrorDetails()).flatMap(d => Option(d.errorCode())).getOrElse("")
-        val gone = e.isInstanceOf[NoSuchKeyException] || e.isInstanceOf[NoSuchUploadException] ||
-          code == "NoSuchKey" || code == "NoSuchUpload"
-        throw new VersionedFileStorageException(if (gone) 404 else 500, e.getMessage, e)
-      case e: SdkClientException =>
-        throw new VersionedFileStorageException(0, e.getMessage, e)
-    }
-
-  /** Deletes objects nothing refers to any more; a failure only leaves them behind. */
-  private def deleteUnreferenced(objectKeys: Iterable[String]): Unit =
-    objectKeys.foreach { key =>
-      try S3StorageClient.deleteObject(bucket, key)
-      catch {
-        case NonFatal(e) => logger.warn(s"Could not delete unreferenced object '$key'", e)
-      }
-    }
-
-  // ---------------------------------------------------------------------------------------------
-  // Versions and staged changes
-  // ---------------------------------------------------------------------------------------------
 
   private def objectPrefix(repoName: String): String = s"$repoName/objects/"
 
@@ -358,55 +307,6 @@ object S3VersionedFileStorageClient extends VersionedFileStorageClient with Lazy
     file.getOrElse(throw notFound(s"File '$path' in version '$versionHash' of '$repoName'"))
   }
 
-  /** The object key in `physicalAddress`, None if this storage did not issue the address. */
-  private def objectKeyOf(physicalAddress: String): Option[String] =
-    Option(physicalAddress)
-      .filter(_.startsWith(s"s3://$bucket/"))
-      .map(_.stripPrefix(s"s3://$bucket/"))
-      .filter(_.nonEmpty)
-
-  /**
-    * The object key in the address of an upload of `repoName`. Throws with status 400 otherwise,
-    * as LakeFS rejects an address it did not issue.
-    */
-  private def uploadObjectKey(repoName: String, physicalAddress: String): String =
-    objectKeyOf(physicalAddress)
-      .filter(_.startsWith(objectPrefix(repoName)))
-      .getOrElse(
-        throw new VersionedFileStorageException(
-          400,
-          s"'$physicalAddress' is not the address of an upload to repository '$repoName'"
-        )
-      )
-
-  /**
-    * The Content-Disposition that makes a browser save a download under the file's own name,
-    * written as LakeFS writes it (Go's `mime.FormatMediaType`): the bare name if it is a MIME
-    * token, a quoted string if it is other ASCII, and RFC 2231 `filename*=utf-8''...` otherwise.
-    */
-  private[util] def attachmentDisposition(path: String): String = {
-    val name = path.substring(path.lastIndexOf('/') + 1)
-    val tspecials = "()<>@,;:\\\"/[]?="
-    def isTokenChar(c: Char): Boolean = c > ' ' && c < 0x7f && !tspecials.contains(c)
-    val filename =
-      if (name.exists(c => (c < ' ' || c > '~') && c != '\t')) {
-        val encoded = name.getBytes(UTF_8).map { byte =>
-          val c = (byte & 0xff).toChar
-          val literal = isTokenChar(c) && c != '*' && c != '\'' && c != '%'
-          if (literal) c.toString else f"%%${byte & 0xff}%02X"
-        }
-        s"filename*=utf-8''${encoded.mkString}"
-      } else if (name.nonEmpty && name.forall(isTokenChar)) {
-        s"filename=$name"
-      } else {
-        "filename=\"" + name.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
-      }
-    s"attachment; $filename"
-  }
-
-  private def stripQuotes(etag: String): String =
-    Option(etag).map(_.replace("\"", "").trim).getOrElse("")
-
   private def sha256Hex(bytes: Array[Byte]): String =
     MessageDigest.getInstance("SHA-256").digest(bytes).map("%02x".format(_)).mkString
 
@@ -445,8 +345,7 @@ object S3VersionedFileStorageClient extends VersionedFileStorageClient with Lazy
       .execute()
     if (deleted == 0) throw repositoryNotFound(repoName)
     versions.asMap().keySet().removeIf(_._1 == repoName)
-    s3(S3StorageClient.abortMultipartUploads(bucket, s"$repoName/"))
-    s3(S3StorageClient.deleteDirectory(bucket, repoName))
+    deleteObjectsOf(repoName)
   }
 
   override def retrieveRepositorySize(repoName: String): Long =
@@ -490,92 +389,28 @@ object S3VersionedFileStorageClient extends VersionedFileStorageClient with Lazy
       .getOrElse(throw notFound(s"File '$filePath' in repository '$repoName'"))
       .mtime
 
-  override def initiateMultipartUpload(
+  override protected def uploadPrefix(repoName: String): String = objectPrefix(repoName)
+
+  override protected def requireRepository(repoName: String): Unit = readHead(db, repoName)
+
+  /** The upload's object is the file's object. No lock is held while the store assembles it. */
+  override protected def stageObject(
       repoName: String,
       filePath: String,
-      numberOfParts: Int
-  ): MultipartUpload = {
-    readHead(db, repoName)
-    val objectKey = objectPrefix(repoName) + UUID.randomUUID()
-    val uploadId = s3(S3StorageClient.createMultipartUpload(bucket, objectKey))
-    MultipartUpload(uploadId, s"s3://$bucket/$objectKey")
-  }
-
-  override def uploadPart(
-      uploadId: String,
-      physicalAddress: String,
-      partNumber: Int,
-      inputStream: InputStream,
-      contentLength: Long
-  ): String = {
-    val objectKey = objectKeyOf(physicalAddress).getOrElse(
-      throw new IllegalArgumentException(
-        s"Invalid address: '$physicalAddress' is not an object in bucket '$bucket'"
-      )
-    )
-    // a failure of the store is thrown as it comes, as LakeFSStorageClient throws it
-    val response = S3StorageClient.uploadPartWithRequest(
-      bucket = bucket,
-      key = objectKey,
-      uploadId = uploadId,
-      partNumber = partNumber,
-      inputStream = inputStream,
-      contentLength = Some(contentLength)
-    )
-    stripQuotes(response.eTag())
-  }
-
-  /**
-    * Assembles the object first and stages it after, so no lock is held while the store works.
-    * If staging fails, the object is deleted again.
-    */
-  override def completeMultipartUpload(
-      repoName: String,
-      filePath: String,
-      uploadId: String,
-      partsList: List[(Int, String)],
-      physicalAddress: String
-  ): RepositoryFile = {
-    val objectKey = uploadObjectKey(repoName, physicalAddress)
-    val etag = stripQuotes(
-      s3(
-        S3StorageClient.completeMultipartUpload(bucket, objectKey, uploadId, partsList.sortBy(_._1))
-      )
-    )
-    try {
-      val sizeBytes = s3(S3StorageClient.objectSize(bucket, objectKey))
-      val replaced = SqlServer.withTransaction(db) { ctx =>
-        readHead(ctx, repoName, ForUpdate)
-        val replaced = dropStagedChange(ctx, repoName, filePath)
-        insertStagedChange(ctx, repoName, filePath)
-          .set(VERSIONED_FILE_STAGED_CHANGE.OBJECT_KEY, objectKey)
-          .set(VERSIONED_FILE_STAGED_CHANGE.SIZE_BYTES, java.lang.Long.valueOf(sizeBytes))
-          .set(VERSIONED_FILE_STAGED_CHANGE.ETAG, etag)
-          .execute()
-        replaced
-      }
-      deleteUnreferenced(replaced)
-      RepositoryFile(filePath, sizeBytes)
-    } catch {
-      case NonFatal(e) =>
-        deleteUnreferenced(List(objectKey))
-        throw e
+      uploaded: UploadedObject
+  ): Unit = {
+    val replaced = SqlServer.withTransaction(db) { ctx =>
+      readHead(ctx, repoName, ForUpdate)
+      val replaced = dropStagedChange(ctx, repoName, filePath)
+      insertStagedChange(ctx, repoName, filePath)
+        .set(VERSIONED_FILE_STAGED_CHANGE.OBJECT_KEY, uploaded.key)
+        .set(VERSIONED_FILE_STAGED_CHANGE.SIZE_BYTES, java.lang.Long.valueOf(uploaded.sizeBytes))
+        .set(VERSIONED_FILE_STAGED_CHANGE.ETAG, uploaded.etag)
+        .execute()
+      replaced
     }
+    deleteUnreferenced(replaced)
   }
-
-  override def abortMultipartUpload(
-      repoName: String,
-      filePath: String,
-      uploadId: String,
-      physicalAddress: String
-  ): Unit =
-    s3(
-      S3StorageClient.abortMultipartUpload(
-        bucket,
-        uploadObjectKey(repoName, physicalAddress),
-        uploadId
-      )
-    )
 
   /**
     * Writes the new version's manifest, then moves the repository's head to it and clears the
@@ -632,17 +467,7 @@ object S3VersionedFileStorageClient extends VersionedFileStorageClient with Lazy
 
   override def getFileFromRepo(repoName: String, versionHash: String, filePath: String): File = {
     val objectKey = fileOf(repoName, versionHash, filePath).objectKey
-    val target = Files.createTempFile("versioned-file-", ".tmp")
-    try {
-      Using.resource(s3(S3StorageClient.downloadObject(bucket, objectKey))) { in =>
-        Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING)
-      }
-      target.toFile
-    } catch {
-      case NonFatal(e) =>
-        Files.deleteIfExists(target)
-        throw e
-    }
+    toTempFile(s3(S3StorageClient.downloadObject(bucket, objectKey)))
   }
 
   override def getFilePresignedUrl(
@@ -650,10 +475,5 @@ object S3VersionedFileStorageClient extends VersionedFileStorageClient with Lazy
       versionHash: String,
       filePath: String
   ): String =
-    S3StorageClient.presignGetObject(
-      bucket,
-      fileOf(repoName, versionHash, filePath).objectKey,
-      PresignedUrlExpiry,
-      attachmentDisposition(filePath)
-    )
+    presign(fileOf(repoName, versionHash, filePath).objectKey, filePath)
 }

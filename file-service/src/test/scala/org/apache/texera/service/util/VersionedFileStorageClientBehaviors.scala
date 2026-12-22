@@ -61,6 +61,9 @@ abstract class VersionedFileStorageClientBehaviors
   /** The bucket where the implementation keeps a repository's files. */
   protected def bucketName: String
 
+  /** What a version hash looks like. Callers store it in 64 characters and read nothing into it. */
+  protected def versionHashPattern: String = "[0-9a-f]{64}"
+
   override protected def beforeAll(): Unit = {
     super.beforeAll()
     initializeDBAndReplaceDSLContext()
@@ -562,7 +565,7 @@ abstract class VersionedFileStorageClientBehaviors
     stage(repo, "a.txt", "a")
 
     val version = storage.createCommit(repo, "v1")
-    version should fullyMatch regex "[0-9a-f]{64}"
+    version should fullyMatch regex versionHashPattern
     staged(repo) shouldBe empty
     storage.retrieveObjectsOfVersion(repo, version) shouldBe
       List(RepositoryFile("a.txt", 1L), RepositoryFile("b.txt", 2L))
@@ -694,13 +697,55 @@ abstract class VersionedFileStorageClientBehaviors
     statusOf(storage.getFileSize(repo, "main", "b.txt")) shouldBe 404
   }
 
+  private val UnusualPaths =
+    List("dir/sub/file one.csv", "données/été.txt", "x+y=z&q.txt", "x~/100%~25.txt")
+
   "a path" should "keep nested folders, spaces and non-ASCII letters" in {
     val repo = newRepo()
-    val paths = List("dir/sub/file one.csv", "données/été.txt", "x+y=z&q.txt")
+    UnusualPaths.foreach(path => stage(repo, path, path))
+    UnusualPaths.foreach(path => read(repo, "main", path) shouldBe path)
+    val version = storage.createCommit(repo, "v1")
+
+    storage.retrieveObjectsOfVersion(repo, version).map(_.path) shouldBe UnusualPaths.sorted
+    UnusualPaths.foreach(path => read(repo, version, path) shouldBe path)
+  }
+
+  it should "mean the same file in every call on the staging area" in {
+    val repo = newRepo()
+    UnusualPaths.foreach(path => stage(repo, path, path))
+    UnusualPaths.foreach(storage.resetObjectUploadOrDeletion(repo, _))
+    staged(repo) shouldBe empty
+
+    UnusualPaths.foreach(path => stage(repo, path, path))
+    storage.createCommit(repo, "v1")
+    UnusualPaths.foreach(storage.deleteObject(repo, _))
+    staged(repo) shouldBe UnusualPaths.map((_, Diff.Removed, Some(0L)))
+    UnusualPaths.foreach { path =>
+      statusOf(storage.getStagedObjectMtime(repo, path)) shouldBe 404
+      storage.resetObjectUploadOrDeletion(repo, path)
+      storage.getFileSize(repo, "main", path) shouldBe bytes(path).length.toLong
+      storage.getStagedObjectMtime(repo, path) should be > 0L
+    }
+  }
+
+  it should "name a file even where other files have it as their folder" in {
+    val repo = newRepo()
+    stage(repo, "x", "the file")
+    stage(repo, "x/y", "in the folder")
+    storage.retrieveUncommittedObjects(repo).map(_.path) shouldBe List("x", "x/y")
+    val version = storage.createCommit(repo, "v1")
+
+    storage.retrieveObjectsOfVersion(repo, version).map(_.path) shouldBe List("x", "x/y")
+    read(repo, version, "x") shouldBe "the file"
+  }
+
+  it should "be free to use the names that version control tools keep for themselves" in {
+    val repo = newRepo()
+    val paths = List(".dvc/config", ".git/config", ".gitignore", ".oxen/config", "a.dvc", "s3:b")
     paths.foreach(path => stage(repo, path, path))
     val version = storage.createCommit(repo, "v1")
 
-    storage.retrieveObjectsOfVersion(repo, version).map(_.path) shouldBe paths.sorted
+    storage.retrieveObjectsOfVersion(repo, version).map(_.path) shouldBe paths
     paths.foreach(path => read(repo, version, path) shouldBe path)
   }
 

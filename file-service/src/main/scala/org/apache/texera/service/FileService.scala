@@ -28,6 +28,8 @@ import io.dropwizard.core.setup.{Bootstrap, Environment}
 import org.apache.texera.common.config.StorageConfig
 import org.apache.texera.common.util.RetryUtil
 import org.apache.texera.amber.core.storage.util.{
+  DvcStorageClient,
+  OxenStorageClient,
   S3VersionedFileStorageClient,
   VersionedFileStorageClient
 }
@@ -81,6 +83,8 @@ class FileService extends Application[FileServiceConfiguration] with LazyLogging
     // create the bucket where the selected versioned file storage keeps dataset and model files
     val versionedFilesBucket = VersionedFileStorageClient.getInstance() match {
       case S3VersionedFileStorageClient => StorageConfig.s3VersionedFilesBucket
+      case OxenStorageClient            => StorageConfig.oxenBucketName
+      case DvcStorageClient             => StorageConfig.dvcBucketName
       case _                            => StorageConfig.lakefsBucketName
     }
     awaitDependency("reach the texera dataset bucket") {

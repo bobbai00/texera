@@ -22,6 +22,7 @@ package org.apache.texera.amber.core.storage.util
 import org.apache.texera.common.config.StorageConfig
 
 import java.io.{File, InputStream}
+import java.nio.charset.StandardCharsets.UTF_8
 import scala.util.control.NonFatal
 
 /**
@@ -78,7 +79,8 @@ case class MultipartUpload(uploadId: String, physicalAddress: String)
   *
   * Every failure the storage reports is thrown as a [[VersionedFileStorageException]].
   *
-  * There are two implementations: [[LakeFSStorageClient]] and [[S3VersionedFileStorageClient]].
+  * The implementations are [[LakeFSStorageClient]], [[S3VersionedFileStorageClient]],
+  * [[OxenStorageClient]] and [[DvcStorageClient]].
   * `storage.versioned-file.type` picks one, and callers reach it through
   * [[VersionedFileStorageClient.getInstance]], never by name.
   */
@@ -227,10 +229,12 @@ object VersionedFileStorageClient {
     StorageConfig.versionedFileStorageType match {
       case "lakefs" => LakeFSStorageClient
       case "s3"     => S3VersionedFileStorageClient
+      case "oxen"   => OxenStorageClient
+      case "dvc"    => DvcStorageClient
       case other =>
         throw new IllegalArgumentException(
           s"storage.versioned-file.type (STORAGE_VERSIONED_FILE_TYPE) is '$other'; " +
-            "it must be 'lakefs' or 's3'"
+            "it must be 'lakefs', 's3', 'oxen' or 'dvc'"
         )
     }
 
@@ -254,6 +258,10 @@ object VersionedFileStorageClient {
           "and cannot start with a hyphen."
       )
     }
+
+  /** The path order of listings: paths sort by their UTF-8 bytes, as object stores order keys. */
+  private[util] val PathOrder: Ordering[String] =
+    (a, b) => java.util.Arrays.compareUnsigned(a.getBytes(UTF_8), b.getBytes(UTF_8))
 
   private val RepositoryNamePattern = "^[a-z0-9][a-z0-9-]{2,62}$".r
 }

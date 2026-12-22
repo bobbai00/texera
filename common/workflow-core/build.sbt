@@ -296,6 +296,7 @@ libraryDependencies ++= Seq(
   // Hadoop client stack and, via 3.5.0, the Jersey 2.x/JAXB web stack; exclude it here too.
   "org.apache.commons" % "commons-vfs2" % "2.9.0" excludeAll(excludeHadoopJersey2Stack: _*), // for FileResolver throw VFS-related exceptions
   "io.lakefs" % "sdk" % "1.51.0",                                     // for lakeFS api calls
+  "com.dynatrace.hash4j" % "hash4j" % "0.31.0",                       // XXH3, the hash Oxen names files by
   "com.typesafe" % "config" % "1.4.6",                                 // config reader
   "org.apache.commons" % "commons-jcs3-core" % "3.2",                 // Apache Commons JCS
   "software.amazon.awssdk" % "s3" % "2.29.51" excludeAll(

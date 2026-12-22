@@ -405,6 +405,8 @@ object ComputingUnitManagingResource {
       // files of a version (FileListerSourceOpExec).
       EnvironmentalVariable.ENV_VERSIONED_FILE_TYPE -> StorageConfig.versionedFileStorageType,
       EnvironmentalVariable.ENV_S3_VERSIONED_FILES_BUCKET -> StorageConfig.s3VersionedFilesBucket,
+      EnvironmentalVariable.ENV_OXEN_ENDPOINT -> StorageConfig.oxenEndpoint,
+      EnvironmentalVariable.ENV_OXEN_BUCKET_NAME -> StorageConfig.oxenBucketName,
       // Variables for reading files & exporting results
       // LakeFS endpoint is passed to CU to make CU work in dev mode(using localhost & using default LakeFS credentials)
       // LakeFS credentials should NOT be passed to CU

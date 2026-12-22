@@ -84,7 +84,7 @@ object StorageConfig {
   val icebergTableCommitMaxRetryWaitMs: Int =
     conf.getInt("storage.iceberg.table.commit.retry.max-wait-ms")
 
-  // Versioned file storage: "lakefs" or "s3"
+  // Versioned file storage: "lakefs", "s3", "oxen" or "dvc"
   val versionedFileStorageType: String = conf.getString("storage.versioned-file.type")
 
   // LakeFS specifics
@@ -95,6 +95,17 @@ object StorageConfig {
   val lakefsPassword: String = conf.getString("storage.lakefs.auth.password")
   val lakefsBlockStorageType: String = conf.getString("storage.lakefs.block-storage.type")
   val lakefsBucketName: String = conf.getString("storage.lakefs.block-storage.bucket-name")
+
+  // Oxen specifics
+  // oxenEndpoint is a var because in test we need to override it to point to the test container
+  var oxenEndpoint: String = conf.getString("storage.oxen.endpoint")
+  val oxenBucketName: String = conf.getString("storage.oxen.bucket-name")
+
+  // DVC specifics
+  // dvcRepositoriesPath is a var because in test we need to override it to point to a temporary folder
+  var dvcRepositoriesPath: String = conf.getString("storage.dvc.repositories-path")
+  val dvcExecutable: String = conf.getString("storage.dvc.executable")
+  val dvcBucketName: String = conf.getString("storage.dvc.bucket-name")
 
   // S3 specifics
   // s3Endpoint is a var because in test we need to override it to point to the test container

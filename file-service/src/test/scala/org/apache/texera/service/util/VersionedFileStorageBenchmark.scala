@@ -21,7 +21,9 @@ package org.apache.texera.service.util
 
 import ch.qos.logback.classic.{Level, Logger => LogbackLogger}
 import org.apache.texera.amber.core.storage.util.{
+  DvcStorageClient,
   LakeFSStorageClient,
+  OxenStorageClient,
   S3VersionedFileStorageClient,
   VersionedFileStorageClient
 }
@@ -43,10 +45,11 @@ import scala.concurrent.{Await, ExecutionContext, Future}
 import scala.util.Random
 
 /**
-  * Times the same workloads on [[LakeFSStorageClient]] and [[S3VersionedFileStorageClient]], on
-  * one RustFS and one machine. Opt-in: it runs only when TEXERA_VERSIONED_FILE_BENCHMARK=true, and
-  * writes every sample to TEXERA_VERSIONED_FILE_BENCHMARK_OUT (default target/benchmark.csv).
-  * TEXERA_VERSIONED_FILE_BENCHMARK_FILES (default 10,100,1000),
+  * Times the same workloads on several versioned file storages, on one RustFS and one machine.
+  * Opt-in: it runs only when TEXERA_VERSIONED_FILE_BENCHMARK=true, and writes every sample to
+  * TEXERA_VERSIONED_FILE_BENCHMARK_OUT (default target/benchmark.csv).
+  * TEXERA_VERSIONED_FILE_BENCHMARK_STORAGES names the storages, as in storage.versioned-file.type
+  * (default lakefs,s3). TEXERA_VERSIONED_FILE_BENCHMARK_FILES (default 10,100,1000),
   * TEXERA_VERSIONED_FILE_BENCHMARK_ROUNDS (default 3) and
   * TEXERA_VERSIONED_FILE_BENCHMARK_UPLOAD_THREADS (default 8) size it.
   *
@@ -55,8 +58,8 @@ import scala.util.Random
   * version twice, then for up to 200 files read the size, presign, fetch the presigned URL and
   * download; for up to 50 files stage a removal and discard it; read the repository size, commit
   * one changed file on top, and delete the repository. A second workload uploads, commits and
-  * downloads one 256 MiB file in 16 MiB parts. The storages take turns, after one warm-up round
-  * each.
+  * downloads one 256 MiB file in 16 MiB parts. The storages take turns, each going first in one
+  * round after another, after one warm-up round each.
   */
 class VersionedFileStorageBenchmark
     extends AnyFlatSpec
@@ -83,8 +86,26 @@ class VersionedFileStorageBenchmark
   private val LargeFileBytes = 256 * 1024 * 1024
   private val LargePartBytes = 16 * 1024 * 1024
 
-  private val storages: List[(String, VersionedFileStorageClient)] =
-    List("lakefs" -> LakeFSStorageClient, "s3" -> S3VersionedFileStorageClient)
+  // The containers are chosen while this class is still being constructed, hence lazy.
+  private lazy val storages: List[(String, VersionedFileStorageClient)] =
+    sys.env
+      .getOrElse("TEXERA_VERSIONED_FILE_BENCHMARK_STORAGES", "lakefs,s3")
+      .split(',')
+      .toList
+      .map {
+        case "lakefs" => "lakefs" -> LakeFSStorageClient
+        case "s3"     => "s3" -> S3VersionedFileStorageClient
+        case "oxen"   => "oxen" -> OxenStorageClient
+        case "dvc"    => "dvc" -> DvcStorageClient
+      }
+
+  override protected def withOxen: Boolean = storages.exists(_._1 == "oxen")
+  override protected def withDvc: Boolean = storages.exists(_._1 == "dvc")
+
+  private def inTurns(round: Int): List[(String, VersionedFileStorageClient)] = {
+    val (later, first) = storages.splitAt((round - 1) % storages.size)
+    first ++ later
+  }
 
   private case class Sample(storage: String, workload: String, operation: String, millis: Double)
   private val samples = ListBuffer[Sample]()
@@ -252,15 +273,13 @@ class VersionedFileStorageBenchmark
 
   benchmark("handle many small files") {
     for (files <- fileCounts; round <- 1 to rounds) {
-      val order = if (round % 2 == 1) storages else storages.reverse
-      order.foreach { case (name, storage) => smallFilesRound(name, storage, files) }
+      inTurns(round).foreach { case (name, storage) => smallFilesRound(name, storage, files) }
     }
   }
 
   benchmark("handle one large file") {
     for (round <- 1 to rounds) {
-      val order = if (round % 2 == 1) storages else storages.reverse
-      order.foreach { case (name, storage) => largeFileRound(name, storage) }
+      inTurns(round).foreach { case (name, storage) => largeFileRound(name, storage) }
     }
   }
 

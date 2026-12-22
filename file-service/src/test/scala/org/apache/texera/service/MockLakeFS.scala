@@ -25,9 +25,14 @@ import org.apache.texera.common.config.StorageConfig
 import org.apache.texera.service.util.{RustFSContainer, S3StorageClient}
 import org.scalatest.{BeforeAndAfterAll, Suite}
 import org.testcontainers.containers.Network
+import org.testcontainers.containers.wait.strategy.Wait
+import org.testcontainers.images.builder.Transferable
 import org.testcontainers.utility.DockerImageName
 
 import java.io.{ByteArrayInputStream, InputStream}
+import java.nio.file.{Files, Path, Paths}
+import java.util.Comparator
+import scala.util.Using
 
 /**
   * Trait to spin up a LakeFS + RustFS + Postgres stack using Testcontainers,
@@ -109,7 +114,55 @@ trait MockLakeFS extends ForAllTestContainer with BeforeAndAfterAll { self: Suit
   )
   lakefs.container.withNetwork(network)
 
-  override val container = MultipleContainers(postgres, objectStore, lakefs)
+  /**
+    * Whether this suite needs an Oxen server too. Oxen publishes no image to a registry, so the
+    * image is built first: `docker build -t texera/oxen-server:0.72.1 file-service/src/test/resources/oxen`.
+    */
+  protected def withOxen: Boolean = StorageConfig.versionedFileStorageType == "oxen"
+
+  /** Whether this suite needs DVC, for which STORAGE_DVC_EXECUTABLE names the command. */
+  protected def withDvc: Boolean = StorageConfig.versionedFileStorageType == "dvc"
+
+  /** Built once the object store has started, because it needs that container's IP address. */
+  lazy val oxen: GenericContainer = {
+    // Oxen checks its bucket when it starts
+    StorageConfig.s3Endpoint = objectStoreEndpoint
+    S3StorageClient.createBucketIfNotExist(StorageConfig.oxenBucketName)
+    val objectStoreAddress = objectStore.container.getContainerInfo.getNetworkSettings.getNetworks
+      .values()
+      .iterator()
+      .next()
+      .getIpAddress
+    val container = GenericContainer(
+      dockerImage = "texera/oxen-server:0.72.1",
+      exposedPorts = Seq(3001),
+      env = Map(
+        // Oxen has no setting for path-style S3 addresses. Its S3 client uses them on its own for
+        // an endpoint that is an IP address, and for a host name puts the bucket in the host.
+        "AWS_ENDPOINT_URL" -> s"http://$objectStoreAddress:${RustFSContainer.Port}",
+        "AWS_ACCESS_KEY_ID" -> RustFSContainer.DefaultUser,
+        "AWS_SECRET_ACCESS_KEY" -> RustFSContainer.DefaultPassword,
+        "AWS_REGION" -> RustFSContainer.DefaultRegion
+      ),
+      waitStrategy = Wait.forHttp("/api/health").forPort(3001).forStatusCode(200)
+    )
+    container.container.withNetwork(network)
+    container.container.withCopyToContainer(
+      Transferable.of(
+        s"""[storage]
+           |backends = ["s3"]
+           |s3_bucket = "${StorageConfig.oxenBucketName}"
+           |s3_region = "${RustFSContainer.DefaultRegion}"
+           |""".stripMargin
+      ),
+      "/etc/oxen/server.toml"
+    )
+    container
+  }
+
+  override val container: MultipleContainers =
+    if (withOxen) MultipleContainers(postgres, objectStore, lakefs, oxen)
+    else MultipleContainers(postgres, objectStore, lakefs)
 
   def lakefsBaseUrl: String = s"http://${lakefs.host}:${lakefs.mappedPort(8000)}"
   def objectStoreEndpoint: String =
@@ -141,6 +194,19 @@ trait MockLakeFS extends ForAllTestContainer with BeforeAndAfterAll { self: Suit
     // create the buckets of both versioned file storages, so either one can be selected
     S3StorageClient.createBucketIfNotExist(StorageConfig.lakefsBucketName)
     S3StorageClient.createBucketIfNotExist(StorageConfig.s3VersionedFilesBucket)
+    if (withOxen) StorageConfig.oxenEndpoint = s"http://${oxen.host}:${oxen.mappedPort(3001)}"
+    if (withDvc) {
+      S3StorageClient.createBucketIfNotExist(StorageConfig.dvcBucketName)
+      StorageConfig.dvcRepositoriesPath = Files.createTempDirectory("dvc-repositories-").toString
+    }
+  }
+
+  override def beforeStop(): Unit = {
+    if (withDvc)
+      Using.resource(Files.walk(Paths.get(StorageConfig.dvcRepositoriesPath))) { paths =>
+        paths.sorted(Comparator.reverseOrder[Path]()).forEach(Files.delete(_))
+      }
+    super.beforeStop()
   }
 
   /**
