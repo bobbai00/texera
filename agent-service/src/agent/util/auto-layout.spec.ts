@@ -125,7 +125,13 @@ describe("placeNodes", () => {
   test("puts an operation a column after the result it reads, level with it, and moves nothing else", () => {
     const content = started();
     content.operations.push(operation("op2"));
-    content.results.push({ id: "op2:output-0", operation: "op2", port: "output-0", kept: false, position: { x: 0, y: 0 } });
+    content.results.push({
+      id: "op2:output-0",
+      operation: "op2",
+      port: "output-0",
+      kept: false,
+      position: { x: 0, y: 0 },
+    });
     content.reads.push(read("op1:output-0", "op2"));
 
     placeNodes(content, ["op2", "op2:output-0"]);
@@ -169,7 +175,13 @@ describe("placeNodes", () => {
   test("puts an operation that reads nothing under everything on the workflow", () => {
     const content = started();
     content.operations.push(operation("op2", "TestScan"));
-    content.results.push({ id: "op2:output-0", operation: "op2", port: "output-0", kept: false, position: { x: 0, y: 0 } });
+    content.results.push({
+      id: "op2:output-0",
+      operation: "op2",
+      port: "output-0",
+      kept: false,
+      position: { x: 0, y: 0 },
+    });
     placeNodes(content, ["op2", "op2:output-0"]);
     expect(positionOf(content, "op2")).toEqual({ x: 0, y: 44 + rowGap + lift });
   });

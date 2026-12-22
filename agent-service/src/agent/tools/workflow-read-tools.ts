@@ -29,7 +29,13 @@ import type { OperationNode, PortSchema, WorkflowContent } from "../../types/wor
 import type { OperatorExecutionSummary } from "../../types/execution";
 import type { WorkflowCompilationResponse } from "../../api/compile-api";
 import { inReadingOrder, readsInto, resultsOf } from "../util/workflow-graph";
-import { createErrorResult, formatOperatorOutput, formatRead, getOperatorErrorText, tupleColumns } from "./tools-utility";
+import {
+  createErrorResult,
+  formatOperatorOutput,
+  formatRead,
+  getOperatorErrorText,
+  tupleColumns,
+} from "./tools-utility";
 
 export const TOOL_NAME_GET_WORKFLOW = "get_workflow";
 export const TOOL_NAME_GET_OPERATOR_RESULT = "get_operator_result";
@@ -147,7 +153,8 @@ function operationLines(
   );
   if (settings.length > 0) {
     lines.push("Settings:");
-    for (const [key, value] of settings) lines.push(`  ${key}: ${typeof value === "string" ? value : JSON.stringify(value)}`);
+    for (const [key, value] of settings)
+      lines.push(`  ${key}: ${typeof value === "string" ? value : JSON.stringify(value)}`);
   }
 
   const made = resultsOf(content, operation.id);
@@ -155,7 +162,9 @@ function operationLines(
     lines.push("Makes:");
     for (const result of made) {
       const columns = schemas[result.id];
-      lines.push(`  \`${result.id}\`${result.kept ? " (kept)" : ""}: ${columns ? formatSchema(columns) : "columns not known"}`);
+      lines.push(
+        `  \`${result.id}\`${result.kept ? " (kept)" : ""}: ${columns ? formatSchema(columns) : "columns not known"}`
+      );
     }
   }
 

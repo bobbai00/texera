@@ -619,8 +619,7 @@ export class TexeraAgent {
         const entry = this.workflowResultState.get(operationId);
         if (!entry) return undefined;
         const outdated =
-          entry.fingerprint !== undefined &&
-          entry.fingerprint !== this.workflowState.executionFingerprint(operationId);
+          entry.fingerprint !== undefined && entry.fingerprint !== this.workflowState.executionFingerprint(operationId);
         return { summary: entry.operatorInfo, outdated };
       },
       getResultCharLimit: () => this.settings.maxOperatorResultCharLimit,

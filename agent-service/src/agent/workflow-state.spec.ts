@@ -22,14 +22,7 @@ import { Subscription } from "rxjs";
 import { WorkflowState } from "./workflow-state";
 import { emptyWorkflow } from "../api/workflow-api";
 import type { WorkflowContent } from "../types/workflow";
-import {
-  externalResource,
-  operation,
-  pipeline,
-  read,
-  version,
-  workflowOf,
-} from "../testing/workflow.fixture";
+import { externalResource, operation, pipeline, read, version, workflowOf } from "../testing/workflow.fixture";
 
 /** A state that holds a workflow, as one read from its room. */
 function holding(content: WorkflowContent): WorkflowState {
@@ -151,9 +144,7 @@ describe("WorkflowState: what an execution of an operation depends on", () => {
   test("changes when what they read changes: another version, another file, a result no longer read", () => {
     expect(after(content => (content.versions[0].vno = 4))).not.toBe(before);
     expect(after(content => (content.reads[0].file = "other.csv"))).not.toBe(before);
-    expect(after(content => (content.reads = content.reads.filter(each => each.operation !== "op2")))).not.toBe(
-      before
-    );
+    expect(after(content => (content.reads = content.reads.filter(each => each.operation !== "op2")))).not.toBe(before);
   });
 
   test("does not change for an operation after it, a name, a place, the order of settings, or code it reads", () => {

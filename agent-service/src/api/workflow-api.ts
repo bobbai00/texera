@@ -61,7 +61,9 @@ export function emptyWorkflow(): WorkflowContent {
  * empty, is the empty workflow, and the parts a hand-made workflow may leave out are filled in.
  */
 export function parseContent(saved: unknown): WorkflowContent {
-  const parsed = (typeof saved === "string" ? (saved ? JSON.parse(saved) : {}) : (saved ?? {})) as Partial<WorkflowContent>;
+  const parsed = (
+    typeof saved === "string" ? (saved ? JSON.parse(saved) : {}) : (saved ?? {})
+  ) as Partial<WorkflowContent>;
   const empty = emptyWorkflow();
   return { ...empty, ...parsed, settings: { ...empty.settings, ...parsed.settings } };
 }

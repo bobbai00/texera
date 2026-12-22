@@ -56,7 +56,10 @@ function sizeOf(content: WorkflowContent, id: string): { width: number; height: 
 }
 
 /** Every node of the workflow with its place, but those left out. */
-function nodesOf(content: WorkflowContent, leftOut: ReadonlySet<string> = new Set()): { id: string; position: Point }[] {
+function nodesOf(
+  content: WorkflowContent,
+  leftOut: ReadonlySet<string> = new Set()
+): { id: string; position: Point }[] {
   const { versions, externalResources, results, operations, notes } = content;
   return [...versions, ...externalResources, ...results, ...operations, ...notes].filter(node => !leftOut.has(node.id));
 }

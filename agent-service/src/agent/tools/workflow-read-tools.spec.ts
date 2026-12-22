@@ -35,14 +35,7 @@ import {
   type WorkflowReadContext,
 } from "./workflow-read-tools";
 import { formatOperatorOutput } from "./tools-utility";
-import {
-  externalResource,
-  operation,
-  pipeline,
-  read,
-  version,
-  workflowOf,
-} from "../../testing/workflow.fixture";
+import { externalResource, operation, pipeline, read, version, workflowOf } from "../../testing/workflow.fixture";
 
 /** A tool as the SDK calls it. */
 type Callable = { execute: (input: object, options: object) => Promise<unknown> };

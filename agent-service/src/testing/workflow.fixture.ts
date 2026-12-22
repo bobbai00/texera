@@ -118,8 +118,7 @@ export function operation(
     single?: boolean;
   } = {}
 ): OperationNode {
-  const inputs =
-    options.inputs ?? { TestScan: 0, TestFileScan: 0, TestLister: 0, TestJoinOp: 2 }[operatorType] ?? 1;
+  const inputs = options.inputs ?? { TestScan: 0, TestFileScan: 0, TestLister: 0, TestJoinOp: 2 }[operatorType] ?? 1;
   const outputs = options.outputs ?? (operatorType === "TestSplit" ? 2 : 1);
   const port = (side: "input" | "output", index: number) => ({
     portID: `${side}-${index}`,

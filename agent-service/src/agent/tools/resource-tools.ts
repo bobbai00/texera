@@ -70,7 +70,9 @@ function line(resource: ResourceReference): string {
   return (
     `- ${resource.name}${made ? ` [${made}]` : ""} (rid ${resource.id}, owner: ${resource.ownerEmail})` +
     (resource.description ? `\n  ${resource.description}` : "") +
-    (resource.vno !== undefined ? `\n  newest version: vno ${resource.vno} "${resource.version}"` : "\n  no version yet") +
+    (resource.vno !== undefined
+      ? `\n  newest version: vno ${resource.vno} "${resource.version}"`
+      : "\n  no version yet") +
     `\n  link: ${resourceLink(resource.kind, resource.id)}`
   );
 }
@@ -175,7 +177,9 @@ export function createResourceTools(context: ResourceToolContext) {
           const newest = versions.at(0);
           const lines = [line(resource)];
           if (!newest) return { text: lines.join("\n"), resources: [resource] };
-          lines.push(`Versions, newest first: ${versions.map(version => `vno ${version.vno} "${version.name}"`).join(", ")}`);
+          lines.push(
+            `Versions, newest first: ${versions.map(version => `vno ${version.vno} "${version.name}"`).join(", ")}`
+          );
           const files = await listFiles(token, kind, resource.id, newest.id);
           lines.push(`Files of vno ${newest.vno} "${newest.name}":`);
           lines.push(...files.slice(0, describedFiles).map(file => `- ${file.path}${sizeText(file.size)}`));
@@ -235,7 +239,13 @@ export function createResourceTools(context: ResourceToolContext) {
             );
           }
           const named = file.replace(/^\/+/, "");
-          const start = await readFileStart(token, resource, version.name, named, Math.min(maxBytes ?? defaultBytes, mostBytes));
+          const start = await readFileStart(
+            token,
+            resource,
+            version.name,
+            named,
+            Math.min(maxBytes ?? defaultBytes, mostBytes)
+          );
           if (start.binary) return `${named}${sizeText(start.size)} is not text.`;
           return (
             `${named}${sizeText(start.size)}${start.truncated ? ", its start" : ""}:\n` +
