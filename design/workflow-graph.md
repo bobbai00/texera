@@ -35,7 +35,7 @@ old shape, the old code goes in the step that replaces it, the examples are rewr
 | 1 | Back to workflows: no session kind; the workflow page has the session page's pieces; no Angular app; a new database | built, December 20, 2026 |
 | 2 | The new workflow: two kinds of nodes in the contract, the room, saving, the compiler, the editor, the agent and the examples | built, December 21, 2026: part (a) on December 20, parts (b) and (c) on December 21 (`HANDOVER.md`, "Where Step 2 Stands") |
 | 3 | A result is a resource: kept, versioned, read by other workflows, reused | built, December 22, 2026: parts (a), (b) and (c) (`HANDOVER.md`, "Where Step 3 Stands") |
-| 4 | An operation is a record: what each run read and made, how, and who asked | not started |
+| 4 | An operation is a record: what each run read and made, how, and who asked | being built, from December 22, 2026 |
 | 5 | Agents through the contract: one definition for REST and MCP, approval on runs, an outside agent in a workflow | not started |
 
 Each step ends with the app working, the tests passing and the old code gone, and by updating this table.
@@ -329,6 +329,70 @@ newest version.
 | An operation a run skips says it was reused, never 0 rows | `reusedFromCache` in the engine's statistics; `standingWords` in `frontend-react/src/features/resource-graph/result-words.ts` |
 | Keep on a result's card; its version on its tile; its versions on its card, newest first, with the rows of any | `KeepSwitch` in `graph-nodes.tsx` and the canvas's `keeping`; `SavedOperatorResult.version`; `ResultVersions` and `result-pages.tsx` in `frontend-react/src/features/execution/components/` |
 | The end-to-end test: Keep from the card, a version for each change, the versions on the card, a run that reads an older version and adds none, and another workflow that reads one | `frontend-react/e2e/workflow/kept-results.spec.ts` |
+
+## Step 4: An Operation Is A Record
+
+Each run writes, for each operation it has, a record in the catalog: what the operation read and made, with their
+versions; how, which is the operator with its settings and code, the environment it ran in and the computing unit;
+and who asked for the run (a person, or the agent for a person, with the chat message), and who approved it.
+
+1. **What ran is a version.** The document a run sends is kept as a version of the workflow, unless the newest version
+   holds it already but for the places of its nodes, and the execution names that version (`workflow_executions.vid`).
+   So an operation's operator, settings and code, as they ran, are its node in that version, and what it read are that
+   version's reads, which `lineage` lists by version.
+2. **An operation's record.** When the Dashboard creates an execution, it writes a row for each operation of the plan
+   (`operator_executions`), saying whether the run executes it or reads saved results in its place. An operation the
+   plan does not have, being outside what a run up to one result needs, has no row: the run did not touch it. When it
+   closes the execution, it writes how each operation ended: completed, failed with the error the engine gave it, or
+   stopped. The rest of the record is where it is kept already:
+
+   | Part of the record | Where |
+   |---|---|
+   | The operation as it ran: operator, its version, name, settings and code | its node in the version the execution names |
+   | What it read of resources: a version of a dataset or a model with the file, an external resource at a revision, a version of a kept result | the version's reads, and `lineage` |
+   | What it read of results made on the workflow, and where their rows came from in this run: computed by it, reused from an earlier run, or a version of a kept result | the maker's port in `operator_port_executions` (`reused_from`), and `result_version` |
+   | What it made: each output's result, how many rows, and the version of a kept result it became | its ports in `operator_port_executions`, and `result_version` |
+   | Where it ran: the environment and its build, and the computing unit | `execution_environment`, and the execution's unit |
+   | Whether it ran or was reused, and how it ended | `operator_executions` |
+   | Who asked, who approved, and the chat message | the execution: `uid`, `approver_uid`, and the message by `cid` and `message_seq` |
+
+3. **Who asked.** A person asks for a run from the app. The agent asks for one in a chat, for the person whose message
+   it answers, and the request names that message: the chat and the message's place in it. The Dashboard records it
+   when that person may write in the chat and the message is theirs. An agent outside Texera asks through the Texera
+   MCP Server with a person's token, and is recorded as that person until step 5 names it.
+4. **Who approved.** In manual mode the agent asks before it executes, as it asks before it makes or changes
+   anything, and whoever picks Approve is recorded with the run, when they may write in the chat. A run the agent asks
+   for in auto mode was approved by no one, and a person's own run needs no approval. Step 5 moves approval from
+   edits to runs.
+5. **Where it shows.** The catalog answers an operation's records, newest first, and one of them, for whoever may read
+   the workflow; the words of the chat message only for whoever may read the chat. On the canvas, an operation's card
+   lists its runs, each with who asked, who approved, when and how it ended, and one opens to what it read and made,
+   its settings and code as they ran, the environment and the unit. A result's card has its history: the record of
+   the run that made the rows shown, and from each result it read, the record of the run that made that one, back to
+   the versions of datasets and models it began from, run by run.
+6. **The lineage pages** are built from the records: an arrow is executed when a shown execution has a record of an
+   operation it joins, computed or reused, the names are those of the version that ran, and each execution says who
+   asked and who approved. A read of a version of a kept result is a row of `lineage` too, so a result's sources show
+   on its lineage.
+7. **What a run makes** records the workflow it was made in and the chat message that asked for it: a version of a
+   kept result names the run that made it (`result_version.eid`), and the run names its version of the workflow and
+   its message. The version's card says so.
+
+| Piece | Where |
+|---|---|
+| What ran is a version | `WorkflowVersionResource`, `ExecutionCreator` |
+| The record of each operation of a run, and who asked and approved | `operator_executions` and `workflow_executions` in `sql/texera_ddl.sql`; `ExecutionCreator` and `ExecutionCloser` |
+| The agent asks before it executes in manual mode, and names the message it answers | `execute_workflow` in `agent-service/src/agent/tools/` |
+| An operation's records | the contract (`api/catalog/`) and the catalog's routes |
+| An operation's runs on its card, and a result's history | `frontend-react/src/features/` |
+
+It is built in three parts, each ending with the app working:
+
+| Part | What it ends in |
+|---|---|
+| (a) | What ran is a version; the record of each operation, and who asked and approved, written as runs are created and closed; the agent asks before it executes in manual mode and names the message it answers |
+| (b) | The records in the contract and served by the catalog; an operation's runs on its card; a result's history, run by run |
+| (c) | The lineage pages built from the records; the end-to-end tests, and the stack built anew |
 
 ## What Is Removed
 
