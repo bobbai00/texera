@@ -34,7 +34,7 @@ old shape, the old code goes in the step that replaces it, the examples are rewr
 |---|---|---|
 | 1 | Back to workflows: no session kind; the workflow page has the session page's pieces; no Angular app; a new database | built, December 20, 2026 |
 | 2 | The new workflow: two kinds of nodes in the contract, the room, saving, the compiler, the editor, the agent and the examples | built, December 21, 2026: part (a) on December 20, parts (b) and (c) on December 21 (`HANDOVER.md`, "Where Step 2 Stands") |
-| 3 | A result is a resource: kept, versioned, read by other workflows, reused | not started |
+| 3 | A result is a resource: kept, versioned, read by other workflows, reused | being built, from December 22, 2026 |
 | 4 | An operation is a record: what each run read and made, how, and who asked | not started |
 | 5 | Agents through the contract: one definition for REST and MCP, approval on runs, an outside agent in a workflow | not started |
 
@@ -85,6 +85,7 @@ it. Each id is unique in the content.
 | `versions` | `id`, the dataset's or the model's `rid`, the version's `vno`, `position` |
 | `externalResources` | `id`, the resource's `rid`, its `name` when it was put on, the `revision`, `position` |
 | `results` | `id`, the `operation` and the output `port` that make it (its "makes" edge), whether it is `kept`, `position` |
+| `resultVersions` | `id`, the kept result's `rid`, the version's `vno`, `position` (from step 3) |
 | `operations` | `id`, `operatorType`, `operatorVersion`, `name`, `settings`, `inputPorts`, `outputPorts`, `disabled`, `position` |
 | `reads` | `id`, the `resource`, the `operation` and the `port` it is read into, the `file` read, the code's `symbol` |
 | `notes` | `id`, `comments`, `position` |
@@ -249,13 +250,72 @@ Left to step 3: the engine's live updates of a result read only an operation's f
 so the tile of an operation's second result shows the first one's rows. A result that is a resource of its own keeps
 them apart.
 
+## Step 3: A Result Is A Resource
+
+A result a workflow keeps becomes a resource of the catalog, as a dataset is: it has versions, it stays, other people
+and other workflows read it, and a run reads it instead of computing it again.
+
+1. **Keeping.** A result made on a workflow is kept when its node says so (`kept`), which whoever may edit the workflow
+   sets from the result's card. A kept result is a resource of the kind RESULT, made by the first run that computes it:
+   it is named after its operation (and its output, for an operation with several), it is owned by whoever asked for
+   that run, and it belongs to its workflow and its node. Taking `kept` off makes no more versions; the resource stays.
+2. **Versions.** A version is what one run computed: its table, its rows and its columns, the run, who asked for it and
+   when. A run makes a new version when no version has the key of the result's port, which is the hash of its operation
+   and of everything upstream of it, with the files they read (`KeptResults.keysOf`). So changing the operation, or
+   anything upstream of it, makes the next run's result a new version, and the old versions stay. A run whose key a
+   version has reads that version, and makes none. A plan with a loop has no keys, so each of its runs makes a new
+   version of a result it keeps. A version never changes, and nothing expires it.
+3. **Who may read it.** Its owner, and whoever may read the workflow it is kept in and every resource its versions were
+   made from: the versions of datasets and models and the external resources read upstream of it, and, for a version of
+   a kept result read upstream, what that one was made from. The workflow counts as one of them, since its operations
+   are how the result was made; without it, a result whose operations read nothing would be anyone's to read. A result
+   is not shared or made public on its own, since that would show what its sources hold to people who may not read them.
+4. **Reuse.** In place of computing a port, a run reads a version of a result the workflow keeps that has the port's
+   key, whoever made it: whoever runs the workflow may read every source of such a version. As before, it also reads a
+   result of the person's own earlier run that is not kept. Such a result stays the run's: the person's next run
+   replaces it, and it is dropped a day after its run ended. A table is dropped only once no run and no version names
+   it.
+5. **In another workflow.** A version of a kept result is put on any workflow as a node of its own (`resultVersions`),
+   and read into a data port as a result made on the workflow is. The compiler makes that read an operator that reads
+   the version's table (`ResultScanSourceOpDesc`), with its columns, found for whoever compiles, and refuses a version
+   that does not exist or that the person may not read, naming the read. The Dashboard lets the run's computing unit
+   read the tables those operators name.
+6. **Operations a run skips.** An operation a run does not execute, because the run reads saved results after it
+   instead, stands reused. Its results say the rows they hold where that is known: those of the saved result that is
+   read, or those the operation put out in the run that made the saved result read after it. A result never shows 0
+   rows because its operation did not run.
+7. **Each output its own.** The engine's live updates name the output port, so an operation with two outputs shows
+   each result's own rows.
+
+On the canvas, a result's card has Keep. A kept result shows its version on its tile, and its card lists its
+versions, newest first, with who asked for each, when, and how many rows it holds, and shows the rows of any of them.
+The resources dialog has a Results tab, in which a kept result opens its versions, as a dataset does, and one of them
+is put on. The list on the left shows the versions of results a workflow reads among its resources.
+
+| Piece | Where |
+|---|---|
+| The kind, its versions and what they were made from | `RESULT` in `resource_kind_enum`; the tables `result`, `result_version` and `result_source` in `sql/texera_ddl.sql` |
+| Who may read a result | `ResourceAccess` in `common/resource` |
+| The kind in the contract, and a version of a result on a workflow | `api/catalog/kinds/result.tsp`; `ResultVersionNode` in `api/workflow.tsp` |
+| Versions made, reused and kept from being dropped | `KeptResults`, `ExecutionCloser` and `ExecutionExpiry` in the Dashboard Service |
+| A version's rows | the result service, `GET /api/results/kept/<rid>/versions/<vno>/pages` |
+| A read of a version of a result | `WorkflowToPlan`, `ResultScanSourceOpDesc` |
+
+It is built in three parts, each ending with the app working:
+
+| Part | What it ends in |
+|---|---|
+| (a) | The kind, its versions and who may read it; the Dashboard makes versions and keeps their tables, and runs reuse them; the result service reads a version's rows |
+| (b) | A version of a kept result read on another workflow: the node, the room's rules, the compiler's read of the stored result, the canvas and the dialog's Results tab |
+| (c) | Keep and the versions on the card; the rows of operations a run skips; each output its own; the end-to-end tests, and the stack built anew |
+
 ## What Is Removed
 
 | Step | What goes |
 |---|---|
 | 1 | The SESSION kind and all that serves it; the Angular app and what builds, starts and documents it; the stack's old database |
 | 2 | The old document (operators, links, `operatorPositions`, part B's `resources`); `lib/workflow/plan.ts` and the agent service's plan building; the operator canvas and the Operators/Resources switch; the old examples; a version's path written by the app (`ResourceChip`, `lib/resource-path.ts`); a version's importance and the newest version rewritten by a move; `fast-json-patch` and `zjsonpatch`; the route that told who owns each dataset a workflow reads; `LogicalPlanPojo.upstreamOf` |
-| 3 | A result's expiry after a day; "0 rows" on a reused result |
+| 3 | A kept result's expiry after a day (a result that is not kept still goes a day after its run); "0 rows" on an operation a run skips; the first output's rows shown for every output |
 
 ## Where This Comes From
 
