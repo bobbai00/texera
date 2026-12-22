@@ -17,12 +17,26 @@
  * under the License.
  */
 
-import Ajv from "ajv";
+import Ajv, { type ValidateFunction } from "ajv";
+import type { OperatorJsonSchema } from "../../api/backend-api";
 import type { OperationNode, Port } from "../../types/workflow";
 import type { WorkflowSystemMetadata } from "./workflow-system-metadata";
 
-// Fills a type's defaults into the settings of a new operation, as the app's newOperator does.
+// Fills a type's defaults into the settings of a new operation, as the app's newOperator does. Each schema is compiled
+// once: Ajv keeps every schema it compiles for as long as it lives.
 const ajv = new Ajv({ useDefaults: true, strict: false });
+const fillers = new WeakMap<OperatorJsonSchema, ValidateFunction>();
+
+function fillerOf(schema: OperatorJsonSchema): ValidateFunction {
+  let filler = fillers.get(schema);
+  if (!filler) {
+    // Without its $id, so that a schema read again, as another object of the same id, is compiled as well.
+    const { $id: _id, ...unnamed } = schema;
+    filler = ajv.compile(unnamed);
+    fillers.set(schema, filler);
+  }
+  return filler;
+}
 
 /**
  * A new operation of an operator type, as the app makes one (operator-schema.ts): the type's version, its settings
@@ -41,10 +55,8 @@ export function newOperation(
   const additionalMetadata = metadataStore.getAdditionalMetadata(operatorType);
   if (!schema || !additionalMetadata) throw new Error(`There is no operator type ${operatorType}.`);
 
-  // Without its $id, so that one schema compiled twice is not taken for two schemas of one id.
-  const { $id: _id, ...unnamed } = schema;
   const settings: Record<string, unknown> = {};
-  ajv.compile(unnamed)(settings);
+  fillerOf(schema)(settings);
   for (const key of metadataStore.getReadSettings(operatorType)) delete settings[key];
 
   const port = (side: "input" | "output", index: number, displayName?: string, single = false): Port => ({

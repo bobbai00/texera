@@ -18,14 +18,7 @@
  */
 
 import { Subject, type Observable, type Subscription } from "rxjs";
-import type {
-  ExternalResourceNode,
-  OperationNode,
-  Point,
-  ResultNode,
-  VersionNode,
-  WorkflowContent,
-} from "../types/workflow";
+import type { Point, WorkflowContent } from "../types/workflow";
 import { emptyWorkflow } from "../api/workflow-api";
 import { codePort } from "./util/operation-ports";
 import { isExecuted, upstreamOf } from "./util/workflow-graph";
@@ -59,26 +52,6 @@ export class WorkflowState {
   changeWorkflowContent(content: WorkflowContent): void {
     this.content = structuredClone(content);
     this.changed.next();
-  }
-
-  getOperations(): OperationNode[] {
-    return this.content.operations;
-  }
-
-  getOperation(id: string): OperationNode | undefined {
-    return this.content.operations.find(operation => operation.id === id);
-  }
-
-  getResult(id: string): ResultNode | undefined {
-    return this.content.results.find(result => result.id === id);
-  }
-
-  getVersion(id: string): VersionNode | undefined {
-    return this.content.versions.find(version => version.id === id);
-  }
-
-  getExternalResource(id: string): ExternalResourceNode | undefined {
-    return this.content.externalResources.find(resource => resource.id === id);
   }
 
   /** Where a node of the workflow is: a resource, a result, an operation or a note. */

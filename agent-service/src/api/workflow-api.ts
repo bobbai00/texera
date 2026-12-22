@@ -60,7 +60,7 @@ export function emptyWorkflow(): WorkflowContent {
  * Saved content as the agent reads it, as the app's parseContent does: a workflow that was never saved, or saved
  * empty, is the empty workflow, and the parts a hand-made workflow may leave out are filled in.
  */
-export function parseContent(saved: unknown): WorkflowContent {
+function parseContent(saved: unknown): WorkflowContent {
   const parsed = (
     typeof saved === "string" ? (saved ? JSON.parse(saved) : {}) : (saved ?? {})
   ) as Partial<WorkflowContent>;

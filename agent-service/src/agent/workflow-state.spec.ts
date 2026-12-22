@@ -79,21 +79,15 @@ describe("WorkflowState: the workflow it holds", () => {
     changed.operations[1].name = "Keep 2024";
     state.changeWorkflowContent(changed);
     expect(told).toBe(1);
-    expect(state.getOperation("op2")?.name).toBe("Keep 2024");
+    expect(state.getWorkflowContent().operations[1].name).toBe("Keep 2024");
   });
 
-  test("finds each node by its id: operations, results, versions and external resources", () => {
-    const content = scanned();
-    content.externalResources = [externalResource("e1", 40)];
-    const state = holding(content);
+  test("gives a copy of the workflow, which a change to it leaves as it is", () => {
+    const state = holding(pipeline());
 
-    expect(state.getOperations().map(each => each.id)).toEqual(["op1", "op2", "op3"]);
-    expect(state.getOperation("op2")?.operatorType).toBe("TestOp");
-    expect(state.getResult("op1:output-0")?.operation).toBe("op1");
-    expect(state.getVersion("v1")).toMatchObject({ rid: 12, vno: 3 });
-    expect(state.getExternalResource("e1")).toMatchObject({ rid: 40, name: "repo" });
-    expect(state.getOperation("op1:output-0")).toBeUndefined();
-    expect(state.getResult("op1")).toBeUndefined();
+    state.getWorkflowContent().operations[1].name = "Changed in the copy";
+
+    expect(state.getWorkflowContent().operations[1].name).toBe(pipeline().operations[1].name);
   });
 
   test("says where any node stands, and nothing of one it does not have", () => {
