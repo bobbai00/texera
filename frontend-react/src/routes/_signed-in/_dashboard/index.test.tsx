@@ -19,7 +19,7 @@
 
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import type { ChatStep, ResourceReference } from "@/features/agent/protocol";
+import type { ChatStep, Reference, ResourceReference } from "@/features/agent/protocol";
 import { admin, reader, type TestUser } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { addChat } from "@/testing/mock-api/agent";
@@ -39,7 +39,7 @@ const newPatients: ResourceReference = {
   ownerEmail: "texera",
   description: "154 women the model never saw",
   version: "v1",
-  path: "/dataset/texera/New-patients/v1",
+  vno: 1,
 };
 
 const chatOf = () => screen.findByRole("region", { name: "Agent" });
@@ -127,6 +127,37 @@ describe("the start page", () => {
     // The cards of what the user has are gone: the chat is what the page is about now, under its name.
     expect(screen.queryByRole("region", { name: "Datasets" })).not.toBeInTheDocument();
     expect(await within(await chatOf()).findByRole("heading", { name: "What data do we have?" })).toBeVisible();
+  });
+
+  it("makes a file brought to the chat a dataset of the user's, which goes with the next message by its version", async () => {
+    const asked: Reference[][] = [];
+    db.agent.answer = ({ references }) => {
+      asked.push(references);
+      return [{ content: "It holds one penguin." }];
+    };
+    const { user } = renderApp("/", { signedIn: signedInUserFor(admin) });
+    await chatOf();
+
+    await user.upload(screen.getByLabelText("File to attach"), new File(["species\nAdelie\n"], "penguins.csv"));
+    const picked = await screen.findByRole("list", { name: "Picked to go with your message" });
+    await waitFor(() => expect(db.datasets).toHaveLength(1));
+    const [dataset] = db.datasets;
+    expect(await within(picked).findByText(dataset.name)).toBeVisible();
+    await user.type(box(), "What is in this file?{Enter}");
+
+    // The agent is told which version of it to read, by its number, as a workflow reads it.
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0]).toEqual([
+      {
+        kind: "dataset",
+        id: dataset.did,
+        name: dataset.name,
+        ownerEmail: admin.email,
+        description: "Attached to a chat with the agent: penguins.csv",
+        version: dataset.versions[0].name,
+        vno: 1,
+      },
+    ]);
   });
 
   it("moves to the workflow the agent starts, with the chat beside its canvas, and the workflow is made in the chat", async () => {

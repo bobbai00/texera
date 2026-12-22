@@ -91,8 +91,8 @@ function withResources(): Decorator {
     queryClient.setQueryData(resourceListQuery({ kind: "model", keywords: "" }).queryKey, list([finder]));
     queryClient.setQueryData(resourceListQuery({ kind: "external-resource", keywords: "" }).queryKey, list([utils]));
     queryClient.setQueryData(versionListQuery({ kind: "dataset", id: nhanes.id }).queryKey, [
-      { id: 72, name: "v2", createdAt: created + 2 * day },
-      { id: 71, name: "v1", createdAt: created + day },
+      { id: 72, vno: 2, name: "v2", createdAt: created + 2 * day },
+      { id: 71, vno: 1, name: "v1", createdAt: created + day },
     ]);
     return <Story />;
   };
@@ -114,7 +114,7 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/** A dataset opens its versions, newest first; choosing one puts it on the workflow by its path, and closes the dialog. */
+/** A dataset opens its versions, newest first; choosing one puts it on the workflow by its ids, and closes the dialog. */
 export const AVersion: Story = {
   play: async ({ canvas, args }) => {
     await userEvent.click(canvas.getByRole("button", { name: "Put a resource on this workflow" }));
@@ -134,7 +134,7 @@ export const AVersion: Story = {
         .map(each => each.textContent)
     ).toEqual(["v2Nov 14, 2026", "v1Nov 13, 2026"]);
     await userEvent.click(within(versions).getByRole("button", { name: /^v1/ }));
-    await expect(args.onPut).toHaveBeenCalledWith({ path: "/dataset/alice@example.com/nhanes-2017/v1" });
+    await expect(args.onPut).toHaveBeenCalledWith({ rid: nhanes.id, vno: 1 });
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   },
 };

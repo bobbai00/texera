@@ -112,8 +112,8 @@ const drawing = { timeout: 5000 };
 
 /**
  * A workflow's canvas in the story, or another canvas by its label, once it is drawn as it stays: React Flow shows each
- * card and chip only once it has measured it, places a card's chips by the card's size, and fits the workflow into
- * view, each a moment after the other. It is drawn once everything on it is shown, and nothing moved over two frames.
+ * node only once it has measured it, and brings the workflow into view a moment after. It is drawn once everything on
+ * it is shown, and nothing moved over two frames.
  */
 export async function drawnCanvas(canvasElement: HTMLElement, label = "Workflow canvas"): Promise<HTMLElement> {
   const flow = await within(canvasElement).findByLabelText(label, {}, drawing);
@@ -132,6 +132,3 @@ export async function drawnCanvas(canvasElement: HTMLElement, label = "Workflow 
   }, drawing);
   return flow;
 }
-
-/** An operator's card on a canvas, by the name it goes by: React Flow makes each a group. */
-export const cardOf = (flow: HTMLElement, name: string) => within(flow).getByRole("group", { name });

@@ -26,11 +26,22 @@ export interface ScreenPoint {
 }
 
 /**
- * Drags something on a workflow's canvas, such as an operator's card, as a mouse does: pressed on it at the first
- * place, then moved through the others and let go at the last, on the window, where d3, which React Flow drags with,
- * follows it. React Flow starts a drag once the mouse has moved a little, and what is dragged follows the mouse from
- * there, so the first move starts it. jsdom gives an event no window of its own, nor the canvas a size, which d3 and
- * React Flow's panning at the canvas's edge need: the canvas is given one large enough that nothing is near its edge.
+ * An event of the left mouse button, at a place on the screen, with the window it happens in, as a browser gives it.
+ * Neither jsdom nor user-event gives an event its window, which d3, which React Flow drags with, takes the document
+ * from as soon as the mouse is pressed on what can be dragged: a node, or the canvas around them.
+ */
+function mouse(type: string, at: ScreenPoint) {
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, ...at });
+  Object.defineProperty(event, "view", { value: window });
+  return event;
+}
+
+/**
+ * Drags something on a workflow's canvas, such as an operation's mark, as a mouse does: pressed on it at the first
+ * place, then moved through the others and let go at the last, on the window, where d3 follows it. React Flow starts a
+ * drag once the mouse has moved a little, and what is dragged follows the mouse from there, so the first move starts
+ * it. jsdom gives the canvas no size, which React Flow's panning at the canvas's edge needs: the canvas is given one
+ * large enough that nothing is near its edge.
  */
 export function dragOnCanvas(element: HTMLElement, [from, ...through]: [ScreenPoint, ...ScreenPoint[]]) {
   const canvas = element.closest<HTMLElement>(".react-flow");
@@ -38,14 +49,23 @@ export function dragOnCanvas(element: HTMLElement, [from, ...through]: [ScreenPo
   const size = 10_000;
   canvas.getBoundingClientRect = () =>
     ({ x: 0, y: 0, left: 0, top: 0, right: size, bottom: size, width: size, height: size }) as DOMRect;
-  const mouse = (type: string, at: ScreenPoint) => {
-    const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, ...at });
-    Object.defineProperty(event, "view", { value: window });
-    return event;
-  };
   act(() => {
     element.dispatchEvent(mouse("mousedown", from));
     for (const at of through) window.dispatchEvent(mouse("mousemove", at));
     window.dispatchEvent(mouse("mouseup", through.at(-1) ?? from));
+  });
+}
+
+/**
+ * Clicks something drawn on a workflow's canvas, such as an operation's mark or a result's tile, as a mouse does:
+ * pressed on it, which focuses it, let go without moving, and so a click. user-event's click does the same with events
+ * that have no window, which d3 fails on as soon as the mouse is pressed on a node.
+ */
+export function clickOnCanvas(element: HTMLElement) {
+  const at = { clientX: 0, clientY: 0 };
+  act(() => {
+    if (element.dispatchEvent(mouse("mousedown", at))) element.focus();
+    element.dispatchEvent(mouse("mouseup", at));
+    element.dispatchEvent(mouse("click", at));
   });
 }

@@ -59,7 +59,9 @@ function withModel(): Decorator {
     withoutProjects(queryClient);
     const ref = { kind: "model", id: finder.id } as const;
     queryClient.setQueryData(versionedResourceQuery(ref).queryKey, finder);
-    queryClient.setQueryData(versionListQuery(ref).queryKey, [{ id: 31, name: "v1 - fitted", createdAt: created }]);
+    queryClient.setQueryData(versionListQuery(ref).queryKey, [
+      { id: 31, vno: 1, name: "v1 - fitted", createdAt: created },
+    ]);
     queryClient.setQueryData(fileTreeQuery(ref, 31).queryKey, files);
     queryClient.setQueryData(filePreviewQuery(ref, files[0]).queryKey, readme);
     return <Story />;

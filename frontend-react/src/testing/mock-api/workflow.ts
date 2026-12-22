@@ -43,7 +43,7 @@ export interface MockWorkflow {
   /** In epoch milliseconds. */
   creationTime: number;
   lastModifiedTime: number;
-  /** What each save that changed the content saved, and when, oldest first: the workflow's versions. */
+  /** What each save that changed more than where nodes stand saved, and when, oldest first: the workflow's versions. */
   saves: [time: number, content: WorkflowContent][];
 }
 
@@ -183,9 +183,10 @@ export function workflowHandlers(db: MockDb) {
     }),
 
     // POST /workflow/persist {wid, name, description, content}: saves the three fields, and makes a version when
-    // the content differs in more than where its nodes stand; a save that only moves nodes is written into the newest
-    // version instead, so the newest version is always the workflow as it is saved (WorkflowVersionResource). It
-    // answers with the saved row.
+    // the content differs from the newest version in more than where its nodes stand. A save that only moves nodes
+    // makes none and leaves every version as it is: a version is never changed once it is written, because an
+    // execution's record names the version that ran (WorkflowVersionResource.insertVersion). It answers with the
+    // saved row.
     http.post("/api/workflow/persist", async ({ request }) => {
       const user = signedInUser(db, request);
       if (user instanceof Response) return user;
@@ -196,8 +197,7 @@ export function workflowHandlers(db: MockDb) {
       }
       const content = parseContent(saved.content);
       const newest = workflow.saves.at(-1);
-      if (newest && sameButPlaces(newest[1], content)) newest[1] = content;
-      else workflow.saves.push([Date.now(), content]);
+      if (!newest || !sameButPlaces(newest[1], content)) workflow.saves.push([Date.now(), content]);
       Object.assign(workflow, { name: saved.name, description: saved.description, content: saved.content });
       return HttpResponse.json(workflow);
     }),

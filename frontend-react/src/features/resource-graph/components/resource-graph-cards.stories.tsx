@@ -21,33 +21,38 @@
 // (resource-graph-canvas.stories.tsx).
 
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { expect, waitFor, within } from "storybook/test";
-import type { ExternalNode, Operation, VersionNode } from "@/lib/resource-graph/graph";
+import { versionNodeQuery } from "@/components/resource/version-node";
+import type { ExternalResource, Operation, VersionResource } from "@/lib/resource-graph/graph";
 import type { ResultStatus } from "@/lib/resource-graph/states";
-import { parseResourcePath } from "@/lib/resource-path";
+import type { ResourcePath } from "@/lib/resource-path";
 import type { Collaborator } from "@/lib/workflow/room";
 import { backendRequests, recordRequests, smallText } from "@/testing/stories";
-import { operator } from "@/testing/workflow";
+import { externalResource, operation, version } from "@/testing/workflow";
 import { OperationCard } from "./operation-card";
 import { OperationMark } from "./operation-mark";
 import { ResourceCapsule } from "./resource-capsule";
 import { ResultTile } from "./result-tile";
 
-/** A version of a dataset or a model, by its path. */
-const version = (path: string): VersionNode => {
-  const parsed = parseResourcePath(path)!;
-  return { kind: parsed.kind, id: path, path: parsed };
-};
+/** A version on a workflow, by its ids, with what the catalog says it is. */
+const versionOf = (rid: number, vno: number, path: ResourcePath): { node: VersionResource; path: ResourcePath } => ({
+  node: { kind: "version", id: path.name, node: version(path.name, rid, vno) },
+  path,
+});
 
-const penguins = version("/dataset/texera/penguins/v1");
-const resnet = version("/model/texera/resnet/v3 - fine-tuned on the island photos");
-const brainglobe: ExternalNode = {
+const penguins = versionOf(3, 1, { kind: "dataset", owner: "texera", name: "penguins", version: "v1" });
+const resnet = versionOf(4, 3, {
+  kind: "model",
+  owner: "texera",
+  name: "resnet",
+  version: "v3 - fine-tuned on the island photos",
+});
+const brainglobe: ExternalResource = {
   kind: "external-resource",
-  id: "/external-resource/9/3f9c2e1d8a",
-  rid: 9,
-  name: "brainglobe",
-  revision: "3f9c2e1d8a",
+  id: "brainglobe",
+  node: externalResource("brainglobe", 9, "3f9c2e1d8a", "brainglobe"),
 };
 
 const status = (rest: Partial<ResultStatus>): ResultStatus => ({
@@ -57,10 +62,10 @@ const status = (rest: Partial<ResultStatus>): ResultStatus => ({
   ...rest,
 });
 
-/** An operation, as a graph of resources reads it from an operator, under a name of its own. */
-const operation = (operatorType: string, name: string, rest: Partial<Operation> = {}): Operation => ({
+/** An operation, as a graph of resources reads it from a workflow, under a name of its own. */
+const graphOperation = (operatorType: string, name: string, rest: Partial<Operation> = {}): Operation => ({
   id: name,
-  operator: operator(operatorType, name),
+  node: operation(operatorType, name),
   name,
   reads: [],
   makes: ["result"],
@@ -111,16 +116,25 @@ type Story = StoryObj<typeof meta>;
 /**
  * A resource that has a name of its own, as a capsule in its kind's color: a version of a dataset, of a model, and an
  * external resource at a commit. Under its name, its kind and which version it is, which a long version's name cuts
- * short.
+ * short. What the catalog says each version is, is in the story's cache.
  */
 export const Capsules: Story = {
+  decorators: [
+    Story => {
+      const queryClient = useQueryClient();
+      for (const { node, path } of [penguins, resnet]) {
+        queryClient.setQueryData(versionNodeQuery(node.node, "user").queryKey, path);
+      }
+      return <Story />;
+    },
+  ],
   render: () => (
     <div className="flex flex-wrap gap-8">
       <Shown state="Dataset">
-        <ResourceCapsule node={penguins} />
+        <ResourceCapsule node={penguins.node} />
       </Shown>
       <Shown state="Model">
-        <ResourceCapsule node={resnet} />
+        <ResourceCapsule node={resnet.node} />
       </Shown>
       <Shown state="External resource">
         <ResourceCapsule node={brainglobe} />
@@ -273,7 +287,7 @@ export const Marks: Story = {
       <Shown state="Alone, with two results">
         <MarkRoom>
           <OperationMark
-            operation={operation("Split", "Train and test", { makes: ["train", "test"] })}
+            operation={graphOperation("Split", "Train and test", { makes: ["train", "test"] })}
             typeName="Split"
             joined={false}
             onToggle={() => {}}
@@ -284,7 +298,7 @@ export const Marks: Story = {
         <MarkRoom>
           <div className="w-58">
             <OperationMark
-              operation={operation("Filter", "Heavier ones")}
+              operation={graphOperation("Filter", "Heavier ones")}
               typeName="Filter"
               joined
               onToggle={() => {}}
@@ -295,7 +309,7 @@ export const Marks: Story = {
       <Shown state="Someone else at it">
         <MarkRoom>
           <OperationMark
-            operation={operation("Filter", "Heavier ones")}
+            operation={graphOperation("Filter", "Heavier ones")}
             typeName="Filter"
             joined={false}
             present={[grace]}
@@ -306,7 +320,7 @@ export const Marks: Story = {
       <Shown state="Two others at it">
         <MarkRoom>
           <OperationMark
-            operation={operation("Filter", "Heavier ones")}
+            operation={graphOperation("Filter", "Heavier ones")}
             typeName="Filter"
             joined={false}
             present={[grace, alan]}
@@ -317,7 +331,7 @@ export const Marks: Story = {
       <Shown state="Left out of executions">
         <MarkRoom>
           <OperationMark
-            operation={operation("Sort", "Sorted", { disabled: true })}
+            operation={graphOperation("Sort", "Sorted", { disabled: true })}
             typeName="Sort"
             joined={false}
             onToggle={() => {}}
@@ -327,7 +341,7 @@ export const Marks: Story = {
       <Shown state="Open">
         <MarkRoom>
           <OperationMark
-            operation={operation("Limit", "First five")}
+            operation={graphOperation("Limit", "First five")}
             typeName="Limit"
             joined={false}
             open

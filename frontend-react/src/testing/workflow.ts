@@ -18,6 +18,8 @@
  */
 
 import { resultsMadeBy } from "@/lib/resource-graph/edit";
+import { resourceGraphOf } from "@/lib/resource-graph/graph";
+import { resourceGraphLayout } from "@/lib/resource-graph/layout";
 import {
   codePort,
   emptyContent,
@@ -26,6 +28,7 @@ import {
   type NoteComment,
   type OperationNode,
   parameterPort,
+  placesOf,
   type Point,
   type Read,
   resultIdOf,
@@ -136,5 +139,21 @@ export function piece(
     operations: placed,
     reads,
     notes: [],
+  };
+}
+
+/** A workflow with each node where "Arrange the workflow" puts it, as someone who arranged it keeps it. */
+export function arranged(content: WorkflowContent): WorkflowContent {
+  const schemas = new Map(operatorMetadata.operators.map(schema => [schema.operatorType, schema]));
+  const places = resourceGraphLayout(resourceGraphOf(content, schemas), placesOf(content));
+  const placed = <T extends { id: string; position: Point }>(nodes: T[]) =>
+    nodes.map(node => ({ ...node, position: places[node.id] ?? node.position }));
+  return {
+    ...content,
+    versions: placed(content.versions),
+    externalResources: placed(content.externalResources),
+    results: placed(content.results),
+    operations: placed(content.operations),
+    notes: placed(content.notes),
   };
 }

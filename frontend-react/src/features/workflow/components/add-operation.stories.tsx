@@ -20,42 +20,31 @@
 import type { Decorator, Meta, StoryObj } from "@storybook/react-vite";
 import { useQueryClient } from "@tanstack/react-query";
 import { expect, fn, screen, userEvent, waitFor, within } from "storybook/test";
-import { resourceLookupQuery, type VersionedResource, versionListQuery } from "@/components/resource/api";
+import { versionListQuery } from "@/components/resource/api";
 import { fileTreeQuery } from "@/components/resource/version-files";
+import { versionNodeQuery } from "@/components/resource/version-node";
 import { OperatorMenu } from "@/features/workflow/components/operator-menu";
-import type { VersionNode } from "@/lib/resource-graph/graph";
+import type { ResourcePath } from "@/lib/resource-path";
 import { backendRequests, recordRequests, smallText } from "@/testing/stories";
-import { operatorMetadata } from "@/testing/workflow";
+import { operatorMetadata, version } from "@/testing/workflow";
 import { AddOperation } from "./add-operation";
 
 const created = Date.UTC(2026, 10, 12, 12);
 
-/** A version of Alice's survey on the workflow, as its graph draws it. */
-const survey: VersionNode = {
-  kind: "dataset",
-  id: "dataset:/alice@example.com/nhanes-2017/v1",
-  path: { kind: "dataset", owner: "alice@example.com", name: "nhanes-2017", version: "v1" },
-};
+/** The first version of Alice's survey, dataset 7, on the workflow. */
+const survey = version("survey", 7, 1);
 
-/** The survey, as the user reads it. */
-const nhanes: VersionedResource = {
-  kind: "dataset",
-  id: 7,
-  name: "nhanes-2017",
-  description: "",
-  owner: "alice@example.com",
-  createdAt: created,
-  access: "owner",
-};
+/** What the catalog says the survey's version is. */
+const surveyPath: ResourcePath = { kind: "dataset", owner: "alice@example.com", name: "nhanes-2017", version: "v1" };
 
 /** The survey's version and its files, as the cache holds them: the exam, and the glucose readings in a folder. */
 function withSurvey(): Decorator {
   return Story => {
     const queryClient = useQueryClient();
     const parentDir = "/dataset/alice@example.com/nhanes-2017/v1";
-    queryClient.setQueryData(resourceLookupQuery(survey.path, "user").queryKey, nhanes);
+    queryClient.setQueryData(versionNodeQuery(survey, "user").queryKey, surveyPath);
     queryClient.setQueryData(versionListQuery({ kind: "dataset", id: 7 }).queryKey, [
-      { id: 71, name: "v1", createdAt: created },
+      { id: 71, vno: 1, name: "v1", createdAt: created },
     ]);
     queryClient.setQueryData(fileTreeQuery({ kind: "dataset", id: 7 }, 71).queryKey, [
       { type: "file", name: "exam.csv", parentDir, size: 48_211 },
@@ -99,7 +88,7 @@ type Story = StoryObj<typeof meta>;
 
 /**
  * From a version: its first file is chosen to begin with, and another with a click. A type that reads no file is
- * greyed, and says why; one that does is added, reading the file chosen.
+ * greyed, and says why; one that does is added, reading the file chosen, by its path in the version.
  */
 export const FromAVersion: Story = {
   play: async ({ args }) => {
@@ -115,7 +104,7 @@ export const FromAVersion: Story = {
     await expect(within(dialog).getByRole("button", { name: "Filter" })).toHaveAttribute("aria-disabled", "true");
     await expect(within(dialog).getByRole("button", { name: "Filter" })).toHaveAttribute("title", "It reads no file.");
     await userEvent.click(within(dialog).getByRole("button", { name: "CSV File Scan" }));
-    await expect(args.onAdd).toHaveBeenCalledWith("CSVFileScan", "/dataset/alice@example.com/nhanes-2017/v1/exam.csv");
+    await expect(args.onAdd).toHaveBeenCalledWith("CSVFileScan", "exam.csv");
   },
 };
 

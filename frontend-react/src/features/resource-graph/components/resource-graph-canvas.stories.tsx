@@ -17,81 +17,136 @@
  * under the License.
  */
 
-import type { Meta, StoryObj } from "@storybook/react-vite";
+import type { Decorator, Meta, StoryObj } from "@storybook/react-vite";
+import { useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
+import { versionNodeQuery } from "@/components/resource/version-node";
+import { FloatingArea } from "@/components/floating/floating-area";
 import type { OperatorProgress, OperatorResult } from "@/lib/execution/client";
+import type { ResourcePath } from "@/lib/resource-path";
 import type { PortSchemas } from "@/lib/workflow/compilation";
-import type { Operator } from "@/lib/workflow/model";
+import type { OperationNode, VersionNode, WorkflowContent } from "@/lib/workflow/model";
 import type { Collaborator } from "@/lib/workflow/room";
 import { backendRequests, drawnCanvas, recordRequests, smallText } from "@/testing/stories";
-import { link, operator, operatorMetadata, workflowContent } from "@/testing/workflow";
-import { ResourceGraphCanvas } from "./resource-graph-canvas";
+import {
+  arranged,
+  note,
+  operation,
+  operatorMetadata,
+  read,
+  readFile,
+  readParameter,
+  version,
+  workflowContent,
+} from "@/testing/workflow";
+import type { Opened } from "./graph-canvas";
+import { ResourceGraphCanvas, type ResourceGraphCanvasProps } from "./resource-graph-canvas";
 
 const schemas = new Map(operatorMetadata.operators.map(schema => [schema.operatorType, schema]));
 
-/** A version of a dataset of penguins, and one of islands, as the admin keeps them, and a model of theirs. */
-const penguins = "/dataset/texera/penguins/v1";
-const islands = "/dataset/texera/islands/v2";
-const sizer = "/model/texera/penguin-sizer/v3";
+/** A version of a dataset of penguins, and one of islands, as the admin keeps them, and a model of theirs, by ids. */
+const penguins = version("penguins", 3, 1);
+const islands = version("islands", 4, 2);
+const sizer = version("sizer", 5, 3);
+/** What the catalog says each version is. */
+const catalog: [VersionNode, ResourcePath][] = [
+  [penguins, { kind: "dataset", owner: "texera", name: "penguins", version: "v1" }],
+  [islands, { kind: "dataset", owner: "texera", name: "islands", version: "v2" }],
+  [sizer, { kind: "model", owner: "texera", name: "penguin-sizer", version: "v3" }],
+];
+/** The path of each version, which its capsule's title gives. */
+const [penguinsPath, islandsPath, sizerPath] = [
+  "/dataset/texera/penguins/v1",
+  "/dataset/texera/islands/v2",
+  "/model/texera/penguin-sizer/v3",
+];
 
-/** An operator under a name of its own, as people name theirs. */
-const named = (each: Operator, customDisplayName: string): Operator => ({ ...each, customDisplayName });
-const scan = (id: string, name: string, file: string) => named(operator("CSVFileScan", id, { fileName: file }), name);
-/** A Python UDF that takes a model as a parameter. */
-const applying = (id: string, name: string, model: string) =>
+/** An operation under a name of its own, as people name theirs. */
+const named = (each: OperationNode, name: string): OperationNode => ({ ...each, name });
+/** A Python UDF that takes a model as its parameter `model`. */
+const applying = (id: string, name: string) =>
   named(
-    operator("PythonUDFV2", id, {
-      uiParameters: [
-        { attribute: { attributeName: "model", attributeType: "string" }, value: model, inputType: "model" },
-      ],
+    operation("PythonUDFV2", id, {
+      uiParameters: [{ attribute: { attributeName: "model", attributeType: "string" }, value: "", inputType: "model" }],
     }),
     name
   );
 
 /** The penguins of a file, the heavier ones, and the first five of those: scan -> filter -> limit. */
-const chain = workflowContent(
-  [
-    scan("scan", "Load penguins", `${penguins}/penguins.csv`),
-    named(
-      operator("Filter", "filter", { predicates: [{ attribute: "mass", condition: ">", value: "3600" }] }),
-      "Heavier ones"
-    ),
-    named(operator("Limit", "limit", { limit: 5 }), "First five"),
-  ],
-  [link("scan", "filter"), link("filter", "limit")]
+const chain = arranged(
+  workflowContent(
+    [
+      named(operation("CSVFileScan", "scan"), "Load penguins"),
+      named(
+        operation("Filter", "filter", { predicates: [{ attribute: "mass", condition: ">", value: "3600" }] }),
+        "Heavier ones"
+      ),
+      named(operation("Limit", "limit", { limit: 5 }), "First five"),
+    ],
+    [readFile("penguins", "scan", "penguins.csv"), read("scan", "filter"), read("filter", "limit")],
+    [penguins]
+  )
 );
 
 /** Penguins joined to the islands they live on, sorted: two scans of two datasets -> join -> sort. */
-const join = workflowContent(
-  [
-    scan("penguins", "Load penguins", `${penguins}/penguins.csv`),
-    scan("islands", "Load islands", `${islands}/islands.csv`),
-    named(operator("HashJoin", "join"), "Penguins with their island"),
-    named(operator("Sort", "sort"), "By island"),
-  ],
-  [link("penguins", "join", 0), link("islands", "join", 1), link("join", "sort")]
+const join = arranged(
+  workflowContent(
+    [
+      named(operation("CSVFileScan", "penguins-scan"), "Load penguins"),
+      named(operation("CSVFileScan", "islands-scan"), "Load islands"),
+      named(operation("HashJoin", "join"), "Penguins with their island"),
+      named(operation("Sort", "sort"), "By island"),
+    ],
+    [
+      readFile("penguins", "penguins-scan", "penguins.csv"),
+      readFile("islands", "islands-scan", "islands.csv"),
+      read("penguins-scan", "join", 0),
+      read("islands-scan", "join", 1),
+      read("join", "sort"),
+    ],
+    [penguins, islands]
+  )
 );
 
-/** Penguins split in two, and the first five of each part: an operator with two outputs, each read on. */
-const split = workflowContent(
-  [
-    scan("scan", "Load penguins", `${penguins}/penguins.csv`),
-    named(operator("Split", "split"), "Train and test"),
-    named(operator("Limit", "train"), "First five to train on"),
-    named(operator("Limit", "test"), "First five to test on"),
-  ],
-  [link("scan", "split"), link("split", "train", 0, 0), link("split", "test", 0, 1)]
+/** Penguins split in two, and the first five of each part: an operation with two outputs, each read on. */
+const split = arranged(
+  workflowContent(
+    [
+      named(operation("CSVFileScan", "scan"), "Load penguins"),
+      named(operation("Split", "split"), "Train and test"),
+      named(operation("Limit", "train"), "First five to train on"),
+      named(operation("Limit", "test"), "First five to test on"),
+    ],
+    [
+      readFile("penguins", "scan", "penguins.csv"),
+      read("scan", "split"),
+      read("split", "train", 0, 0),
+      read("split", "test", 0, 1),
+    ],
+    [penguins]
+  )
 );
 
 /** Two files of one version of the penguins, read by two scans, put together, and sized by a model. */
-const readTwice = workflowContent(
-  [
-    scan("biscoe", "Biscoe penguins", `${penguins}/biscoe.csv`),
-    scan("dream", "Dream penguins", `${penguins}/dream.csv`),
-    named(operator("Union", "union"), "All penguins"),
-    applying("size", "Size them", sizer),
-  ],
-  [link("biscoe", "union"), link("dream", "union"), link("union", "size")]
+const readTwice = arranged(
+  workflowContent(
+    [
+      named(operation("CSVFileScan", "biscoe"), "Biscoe penguins"),
+      named(operation("CSVFileScan", "dream"), "Dream penguins"),
+      named(operation("Union", "union"), "All penguins"),
+      applying("size", "Size them"),
+    ],
+    [
+      readFile("penguins", "biscoe", "biscoe.csv"),
+      readFile("penguins", "dream", "dream.csv"),
+      read("biscoe", "union"),
+      read("dream", "union"),
+      read("union", "size"),
+      readParameter("sizer", "size", "model"),
+    ],
+    [penguins, sizer]
+  )
 );
 
 const done = (inputRows: number, outputRows: number): OperatorProgress => ({
@@ -102,16 +157,16 @@ const done = (inputRows: number, outputRows: number): OperatorProgress => ({
 const rows = (totalRows: number): OperatorResult => ({ kind: "table", totalRows, revision: 1 });
 const columns = (count: number) =>
   Array.from({ length: count }, (_, index) => ({ attributeName: `column${index}`, attributeType: "string" as const }));
-/** The columns each operator puts out, as the compiling service says, all on its first output but where given. */
+/** The columns each operation puts out, as the compiling service says, all on its first output but where given. */
 const outputsOf = (counts: Record<string, number | number[]>): PortSchemas =>
   Object.fromEntries(
     Object.entries(counts).map(([id, count]) => [id, (Array.isArray(count) ? count : [count]).map(columns)])
   );
 
 /** What the card of a result holds, in place of what the feature that executes the workflow shows of it. */
-const result = (operatorId: string) => <p className="p-3 text-sm">What {operatorId} kept</p>;
+const result = (operationId: string) => <p className="p-3 text-sm">What {operationId} kept</p>;
 /** What the card of an operation holds, in place of the editor's settings to read. */
-const settings = (each: Operator) => <p className="text-sm">The settings of {each.customDisplayName}</p>;
+const settings = (each: OperationNode) => <p className="text-sm">The settings of {each.name}</p>;
 
 const grace: Collaborator = { clientId: 7, name: "Grace", color: 2, selection: ["filter"] };
 
@@ -143,6 +198,9 @@ function overlapping(flow: HTMLElement): string[] {
   );
 }
 
+/** The node of the canvas with this id on the workflow. */
+const nodeOf = (flow: HTMLElement, id: string) =>
+  flow.querySelector<HTMLElement>(`.react-flow__node[data-id="${id}"]`)!;
 /** The capsule of a version, by its path, of which there is one. */
 const capsuleOf = (flow: HTMLElement, path: string) => within(flow).getByTitle(path);
 /** The mark of an operation, by its name, of which there is one. */
@@ -150,20 +208,41 @@ const markOf = (flow: HTMLElement, name: string) => within(flow).getByRole("butt
 /** The tile of a result, by the name of the operation that makes it. */
 const tileOf = (flow: HTMLElement, name: string) =>
   within(flow).getByText(new RegExp(`^Result of ${name}`)).parentElement!;
-/** The lines on the canvas whose ids start so. */
-const linesFrom = (flow: HTMLElement, start: string) =>
-  [...flow.querySelectorAll<SVGGElement>(".react-flow__edge")].filter(line => line.dataset.id?.startsWith(start));
+/** The lines on the canvas: those of reads, by the reads' ids, and those from an operation to what it makes. */
+const lines = (flow: HTMLElement) => [...flow.querySelectorAll<SVGGElement>(".react-flow__edge")];
+const madeLines = (flow: HTMLElement, from = "") =>
+  lines(flow).filter(line => line.dataset.id?.startsWith(`made:${from}`));
+const readLines = (flow: HTMLElement) => lines(flow).filter(line => !line.dataset.id?.startsWith("made:"));
+
+/** The canvas as a page puts it: in an area panels float over, with the card that is open kept by the page. */
+function CanvasOnAPage(props: Omit<ResourceGraphCanvasProps, "opened" | "onOpen">) {
+  const [opened, setOpened] = useState<Opened>();
+  return (
+    <FloatingArea
+      className="h-150 w-300 rounded-lg border"
+      panels={null}>
+      <ResourceGraphCanvas
+        {...props}
+        opened={opened}
+        onOpen={setOpened}
+      />
+    </FloatingArea>
+  );
+}
+
+/** Puts what the catalog says of each version in the story's cache, so no capsule asks the backend. */
+function withCatalog(): Decorator {
+  return Story => {
+    const queryClient = useQueryClient();
+    for (const [node, path] of catalog) queryClient.setQueryData(versionNodeQuery(node, "user").queryKey, path);
+    return <Story />;
+  };
+}
 
 const meta = {
-  component: ResourceGraphCanvas,
+  component: CanvasOnAPage,
   args: { content: chain, schemas, result, settings },
-  decorators: [
-    Story => (
-      <div className="h-150 w-300 rounded-lg border">
-        <Story />
-      </div>
-    ),
-  ],
+  decorators: [withCatalog()],
   beforeEach: () => {
     localStorage.clear();
     return recordRequests();
@@ -173,15 +252,15 @@ const meta = {
     await expect(backendRequests()).toEqual([]);
     await expect(smallText()).toEqual([]);
   },
-} satisfies Meta<typeof ResourceGraphCanvas>;
+} satisfies Meta<typeof CanvasOnAPage>;
 
 export default meta;
 
 type Story = StoryObj<typeof meta>;
 
 /**
- * A chain, executed: the version the scan reads, and each operator once, as the operation that makes its result from
- * the one before. The last result was kept, and opens; the others were made and not kept.
+ * A chain, executed: the version the scan reads, and each operation once, where it makes its result from the one
+ * before. The last result was kept, and opens; the others were made and not kept.
  */
 export const Chain: Story = {
   args: {
@@ -190,10 +269,10 @@ export const Chain: Story = {
     outputSchemas: outputsOf({ scan: 8, filter: 8, limit: 8 }),
   },
   play: async ({ canvasElement }) => {
-    const flow = await drawnCanvas(canvasElement, "Resource graph");
+    const flow = await drawnCanvas(canvasElement);
     await expect(overlapping(flow)).toEqual([]);
 
-    await expect(capsuleOf(flow, penguins)).toHaveTextContent("Dataset · v1");
+    await expect(capsuleOf(flow, penguinsPath)).toHaveTextContent("Dataset · v1");
     for (const name of ["Load penguins", "Heavier ones", "First five"]) await expect(markOf(flow, name)).toBeVisible();
     await expect(tileOf(flow, "Load penguins")).toHaveTextContent("344 rows8 columns");
     await expect(tileOf(flow, "Heavier ones")).toHaveTextContent("120 rows8 columns");
@@ -202,8 +281,8 @@ export const Chain: Story = {
     await expect(tileOf(flow, "Heavier ones").tagName).toBe("DIV");
     // Lines: from the version to the scan, from each result to the operation that reads it, and from each operation
     // to what it makes, with an arrow.
-    await expect(linesFrom(flow, "read:")).toHaveLength(3);
-    for (const made of linesFrom(flow, "made:")) {
+    await expect(readLines(flow)).toHaveLength(3);
+    for (const made of madeLines(flow)) {
       await expect(made.querySelector(".react-flow__edge-path")).toHaveAttribute("marker-end");
     }
   },
@@ -212,7 +291,7 @@ export const Chain: Story = {
 /** A workflow that has not been executed: every result planned, dashed, and so is every line. */
 export const NotExecutedYet: Story = {
   play: async ({ canvasElement }) => {
-    const flow = await drawnCanvas(canvasElement, "Resource graph");
+    const flow = await drawnCanvas(canvasElement);
     await expect(overlapping(flow)).toEqual([]);
 
     for (const name of ["Load penguins", "Heavier ones", "First five"]) {
@@ -220,10 +299,10 @@ export const NotExecutedYet: Story = {
       await expect(tile).toHaveTextContent("Not executed yet");
       await expect(getComputedStyle(tile).borderStyle).toBe("dashed");
     }
-    const lines = flow.querySelectorAll(".react-flow__edge-path");
+    const paths = flow.querySelectorAll(".react-flow__edge-path");
     // Three read, and three made.
-    await expect(lines).toHaveLength(6);
-    for (const line of lines) {
+    await expect(paths).toHaveLength(6);
+    for (const line of paths) {
       await expect(getComputedStyle(line).strokeDasharray).toBe("4px, 4px");
     }
   },
@@ -237,21 +316,21 @@ export const Join: Story = {
   args: {
     content: join,
     progress: {
-      penguins: done(0, 344),
-      islands: done(0, 3),
+      "penguins-scan": done(0, 344),
+      "islands-scan": done(0, 3),
       join: { state: "Running", inputRows: 120, outputRows: 118 },
       sort: { state: "Uninitialized", inputRows: 0, outputRows: 0 },
     },
-    outputSchemas: outputsOf({ penguins: 8, islands: 3, join: 10, sort: 10 }),
+    outputSchemas: outputsOf({ "penguins-scan": 8, "islands-scan": 3, join: 10, sort: 10 }),
   },
   play: async ({ canvasElement }) => {
-    const flow = await drawnCanvas(canvasElement, "Resource graph");
+    const flow = await drawnCanvas(canvasElement);
     await expect(overlapping(flow)).toEqual([]);
 
-    await expect(capsuleOf(flow, penguins)).toBeVisible();
-    await expect(capsuleOf(flow, islands)).toBeVisible();
+    await expect(capsuleOf(flow, penguinsPath)).toBeVisible();
+    await expect(capsuleOf(flow, islandsPath)).toBeVisible();
     // Both results end at the join, and stand in the order of its inputs, from the top.
-    await expect(linesFrom(flow, "read:").filter(line => line.dataset.id?.endsWith("->join"))).toHaveLength(2);
+    await expect(readLines(flow).filter(line => line.dataset.id?.includes("->join:"))).toHaveLength(2);
     const top = (name: string) => tileOf(flow, name).getBoundingClientRect().top;
     await expect(top("Load penguins")).toBeLessThan(top("Load islands"));
     const making = tileOf(flow, "Penguins with their island");
@@ -264,7 +343,7 @@ export const Join: Story = {
 };
 
 /**
- * An operator with two outputs: it stands alone, and two lines leave its mark, one to each of its results, which say
+ * An operation with two outputs: it stands alone, and two lines leave its mark, one to each of its results, which say
  * which output each is. Each is read on.
  */
 export const TwoOutputs: Story = {
@@ -275,13 +354,13 @@ export const TwoOutputs: Story = {
     outputSchemas: outputsOf({ scan: 8, split: [8, 8], train: 8, test: 8 }),
   },
   play: async ({ canvasElement }) => {
-    const flow = await drawnCanvas(canvasElement, "Resource graph");
+    const flow = await drawnCanvas(canvasElement);
     await expect(overlapping(flow)).toEqual([]);
 
-    await expect(linesFrom(flow, "made:split->")).toHaveLength(2);
+    await expect(madeLines(flow, "split->")).toHaveLength(2);
     const [first, second] = [tileOf(flow, "Train and test, Output 1"), tileOf(flow, "Train and test, Output 2")];
     await expect(first).toHaveTextContent("275 rows8 columns");
-    // What an operator kept of an output after its first is not read: it was made, and is not kept.
+    // What an operation kept of an output after its first is not read: it was made, and is not kept.
     await expect(second).toHaveTextContent("Not kept8 columns");
     // Each says which output it is, over it.
     for (const [tile, port] of [
@@ -311,13 +390,13 @@ export const OneDatasetReadTwice: Story = {
     outputSchemas: outputsOf({ biscoe: 8, dream: 8, union: 8, size: 9 }),
   },
   play: async ({ canvasElement }) => {
-    const flow = await drawnCanvas(canvasElement, "Resource graph");
+    const flow = await drawnCanvas(canvasElement);
     await expect(overlapping(flow)).toEqual([]);
 
-    await expect(within(flow).getAllByTitle(penguins)).toHaveLength(1);
-    await expect(linesFrom(flow, `read:${penguins}->`)).toHaveLength(2);
-    await expect(capsuleOf(flow, sizer)).toHaveTextContent("Model · v3");
-    await expect(linesFrom(flow, `read:${sizer}->`)).toHaveLength(1);
+    await expect(within(flow).getAllByTitle(penguinsPath)).toHaveLength(1);
+    await expect(readLines(flow).filter(line => line.dataset.id?.startsWith("penguins->"))).toHaveLength(2);
+    await expect(capsuleOf(flow, sizerPath)).toHaveTextContent("Model · v3");
+    await expect(readLines(flow).filter(line => line.dataset.id?.startsWith("sizer->"))).toHaveLength(1);
   },
 };
 
@@ -332,7 +411,7 @@ export const SomeoneElseThere: Story = {
     collaborators: [grace],
   },
   play: async ({ canvasElement }) => {
-    const flow = await drawnCanvas(canvasElement, "Resource graph");
+    const flow = await drawnCanvas(canvasElement);
     await expect(overlapping(flow)).toEqual([]);
 
     const mark = markOf(flow, "Heavier ones");
@@ -348,7 +427,7 @@ export const SomeoneElseThere: Story = {
 export const ResultOpens: Story = {
   args: Chain.args,
   play: async ({ canvasElement }) => {
-    const flow = await drawnCanvas(canvasElement, "Resource graph");
+    const flow = await drawnCanvas(canvasElement);
     const tile = tileOf(flow, "First five");
     await userEvent.click(tile);
 
@@ -370,7 +449,7 @@ export const ResultOpens: Story = {
 export const OperationOpens: Story = {
   args: Chain.args,
   play: async ({ canvasElement }) => {
-    const flow = await drawnCanvas(canvasElement, "Resource graph");
+    const flow = await drawnCanvas(canvasElement);
     await userEvent.click(markOf(flow, "Heavier ones"));
 
     const card = await within(canvasElement).findByRole("region", { name: "Heavier ones" });
@@ -385,29 +464,61 @@ export const OperationOpens: Story = {
   },
 };
 
-/** A comment box stays a note, under the graph, beneath the operation it was nearest to. */
+/**
+ * What is selected is the page's to say: the canvas draws what the page selected, which is no news to the page, and a
+ * click on a workflow that can be changed asks the page for another selection.
+ */
+export const SelectedAsThePageSays: Story = {
+  args: {
+    ...Chain.args,
+    editing: { onMove: fn(), onRead: fn(), onDelete: fn() },
+    selection: ["limit"],
+    onSelect: fn(),
+  },
+  play: async ({ canvasElement, args }) => {
+    const flow = await drawnCanvas(canvasElement);
+    await expect(nodeOf(flow, "limit")).toHaveClass("selected");
+    await expect(nodeOf(flow, "filter")).not.toHaveClass("selected");
+    await expect(args.onSelect).not.toHaveBeenCalled();
+
+    await userEvent.click(markOf(flow, "Heavier ones"));
+
+    await expect(args.onSelect).toHaveBeenCalledTimes(1);
+    await expect(args.onSelect).toHaveBeenCalledWith(["filter"]);
+  },
+};
+
+/** A note stands under the graph, beneath the operation it was nearest to when the workflow was arranged. */
 export const WithANote: Story = {
   args: {
-    content: {
+    content: arranged({
       ...chain,
-      commentBoxes: [
-        {
-          commentBoxID: "note",
-          comments: [{ content: "Is 3600 g the right cut?", creationTime: "", creatorName: "Grace", creatorID: 7 }],
-          commentBoxPosition: { x: 320, y: 200 },
-        },
+      notes: [
+        note(
+          "note",
+          { x: 320, y: 200 },
+          {
+            content: "Is 3600 g the right cut?",
+            creationTime: "",
+            creatorName: "Grace",
+            creatorID: 7,
+          }
+        ),
       ],
-    },
+    }),
   },
   play: async ({ canvasElement }) => {
-    const flow = await drawnCanvas(canvasElement, "Resource graph");
+    const flow = await drawnCanvas(canvasElement);
     await expect(overlapping(flow)).toEqual([]);
     await expect(within(flow).getByText("Is 3600 g the right cut?")).toBeVisible();
   },
 };
 
-/** What a workflow's page is told when the workflow is executed up to an operator's result. */
-const executedUpTo = fn<(operatorId: string) => void>();
+/** What a workflow's page is told when the workflow is executed up to an operation's result. */
+const executedUpTo = fn<(operationId: string) => void>();
+
+/** The chain, with a version of the islands put on it that nothing reads yet. */
+const withIslands: WorkflowContent = arranged({ ...chain, versions: [...chain.versions, islands] });
 
 /**
  * On a workflow's page, whoever may change the workflow adds an operation from a version or a result, executes up to a
@@ -416,42 +527,42 @@ const executedUpTo = fn<(operatorId: string) => void>();
  */
 export const Changed: Story = {
   args: {
-    content: { ...chain, resources: [{ path: islands }] },
+    content: withIslands,
     onAddFrom: fn(),
     onRemove: fn(),
-    executeUpTo: operatorId =>
-      operatorId === "limit"
+    executeUpTo: operationId =>
+      operationId === "limit"
         ? { problem: "First five reads nothing yet.", start: () => undefined }
         : {
             start: () => {
-              executedUpTo(operatorId);
+              executedUpTo(operationId);
             },
           },
   },
   play: async ({ canvasElement, args }) => {
-    const flow = await drawnCanvas(canvasElement, "Resource graph");
+    const flow = await drawnCanvas(canvasElement);
     await expect(overlapping(flow)).toEqual([]);
-    await expect(capsuleOf(flow, islands)).toHaveTextContent("Dataset · v2");
+    await expect(capsuleOf(flow, islandsPath)).toHaveTextContent("Dataset · v2");
 
     // Each is hidden until the pointer or the keyboard comes into its node: it is pressed from there.
-    await expect(
-      within(flow).getByRole("button", { name: "Add an operation that reads penguins v1" })
-    ).not.toBeVisible();
-    const press = async (name: string) => {
-      const button = within(flow).getByRole("button", { name });
+    const addFromPenguins = within(nodeOf(flow, "penguins")).getByRole("button", {
+      name: "Add an operation that reads this version",
+    });
+    await expect(addFromPenguins).not.toBeVisible();
+    const press = async (button: HTMLElement) => {
       button.focus();
       await waitFor(() => expect(button).toBeVisible());
       await userEvent.click(button);
       return button;
     };
-    await press("Add an operation that reads penguins v1");
-    await expect(args.onAddFrom).toHaveBeenCalledWith(penguins);
-    await press("Add an operation that reads the result of Heavier ones");
+    await press(addFromPenguins);
+    await expect(args.onAddFrom).toHaveBeenCalledWith("penguins");
+    await press(within(flow).getByRole("button", { name: "Add an operation that reads the result of Heavier ones" }));
     await expect(args.onAddFrom).toHaveBeenLastCalledWith("filter:output-0");
 
-    await press("Execute up to Heavier ones");
+    await press(within(flow).getByRole("button", { name: "Execute up to Heavier ones" }));
     await expect(executedUpTo).toHaveBeenCalledWith("filter");
-    const cannot = await press("Execute up to First five");
+    const cannot = await press(within(flow).getByRole("button", { name: "Execute up to First five" }));
     await expect(cannot).toHaveAttribute("aria-disabled", "true");
     await expect(cannot).toHaveAttribute("title", "First five reads nothing yet.");
     await expect(executedUpTo).toHaveBeenCalledTimes(1);
@@ -463,12 +574,10 @@ export const Changed: Story = {
   },
 };
 
-/** A workflow without operators draws nothing, and says why. */
+/** A workflow with nothing on it draws nothing, and says so. */
 export const Empty: Story = {
   args: { content: workflowContent([]) },
   play: async ({ canvasElement }) => {
-    await expect(
-      await within(canvasElement).findByText("The workflow has no operators yet: what they read and make shows here.")
-    ).toBeVisible();
+    await expect(await within(canvasElement).findByText("Nothing is on this workflow yet.")).toBeVisible();
   },
 };

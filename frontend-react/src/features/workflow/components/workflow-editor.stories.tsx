@@ -17,27 +17,20 @@
  * under the License.
  */
 
-import type { Meta, StoryObj } from "@storybook/react-vite";
+import type { Decorator, Meta, StoryObj } from "@storybook/react-vite";
+import { useQueryClient } from "@tanstack/react-query";
 import { expect, userEvent, waitFor, within } from "storybook/test";
+import { versionNodeQuery } from "@/components/resource/version-node";
 import { ResourceGraphCanvas } from "@/features/resource-graph/components/resource-graph-canvas";
 import { ResourceGraphList } from "@/features/resource-graph/components/resource-graph-list";
-import type { OperatorProgress, OperatorResult } from "@/lib/execution/client";
 import type { WorkflowContent } from "@/lib/workflow/model";
 import { useLocalEditing } from "@/testing/editing";
-import { backendRequests, cardOf, drawnCanvas, recordRequests, smallText } from "@/testing/stories";
-import { inColumns, link, operator, operatorMetadata, workflowContent } from "@/testing/workflow";
+import { backendRequests, drawnCanvas, recordRequests, smallText } from "@/testing/stories";
+import { arranged, operation, operatorMetadata, read, readFile, version, workflowContent } from "@/testing/workflow";
 import { WorkflowEditor } from "./workflow-editor";
 
-interface LocalEditorProps {
-  content: WorkflowContent;
-  progress?: Record<string, OperatorProgress>;
-  results?: Record<string, OperatorResult>;
-  /** Whether the editor can draw the workflow as a graph of resources, as the route lets it. */
-  resources?: boolean;
-}
-
 /** The workflow editor on a workflow of this page alone (`useLocalEditing`): it enters no room, and asks nothing. */
-function LocalEditor({ content, progress, results, resources = false }: LocalEditorProps) {
+function LocalEditor({ content }: { content: WorkflowContent }) {
   const editing = useLocalEditing({ content, metadata: operatorMetadata });
   return (
     <WorkflowEditor
@@ -45,40 +38,39 @@ function LocalEditor({ content, progress, results, resources = false }: LocalEdi
       metadata={operatorMetadata}
       editing={editing}
       user={{ id: 1, name: "texera" }}
-      progress={progress}
-      results={results}
-      resources={
-        resources
-          ? { graph: drawn => <ResourceGraphCanvas {...drawn} />, list: drawn => <ResourceGraphList {...drawn} /> }
-          : undefined
-      }
+      resources={{
+        graph: shown => <ResourceGraphCanvas {...shown} />,
+        list: shown => <ResourceGraphList {...shown} />,
+      }}
     />
   );
 }
 
-/** A file of penguins, its first five, and all of them sorted, under the first five: scan -> limit, scan -> sort. */
-const penguins = inColumns(
+/** The first version of the admin's penguins, dataset 3, by its ids on the workflow. */
+const penguinsVersion = version("penguins", 3, 1);
+
+/** A file of penguins, its first five, and all of them sorted: scan -> limit, scan -> sort. */
+const penguins = arranged(
   workflowContent(
-    [
-      operator("CSVFileScan", "scan", { fileName: "/dataset/texera/penguins/v1/penguins.csv" }),
-      operator("Limit", "limit", { limit: 5 }),
-      operator("Sort", "sort"),
-    ],
-    [link("scan", "limit"), link("scan", "sort")]
-  ),
-  { scan: [0, 0], limit: [1, 0], sort: [1, 1] }
+    [operation("CSVFileScan", "scan"), operation("Limit", "limit", { limit: 5 }), operation("Sort", "sort")],
+    [readFile("penguins", "scan", "penguins.csv"), read("scan", "limit"), read("scan", "sort")],
+    [penguinsVersion]
+  )
 );
 
-/** Opens an operator's card as the keyboard does: Enter on the operator, which selects it and opens its card. */
-async function openCard(flow: HTMLElement, name: string): Promise<HTMLElement> {
-  cardOf(flow, name).focus();
-  await userEvent.keyboard("{Enter}");
-  return within(flow).findByRole("region", { name: `Properties of ${name}` });
+/** Puts what the catalog says the version of the penguins is in the story's cache, so nothing asks the backend. */
+function withCatalog(): Decorator {
+  return Story => {
+    const queryClient = useQueryClient();
+    queryClient.setQueryData(versionNodeQuery(penguinsVersion, "user").queryKey, {
+      kind: "dataset",
+      owner: "texera",
+      name: "penguins",
+      version: "v1",
+    });
+    return <Story />;
+  };
 }
-
-/** How far under one card another is drawn, from the top of one to the top of the other. */
-const below = (flow: HTMLElement, upper: string, lower: string) =>
-  cardOf(flow, lower).getBoundingClientRect().top - cardOf(flow, upper).getBoundingClientRect().top;
 
 const meta = {
   component: LocalEditor,
@@ -89,6 +81,7 @@ const meta = {
         <Story />
       </div>
     ),
+    withCatalog(),
   ],
   beforeEach: () => {
     // Each story starts with the editor's panels and the viewer's choices as the browser has never seen them, and
@@ -108,122 +101,45 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 /**
- * An operator's settings are edited in its card, which opens in place on the canvas: its name in its head, its
- * settings under it. Every change is in the workflow as it is made, and the closed card says it.
+ * The editor opens on the workflow's canvas, the graph of what it reads and makes, with what is on it listed in the
+ * workspace panel: the version the scan reads once, and each operation once.
  */
-export const EditingInTheCard: Story = {
-  play: async ({ canvasElement }) => {
-    const flow = await drawnCanvas(canvasElement);
-    const apart = below(flow, "Limit", "Sort");
-    const properties = await openCard(flow, "Limit");
-    await expect(properties).toHaveFocus();
-
-    const limit = within(properties).getByLabelText("Limit *");
-    await expect(limit).toHaveValue(5);
-    await userEvent.clear(limit);
-    await userEvent.type(limit, "2");
-    const name = within(properties).getByRole("textbox", { name: "Name" });
-    await userEvent.clear(name);
-    await userEvent.type(name, "First two");
-    await expect(properties).toHaveAccessibleName("Properties of First two");
-    await userEvent.click(within(properties).getByRole("button", { name: "Done" }));
-
-    const closed = cardOf(flow, "First two");
-    await waitFor(() => expect(within(flow).queryByRole("region")).not.toBeInTheDocument());
-    await expect(closed).toHaveFocus();
-    await expect(within(closed).getByText("Limit 2")).toBeVisible();
-    // The card under it is drawn where it was again: the room was only while the card was open.
-    await waitFor(() => expect(below(flow, "First two", "Sort")).toBe(apart));
-  },
-};
-
-/**
- * The editor opens on the workflow as a graph of what it reads and makes, with what is on it listed in the workspace
- * panel, and an operation on the graph opens its operator's settings to change. The toolbar's switch draws its
- * operators in place of the graph, and back.
- */
-export const OperatorsOrResources: Story = {
-  args: { resources: true },
+export const TheWorkflowAndWhatIsOnIt: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement);
-    const view = (name: string) => page.getByRole("radio", { name });
-    const graph = await drawnCanvas(canvasElement, "Resource graph");
-    await expect(view("Resources")).toBeChecked();
-    await expect(page.queryByLabelText("Workflow canvas")).not.toBeInTheDocument();
-    // The version the scan reads is drawn once, and each operator once.
+    const graph = await drawnCanvas(canvasElement);
     await expect(within(graph).getAllByTitle("/dataset/texera/penguins/v1")).toHaveLength(1);
     for (const name of ["CSV File Scan", "Limit", "Sort"]) {
       await expect(within(graph).getByRole("button", { name })).toBeVisible();
     }
     const contents = page.getByRole("region", { name: "On this workflow" });
+    await expect(within(contents).getByTitle("/dataset/texera/penguins/v1")).toBeVisible();
     await expect(within(contents).getByText("Limit")).toBeVisible();
-    await userEvent.click(within(graph).getByRole("button", { name: "Limit" }));
-    const card = await page.findByRole("region", { name: "Limit" });
-    await expect(within(card).getByLabelText("Limit *")).toBeEnabled();
-
-    await userEvent.click(view("Operators"));
-    await drawnCanvas(canvasElement);
-    await expect(page.queryByLabelText("Resource graph")).not.toBeInTheDocument();
   },
 };
 
-/** The points of a line on the screen that lie inside a box, and how many of those the line is drawn over. */
-function lineInside(line: SVGPathElement, box: DOMRect): { inside: number; drawnOver: number } {
-  // A line takes no pointer, so the point is asked what is drawn there as if it took one.
-  line.style.pointerEvents = "stroke";
-  try {
-    const [length, toScreen] = [line.getTotalLength(), line.getScreenCTM()!];
-    let [inside, drawnOver] = [0, 0];
-    for (let step = 0; step <= 100; step++) {
-      const { x, y } = line.getPointAtLength((length * step) / 100).matrixTransform(toScreen);
-      if (x <= box.left + 1 || x >= box.right - 1 || y <= box.top + 1 || y >= box.bottom - 1) continue;
-      inside += 1;
-      if (document.elementFromPoint(x, y) === line) drawnOver += 1;
-    }
-    return { inside, drawnOver };
-  } finally {
-    line.style.pointerEvents = "";
-  }
-}
-
 /**
- * The open card is wider and taller than a closed one: the card under it, in its column, is drawn lower while it is
- * open, under the chip of the result it kept, whose line runs under the open card.
+ * An operation's settings are changed in its card, which opens under its mark on the canvas. Every change is in the
+ * workflow as it is made: the card says it again when it is opened anew.
  */
-export const RoomForTheOpenCard: Story = {
-  args: {
-    // The limit keeps its result after each execution, and kept it in the one shown.
-    content: {
-      ...penguins,
-      operators: penguins.operators.map(each => (each.operatorID === "limit" ? { ...each, viewResult: true } : each)),
-    },
-    progress: {
-      scan: { state: "Completed", inputRows: 0, outputRows: 344 },
-      limit: { state: "Completed", inputRows: 344, outputRows: 5 },
-      sort: { state: "Completed", inputRows: 344, outputRows: 344 },
-    },
-    results: { limit: { kind: "table", totalRows: 5, revision: 1 } },
-  },
+export const EditingInTheCard: Story = {
   play: async ({ canvasElement }) => {
-    const apart = below(await drawnCanvas(canvasElement), "Limit", "Sort");
-    const properties = await openCard(await drawnCanvas(canvasElement), "Limit");
-    await expect(within(properties).getByRole("button", { name: "Keep the result of Limit" })).toHaveAttribute(
-      "aria-pressed",
-      "true"
-    );
-    // Once the open card is measured, the canvas draws the cards under it again, and slides it into view.
-    const flow = await drawnCanvas(canvasElement);
-    const [limit, sort] = [cardOf(flow, "Limit").getBoundingClientRect(), cardOf(flow, "Sort").getBoundingClientRect()];
-    const result = within(flow).getByRole("button", { name: "Result of Limit: 5 rows" }).getBoundingClientRect();
+    const graph = await drawnCanvas(canvasElement);
+    const mark = within(graph).getByRole("button", { name: "Limit" });
+    await userEvent.click(mark);
+    const card = await within(canvasElement).findByRole("region", { name: "Limit" });
+    await expect(card).toHaveFocus();
 
-    // The card under the open one is drawn lower, clear of it and of the chip of its result.
-    await expect(below(flow, "Limit", "Sort")).toBeGreaterThan(apart);
-    await expect(result.top).toBeGreaterThan(limit.bottom);
-    await expect(sort.top).toBeGreaterThan(result.bottom);
-    // The line to the result starts at the card's output, on its right edge, and runs under the card, which covers it.
-    const line = flow.querySelector<SVGPathElement>('.react-flow__edge[data-id="limit:result:line"] path')!;
-    const { inside, drawnOver } = lineInside(line, limit);
-    await expect(inside).toBeGreaterThan(0);
-    await expect(drawnOver).toBe(0);
+    const limit = within(card).getByLabelText("Limit *");
+    await expect(limit).toHaveValue(5);
+    await userEvent.clear(limit);
+    await userEvent.type(limit, "2");
+    await userEvent.click(within(card).getByRole("button", { name: "Close Limit" }));
+    await waitFor(() => expect(within(canvasElement).queryByRole("region", { name: "Limit" })).not.toBeInTheDocument());
+    await expect(mark).toHaveFocus();
+
+    await userEvent.click(mark);
+    const again = await within(canvasElement).findByRole("region", { name: "Limit" });
+    await expect(within(again).getByLabelText("Limit *")).toHaveValue(2);
   },
 };

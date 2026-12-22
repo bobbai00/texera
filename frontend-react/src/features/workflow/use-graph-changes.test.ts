@@ -52,6 +52,9 @@ const scan = operation("CSVFileScan", "scan");
 const filter = operation("Filter", "filter");
 const penguins = version("penguins", 7, 1);
 
+/** The id that a read or a node put on the workflow is given, whichever it is: a string. */
+const someId = expect.any(String) as string;
+
 describe("useGraphChanges", () => {
   it("reads a result at once into the one input of an operation that is free for it", () => {
     const { document, result, onRefused } = renderChanges(workflowContent([scan, filter]));
@@ -59,7 +62,7 @@ describe("useGraphChanges", () => {
     act(() => result.current.editing.onRead("scan:output-0", "filter"));
 
     expect(document.content().reads).toEqual([
-      { id: expect.any(String), resource: "scan:output-0", operation: "filter", port: "input-0" },
+      { id: someId, resource: "scan:output-0", operation: "filter", port: "input-0" },
     ]);
     expect(result.current.reading).toBeUndefined();
     expect(onRefused).not.toHaveBeenCalled();
@@ -83,7 +86,7 @@ describe("useGraphChanges", () => {
 
     act(() => result.current.read("input-1"));
     expect(document.content().reads).toEqual([
-      { id: expect.any(String), resource: "scan:output-0", operation: "join", port: "input-1" },
+      { id: someId, resource: "scan:output-0", operation: "join", port: "input-1" },
     ]);
     expect(result.current.reading).toBeUndefined();
   });
@@ -104,7 +107,7 @@ describe("useGraphChanges", () => {
 
     act(() => result.current.read("setting:fileName", "adelie.csv"));
     expect(document.content().reads).toEqual([
-      { id: expect.any(String), resource: "penguins", operation: "scan", port: "setting:fileName", file: "adelie.csv" },
+      { id: someId, resource: "penguins", operation: "scan", port: "setting:fileName", file: "adelie.csv" },
     ]);
     expect(result.current.reading).toBeUndefined();
   });
@@ -160,12 +163,17 @@ describe("useGraphChanges", () => {
 
     act(() => result.current.put({ rid: 7, vno: 2 }));
     const put = document.content().versions.find(each => each.vno === 2);
-    expect(put).toEqual({ id: expect.any(String), rid: 7, vno: 2, position: under });
+    expect(put).toEqual({ id: someId, rid: 7, vno: 2, position: under });
     expect(onPut).toHaveBeenLastCalledWith(put?.id);
 
     act(() => result.current.put({ rid: 7, vno: 1 }));
     expect(onPut).toHaveBeenLastCalledWith("penguins");
-    expect(document.content().versions.map(each => each.vno).toSorted()).toEqual([1, 2]);
+    expect(
+      document
+        .content()
+        .versions.map(each => each.vno)
+        .toSorted()
+    ).toEqual([1, 2]);
   });
 
   it("puts an external resource at a commit on the workflow once", () => {
@@ -174,7 +182,7 @@ describe("useGraphChanges", () => {
 
     act(() => result.current.put(utils));
     const [put] = document.content().externalResources;
-    expect(put).toEqual({ id: expect.any(String), ...utils, position: underEverything(emptyContent) });
+    expect(put).toEqual({ id: someId, ...utils, position: underEverything(emptyContent) });
     expect(onPut).toHaveBeenLastCalledWith(put.id);
 
     act(() => result.current.put(utils));
@@ -198,11 +206,14 @@ describe("useGraphChanges", () => {
     expect(added).toBeDefined();
     expect(onAdded).toHaveBeenCalledExactlyOnceWith(added?.id);
     expect(document.content().reads).toEqual([
-      { id: expect.any(String), resource: "scan:output-0", operation: added?.id, port: "input-0" },
+      { id: someId, resource: "scan:output-0", operation: added?.id, port: "input-0" },
     ]);
-    expect(document.content().results.map(each => each.id).toSorted()).toEqual(
-      [`${added?.id}:output-0`, "scan:output-0"].toSorted()
-    );
+    expect(
+      document
+        .content()
+        .results.map(each => each.id)
+        .toSorted()
+    ).toEqual([`${added?.id}:output-0`, "scan:output-0"].toSorted());
     const scanResult = document.content().results.find(each => each.id === "scan:output-0");
     expect(added?.position.x).toBeGreaterThan(scanResult?.position.x ?? Infinity);
     expect(result.current.adding).toBeUndefined();
@@ -223,7 +234,7 @@ describe("useGraphChanges", () => {
     const [added] = document.content().operations;
     expect(added.operatorType).toBe("CSVFileScan");
     expect(document.content().reads).toEqual([
-      { id: expect.any(String), resource: "penguins", operation: added.id, port: "setting:fileName", file: "adelie.csv" },
+      { id: someId, resource: "penguins", operation: added.id, port: "setting:fileName", file: "adelie.csv" },
     ]);
     expect(onAdded).toHaveBeenCalledExactlyOnceWith(added.id);
   });
@@ -235,10 +246,12 @@ describe("useGraphChanges", () => {
 
     const [split] = document.content().operations;
     expect(split).toMatchObject({ operatorType: "Split", name: "Split", position: { x: 120, y: 80 } });
-    expect(document.content().results.map(each => each.id).toSorted()).toEqual([
-      `${split.id}:output-0`,
-      `${split.id}:output-1`,
-    ]);
+    expect(
+      document
+        .content()
+        .results.map(each => each.id)
+        .toSorted()
+    ).toEqual([`${split.id}:output-0`, `${split.id}:output-1`]);
     expect(onAdded).toHaveBeenCalledExactlyOnceWith(split.id);
   });
 

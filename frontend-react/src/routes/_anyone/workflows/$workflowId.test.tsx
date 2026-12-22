@@ -23,33 +23,44 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { UserEvent } from "@testing-library/user-event";
 import { http, HttpResponse, ws } from "msw";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import type { Reference } from "@/features/agent/protocol";
+import { signOut } from "@/lib/sign-in";
 import { readPiece } from "@/lib/workflow/clipboard";
 import { codeProperty } from "@/lib/workflow/code";
-import { WorkflowDocument } from "@/lib/workflow/document";
+import { applyChanges, WorkflowDocument, writeContent } from "@/lib/workflow/document";
 import { holderOf } from "@/lib/workflow/holds";
-import { layout } from "@/lib/workflow/layout";
-import { type CommentBox, emptyContent, type WorkflowContent } from "@/lib/workflow/model";
+import { emptyContent, type WorkflowContent } from "@/lib/workflow/model";
 import { WorkflowRoom } from "@/lib/workflow/room";
-import { dragOnCanvas } from "@/testing/canvas";
-import { signOut } from "@/lib/sign-in";
+import { clickOnCanvas, dragOnCanvas } from "@/testing/canvas";
 import { admin, newcomer, reader } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { addDataset } from "@/testing/mock-api/dataset";
-import { addExternalResource } from "@/testing/mock-api/external-resource";
+import { addBuiltinEnvironments, addEnvironment, systemUid } from "@/testing/mock-api/environment";
 import {
   addComputingUnit,
   addExecutionRecord,
   closeEndedExecutions,
   forgetExecution,
 } from "@/testing/mock-api/execution";
-import { addBuiltinEnvironments, addEnvironment, systemUid } from "@/testing/mock-api/environment";
-import { cutSharedEditing } from "@/testing/mock-api/shared-editing";
+import { addExternalResource } from "@/testing/mock-api/external-resource";
+import { addModel } from "@/testing/mock-api/model";
+import { askRoom, cutSharedEditing } from "@/testing/mock-api/shared-editing";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { renderApp } from "@/testing/render";
 import { server } from "@/testing/server";
 import { signedInUserFor, signInAs } from "@/testing/sign-in";
-import type { Reference } from "@/features/agent/protocol";
-import { link, operator, workflowContent } from "@/testing/workflow";
+import {
+  externalResource,
+  note,
+  operation,
+  piece,
+  read,
+  readCode,
+  readFile,
+  readParameter,
+  version,
+  workflowContent,
+} from "@/testing/workflow";
 
 const penguins = {
   columns: [
@@ -63,20 +74,49 @@ const penguins = {
   ],
 };
 
-/** The admin's workflow "Heavy penguins": scan -> filter (mass > 3600) -> limit, on a backend with a running unit. */
+/** Where the admin's dataset "penguins" keeps the file the scan reads, which the stand-in engine reads by that path. */
+const penguinsFile = "/dataset/texera/penguins/v1/penguins.csv";
+
+/** The admin's dataset "penguins", whose version v1 holds the file the scan reads. */
+function addPenguins() {
+  const dataset = addDataset(db, {
+    name: "penguins",
+    description: "Palmer Archipelago penguins",
+    versions: [{ name: "v1", files: { "penguins.csv": "species,mass\n" } }],
+  });
+  db.files[penguinsFile] = penguins;
+  return dataset;
+}
+
+const scan = operation("CSVFileScan", "scan");
+const filter = operation("Filter", "filter", { predicates: [{ attribute: "mass", condition: ">", value: "3600" }] });
+const limit = operation("Limit", "limit", { limit: 5 });
+
+/** The heavy penguins: version v1 of the penguins, read by a scan -> filter (mass > 3600) -> limit. */
+const penguinContent = (did: number) =>
+  workflowContent(
+    [scan, filter, limit],
+    [readFile("penguins", "scan", "penguins.csv"), read("scan", "filter"), read("filter", "limit")],
+    [version("penguins", did, 1)]
+  );
+
+/** The admin's workflow "Heavy penguins", on the penguins, on a backend with a running unit. */
 function addPenguinWorkflow(seed: { grants?: { uid: number; privilege: "READ" | "WRITE" }[]; unit?: boolean } = {}) {
-  db.files["penguins.csv"] = penguins;
+  const { did } = addPenguins();
   if (seed.unit !== false) addComputingUnit(db, { name: "Small unit" });
+  return addWorkflow(db, { name: "Heavy penguins", grants: seed.grants, content: penguinContent(did) });
+}
+
+/** A workflow whose operation after the scan is written as code. */
+function addCodeWorkflow() {
+  const { did } = addPenguins();
+  addComputingUnit(db, { name: "Small unit" });
   return addWorkflow(db, {
     name: "Heavy penguins",
-    grants: seed.grants,
     content: workflowContent(
-      [
-        operator("CSVFileScan", "scan", { fileName: "penguins.csv" }),
-        operator("Filter", "filter", { predicates: [{ attribute: "mass", condition: ">", value: "3600" }] }),
-        operator("Limit", "limit", { limit: 5 }),
-      ],
-      [link("scan", "filter"), link("filter", "limit")]
+      [scan, operation("PythonUDFV2", "udf", { [codeProperty]: "yield tuple_\n" })],
+      [readFile("penguins", "scan", "penguins.csv"), read("scan", "udf")],
+      [version("penguins", did, 1)]
     ),
   });
 }
@@ -84,18 +124,34 @@ function addPenguinWorkflow(seed: { grants?: { uid: number; privilege: "READ" | 
 /** What is saved of a workflow on the fake backend. */
 const savedContent = (wid: number) =>
   JSON.parse(db.workflows.find(workflow => workflow.wid === wid)!.content) as WorkflowContent;
-const savedOperator = (wid: number, id: string) => savedContent(wid).operators.find(each => each.operatorID === id);
+const savedOperation = (wid: number, id: string) => savedContent(wid).operations.find(each => each.id === id);
 
-/** The operators on the canvas, by the names they show, from A to Z. The canvas makes each link a group too. */
-const operatorsOnCanvas = () =>
-  within(screen.getByLabelText("Workflow canvas"))
-    .getAllByRole("group")
-    .filter(group => group.getAttribute("aria-roledescription") === "node")
-    .map(node => node.getAttribute("aria-label"))
+const canvas = () => screen.getByLabelText("Workflow canvas");
+
+/** A node of the canvas, by its id on the workflow. */
+const nodeOf = (id: string) => canvas().querySelector<HTMLElement>(`.react-flow__node[data-id="${id}"]`)!;
+
+/** The mark of an operation on the canvas, by the name it goes by. */
+const markOf = (name: string) => within(canvas()).getByRole("button", { name });
+
+/** The operations on the canvas, by the names their marks go by, from A to Z. */
+const operationsOnCanvas = () =>
+  [...canvas().querySelectorAll(".react-flow__node-mark")]
+    .map(node => node.querySelector("button[aria-label]")?.getAttribute("aria-label"))
     .sort();
 
-/** An operator's card on the canvas, by the name it goes by. */
-const cardOf = (name: string) => within(screen.getByLabelText("Workflow canvas")).getByRole("group", { name });
+/** The tile of a result on the canvas, by the name of the operation that makes it. */
+const tileOf = (name: string) => within(canvas()).getByText(new RegExp(`^Result of ${name}[,:]`)).parentElement!;
+
+/** The tile of a result that an execution kept, which opens it, by the name of its operation and what it says. */
+const keptTile = (name: string, says: string) =>
+  within(canvas()).findByRole("button", { name: new RegExp(`^Result of ${name}, kept: ${says}`) });
+
+/** Opens what an execution kept of a result, by its tile, and gives the card it opens under the tile. */
+async function openResult(name: string, says: string) {
+  clickOnCanvas(await keptTile(name, says));
+  return screen.findByRole("region", { name: `Result of ${name}` });
+}
 
 /**
  * How the execution stands, as its panel says it while it is minimized to a button, as it is until the user shows it
@@ -103,59 +159,32 @@ const cardOf = (name: string) => within(screen.getByLabelText("Workflow canvas")
  */
 const standing = (state: string) => screen.findByRole("button", { name: `Execution ${state}` });
 
-/** Opens the result an operator kept, by its chip on the canvas, and gives the card it opens under the chip. */
-async function openResult(user: UserEvent, chip: string) {
-  await user.click(await within(screen.getByLabelText("Workflow canvas")).findByRole("button", { name: chip }));
-  return screen.getByRole("region", { name: chip.slice(0, chip.indexOf(":")) });
+/** Opens an operation's card from its mark on the canvas, and gives the card. */
+async function openCard(name: string) {
+  clickOnCanvas(markOf(name));
+  return screen.findByRole("region", { name });
 }
 
-/** The properties of an operator in its open card, by the name it goes by, while its card is open. */
-const propertiesOf = (name: string) => screen.queryByRole("region", { name: `Properties of ${name}` });
-
-/**
- * Opens an operator's card on the canvas with the keyboard, as someone who cannot use a mouse does: Enter selects the
- * operator and opens it.
- */
-async function select(user: UserEvent, name: string) {
-  within(screen.getByLabelText("Workflow canvas")).getByRole("group", { name }).focus();
-  await user.keyboard("{Enter}");
-  return screen.findByRole("region", { name: `Properties of ${name}` });
+/** Opens the canvas's menu on a node, by its id, or on the empty canvas, as a right-click does. */
+async function openMenu(on?: string) {
+  fireEvent.contextMenu(on ? nodeOf(on) : canvas().querySelector(".react-flow__pane")!);
+  return screen.findByRole("menu");
 }
 
-/**
- * Opens a workflow's page, on the canvas of its operators unless the graph of its resources is asked for: the page opens
- * on the graph, and the toolbar's switch draws the operators in its place.
- */
-async function openEditor(
-  wid: number,
-  signedIn = signedInUserFor(admin),
-  view: "operators" | "resources" = "operators"
-) {
+/** Drags a node of the canvas to the right on the screen: a little first, which starts the drag, then by `by`. */
+function dragRight(id: string, by: number) {
+  const at = (clientX: number) => ({ clientX, clientY: 10 });
+  dragOnCanvas(nodeOf(id), [at(10), at(20), at(20 + by)]);
+}
+
+/** Opens a workflow's page, its editor for whoever may edit it, once the canvas is drawn. */
+async function openEditor(wid: number, signedIn = signedInUserFor(admin)) {
   const rendered = renderApp(`/workflows/${wid}`, { signedIn });
   // The editor is loaded on demand and enters the workflow's room first, which takes the first test a moment. Its
   // canvas is drawn once the panels over it are measured.
   await screen.findByRole("heading", { level: 1, name: "Heavy penguins" }, { timeout: 5000 });
-  await screen.findByLabelText("Resource graph");
-  if (view === "operators") {
-    fireEvent.click(screen.getByRole("radio", { name: "Operators" }));
-    await screen.findByLabelText("Workflow canvas");
-  }
+  await screen.findByLabelText("Workflow canvas");
   return rendered;
-}
-
-/** A workflow whose second operator is written as code. */
-function addCodeWorkflow() {
-  addComputingUnit(db, { name: "Small unit" });
-  return addWorkflow(db, {
-    name: "Heavy penguins",
-    content: workflowContent(
-      [
-        operator("CSVFileScan", "scan", { fileName: "penguins.csv" }),
-        operator("PythonUDFV2", "udf", { [codeProperty]: "yield tuple_\n" }),
-      ],
-      [link("scan", "udf")]
-    ),
-  });
 }
 
 /** Someone else who has the workflow open, in a browser of their own. They leave when the test ends. */
@@ -171,7 +200,7 @@ async function coEditor(wid: number, name: string) {
 /** What a co-editor is told this user is editing in a card: the first person they see is this user. */
 const toldBy = (coEditor: { room: WorkflowRoom }) => coEditor.room.state().collaborators[0]?.editing;
 
-/** Opens the code of the operator whose card is open, and returns its panel and the editor in it. */
+/** Opens the code of the operation whose card is open, and returns its panel and the editor in it. */
 async function openCode(user: UserEvent, name: string) {
   await user.click(screen.getByRole("button", { name: "Edit the Python code" }));
   const panel = await screen.findByRole("region", { name: `Code of ${name}` });
@@ -199,118 +228,133 @@ function copyFromCanvas(event: "copy" | "cut" = "copy"): string {
   return data.get("text/plain") ?? "";
 }
 
-/** Drags an operator's card to the right on the screen: a little first, which starts the drag, then by `by`. */
-function dragRight(name: string, by: number) {
-  const at = (clientX: number) => ({ clientX, clientY: 10 });
-  dragOnCanvas(cardOf(name), [at(10), at(20), at(20 + by)]);
+/**
+ * Asks the room for changes, as the agent does in the user's name: it reads the workflow as the room holds it, and
+ * asks for what turns that into what `change` makes of it.
+ */
+async function askForChanges(wid: number, change: (content: WorkflowContent) => WorkflowContent) {
+  const authorization = `Bearer ${signedInUserFor(admin).token}`;
+  const held = await askRoom({ method: "GET", path: `/rooms/${wid}`, authorization });
+  const base = (held.body as { content: WorkflowContent }).content;
+  const body = JSON.stringify({ base, content: change(base) });
+  return askRoom({ method: "POST", path: `/rooms/${wid}/changes`, authorization, body });
 }
 
-/** Opens the canvas's menu on an operator, or on the empty canvas, as a right-click does. */
-async function openMenu(on?: string) {
-  const canvas = screen.getByLabelText("Workflow canvas");
-  fireEvent.contextMenu(
-    on ? within(canvas).getByRole("group", { name: on }) : canvas.querySelector(".react-flow__pane")!
-  );
-  return screen.findByRole("menu");
-}
+/** The filter reads what the limit makes in place of what the scan makes: a cycle, which rule 5 refuses. */
+const closingACycle = (content: WorkflowContent): WorkflowContent => ({
+  ...content,
+  reads: [...content.reads.filter(each => each.id !== "scan->filter:0"), read("limit", "filter")],
+});
+
+/** The filter reads the version of the penguins into its input, which takes only results: rule 4 refuses it. */
+const versionIntoInput = (content: WorkflowContent): WorkflowContent => ({
+  ...content,
+  reads: [...content.reads, { id: "penguins->filter:0", resource: "penguins", operation: "filter", port: "input-0" }],
+});
 
 describe("the workflow editor", () => {
-  it("shows the workflow's operators on the canvas, with the menu of operator types beside it", async () => {
+  it("shows the workflow on the canvas, what it reads and makes listed beside it, and the way back to the workflows", async () => {
     const { wid } = addPenguinWorkflow();
 
     await openEditor(wid);
 
-    expect(operatorsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]);
-    expect(screen.getByRole("searchbox", { name: "Search operators" })).toBeInTheDocument();
+    expect(operationsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]);
+    expect(await within(canvas()).findByTitle(penguinsFile.replace("/penguins.csv", ""))).toHaveTextContent(
+      "penguinsDataset · v1"
+    );
+    expect(tileOf("Limit")).toHaveTextContent("Result of Limit, not executed yet:");
+    const contents = screen.getByRole("region", { name: "On this workflow" });
+    expect(within(contents).getByRole("region", { name: "Resources" })).toHaveTextContent("penguins");
+    expect(
+      within(within(contents).getByRole("region", { name: "Results" }))
+        .getAllByRole("listitem")
+        .map(item => item.textContent)
+    ).toEqual([
+      expect.stringContaining("CSV File Scan"),
+      expect.stringContaining("Filter"),
+      expect.stringContaining("Limit"),
+    ]);
     expect(
       within(screen.getByRole("toolbar", { name: "Workflow" })).getByRole("link", { name: "Workflows" })
     ).toHaveAttribute("href", "/workflows");
   });
 
-  it("opens an operator's card with its properties, and saves a change made in it", async () => {
+  it("opens an operation's card with its settings, and saves a change made in it", async () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);
 
-    const properties = await select(user, "Limit");
-    const limit = within(properties).getByLabelText("Limit *");
-    expect(limit).toHaveValue(5);
-    await user.clear(limit);
-    await user.type(limit, "2");
+    const card = await openCard("Limit");
+    const field = within(card).getByLabelText("Limit *");
+    expect(field).toHaveValue(5);
+    await user.clear(field);
+    await user.type(field, "2");
 
-    await waitFor(() => expect(savedOperator(wid, "limit")?.operatorProperties).toEqual({ limit: 2 }), {
-      timeout: 4000,
-    });
+    await waitFor(() => expect(savedOperation(wid, "limit")?.settings.limit).toBe(2), { timeout: 4000 });
     expect(screen.getByRole("toolbar", { name: "Workflow" })).toHaveTextContent("Saved");
   });
 
-  it("offers the columns of an operator's input where a property names a column", async () => {
+  it("offers the columns of what an operation reads where a setting names a column", async () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);
 
-    const properties = await select(user, "Filter");
-    await user.click(await within(properties).findByRole("combobox", { name: "Attribute *" }));
+    const card = await openCard("Filter");
+    await user.click(await within(card).findByRole("combobox", { name: "Attribute *" }));
 
     const options = await screen.findAllByRole("option");
     expect(options.map(option => option.textContent)).toEqual(["species", "mass"]);
   });
 
-  it("renames an operator in its card, and switches it off from the menu on it", async () => {
+  it("renames an operation in its card, and leaves it out of executions from the menu on it", async () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);
 
-    const properties = await select(user, "Limit");
-    await user.type(within(properties).getByLabelText("Name"), " to five");
+    const card = await openCard("Limit");
+    await user.type(within(card).getByLabelText("Name"), " to five");
     await user.click(
-      within(await openMenu("Limit to five")).getByRole("menuitemcheckbox", { name: "Leave out of executions" })
+      within(await openMenu("limit")).getByRole("menuitemcheckbox", { name: "Leave out of executions" })
     );
 
-    expect(operatorsOnCanvas()).toContain("Limit to five");
-    await waitFor(
-      () => expect(savedOperator(wid, "limit")).toMatchObject({ customDisplayName: "Limit to five", isDisabled: true }),
-      {
-        timeout: 4000,
-      }
-    );
-    // Its card no longer offers what the menu does.
-    expect(within(properties).queryByRole("checkbox", { name: /result|executions/ })).not.toBeInTheDocument();
-  });
-
-  it("names an operator after its type once its name is cleared, and saves it with no name", async () => {
-    const { wid } = addPenguinWorkflow();
-    const { user } = await openEditor(wid);
-    const properties = await select(user, "Filter");
-
-    await user.clear(within(properties).getByLabelText("Name"));
-
-    expect(operatorsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]);
-    expect(properties).toHaveAccessibleName("Properties of Filter");
-    expect(within(properties).getByLabelText("Name")).toHaveValue("");
-    await waitFor(() => expect(savedOperator(wid, "filter")).not.toHaveProperty("customDisplayName"), {
+    expect(operationsOnCanvas()).toContain("Limit to five");
+    await waitFor(() => expect(savedOperation(wid, "limit")).toMatchObject({ name: "Limit to five", disabled: true }), {
       timeout: 4000,
     });
-    expect(savedOperator(wid, "filter")?.operatorType).toBe("Filter");
+    expect(markOf("Limit to five")).toHaveAttribute("title", "Limit to five · Limit · left out of executions");
   });
 
-  it("adds an operator from the menu one column to the right of the rightmost, and undoes and redoes it", async () => {
+  it("names an operation after its type once its name is cleared, and saves it with no name", async () => {
+    const { wid } = addPenguinWorkflow();
+    const { user } = await openEditor(wid);
+    const card = await openCard("CSV File Scan");
+
+    await user.clear(within(card).getByLabelText("Name"));
+
+    expect(operationsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]);
+    expect(within(card).getByLabelText("Name")).toHaveValue("");
+    expect(within(card).getByLabelText("Name")).toHaveAttribute("placeholder", "CSV File Scan");
+    await waitFor(() => expect(savedOperation(wid, "scan")).not.toHaveProperty("name"), { timeout: 4000 });
+    expect(savedOperation(wid, "scan")?.operatorType).toBe("CSVFileScan");
+  });
+
+  it("adds an operation from the menu of operators, opens its card, and undoes and redoes it", async () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);
 
+    await user.click(screen.getByRole("tab", { name: "Operators" }));
     await user.type(screen.getByRole("searchbox", { name: "Search operators" }), "dist");
     await user.click(screen.getByRole("button", { name: "Distinct" }));
-    expect(operatorsOnCanvas()).toEqual(["CSV File Scan", "Distinct", "Filter", "Limit"]);
-    // The Limit stands rightmost, at 600: a card and the room for the links between two columns further on.
-    await waitFor(() => {
-      const added = savedContent(wid).operators.find(each => each.operatorType === "Distinct");
-      expect(added && savedContent(wid).operatorPositions[added.operatorID]).toEqual({ x: 920, y: 0 });
-    });
+
+    expect(operationsOnCanvas()).toEqual(["CSV File Scan", "Distinct", "Filter", "Limit"]);
+    expect(await screen.findByRole("region", { name: "Distinct" })).toBeVisible();
+    await waitFor(() => expect(savedContent(wid).operations.map(each => each.operatorType)).toContain("Distinct"));
 
     await user.click(screen.getByRole("button", { name: "Undo" }));
-    expect(operatorsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]);
+    expect(operationsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]);
+    expect(screen.queryByRole("region", { name: "Distinct" })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Redo" }));
-    expect(operatorsOnCanvas()).toContain("Distinct");
-    // Its card went with it, and comes back closed, taking the keyboard from nothing this user does.
-    expect(screen.queryByRole("region", { name: "Properties of Distinct" })).not.toBeInTheDocument();
+    expect(operationsOnCanvas()).toContain("Distinct");
+    // Its card went with it, and does not come back: it would take the keyboard from nothing this user does.
+    expect(screen.queryByRole("region", { name: "Distinct" })).not.toBeInTheDocument();
   });
 
   it("greys out an operator type that needs an environment this Texera does not have, and does not add it", async () => {
@@ -319,6 +363,7 @@ describe("the workflow editor", () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);
 
+    await user.click(screen.getByRole("tab", { name: "Operators" }));
     await user.type(screen.getByRole("searchbox", { name: "Search operators" }), "bar");
     const barChart = screen.getByRole("button", { name: "Bar Chart" });
     await waitFor(() => expect(barChart).toHaveAttribute("aria-disabled", "true"));
@@ -328,54 +373,51 @@ describe("the workflow editor", () => {
     expect(barChart).toHaveAttribute("draggable", "false");
 
     await user.click(barChart);
-    expect(operatorsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]);
+    expect(operationsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]);
   });
 
   it("runs a Python operator in an environment picked on its card among those based on the one it needs", async () => {
     const { plotting } = addBuiltinEnvironments(db);
     const nlp = addEnvironment(db, { name: "nlp", base: plotting.rid, requirements: ["nltk==3.9.1"] });
     addEnvironment(db, { name: "stats", requirements: ["statsmodels==0.14.4"] });
+    const { did } = addPenguins();
     addComputingUnit(db, { name: "Small unit" });
     const { wid } = addWorkflow(db, {
       name: "Heavy penguins",
       content: workflowContent(
-        [
-          operator("CSVFileScan", "scan", { fileName: "penguins.csv" }),
-          operator("BarChart", "chart", { value: "mass", fields: "species" }),
-        ],
-        [link("scan", "chart")]
+        [scan, operation("BarChart", "chart", { value: "mass", fields: "species" })],
+        [readFile("penguins", "scan", "penguins.csv"), read("scan", "chart")],
+        [version("penguins", did, 1)]
       ),
     });
     const { user } = await openEditor(wid);
 
-    const properties = await select(user, "Bar Chart");
-    const picker = within(properties).getByRole("combobox", { name: "Environment" });
+    const card = await openCard("Bar Chart");
+    const picker = within(card).getByRole("combobox", { name: "Environment" });
     expect(picker).toHaveTextContent("Plotting, which it needs");
     await user.click(picker);
     await user.click(await screen.findByRole("option", { name: "nlp" }));
     // stats is based on Default alone, so a bar chart cannot run in it.
     expect(screen.queryByRole("option", { name: "stats" })).not.toBeInTheDocument();
 
-    await waitFor(
-      () => expect(savedOperator(wid, "chart")?.operatorProperties).toHaveProperty("environment", nlp.rid),
-      {
-        timeout: 4000,
-      }
-    );
+    await waitFor(() => expect(savedOperation(wid, "chart")?.settings).toHaveProperty("environment", nlp.rid), {
+      timeout: 4000,
+    });
   });
 
-  it("says what is wrong with an operator that cannot be executed, and does not execute until it is put right", async () => {
+  it("says what is wrong with an operation that cannot be executed, and does not execute until it is put right", async () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);
 
+    await user.click(screen.getByRole("tab", { name: "Operators" }));
     await user.click(screen.getByRole("button", { name: "Sort" }));
 
-    const properties = await select(user, "Sort");
-    expect(within(properties).getByRole("alert")).toHaveTextContent("Attributes is not set.");
+    const card = await screen.findByRole("region", { name: "Sort" });
+    expect(await within(card).findByRole("alert")).toHaveTextContent("Attributes is not set.");
     await waitFor(() => expect(screen.getByRole("button", { name: "Execute" })).toBeDisabled());
   });
 
-  it("executes the workflow: each operator shows its rows, and the kept result is shown in pages", async () => {
+  it("executes the workflow: each result says how many rows it has, and the kept one is shown in pages", async () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);
     await waitFor(() => expect(screen.getByRole("button", { name: "Execute" })).toBeEnabled());
@@ -383,11 +425,9 @@ describe("the workflow editor", () => {
     await user.click(screen.getByRole("button", { name: "Execute" }));
 
     await standing("Completed");
-    const filter = within(screen.getByLabelText("Workflow canvas")).getByRole("group", { name: "Filter" });
-    expect(within(filter).getByText("Completed")).toBeInTheDocument();
-    expect(within(filter).getByText("3 → 2 rows")).toBeInTheDocument();
-    // The result that was kept opens where it is, under its chip.
-    const result = await openResult(user, "Result of Limit: 2 rows");
+    expect(tileOf("Filter")).toHaveTextContent("Result of Filter, made, not kept: 2 rows");
+    // The result that was kept opens where it is, under its tile.
+    const result = await openResult("Limit", "2 rows");
     const rows = await within(result).findAllByRole("row");
     expect(rows.map(row => row.textContent)).toEqual(["species stringmass integer", "Adelie3750", "Gentoo5000"]);
     expect(result).toHaveTextContent("2 rows · page 1 of 1");
@@ -413,28 +453,20 @@ describe("the workflow editor", () => {
     db.warehouses = [];
     const { wid } = addPenguinWorkflow();
     await openEditor(wid);
+    const why = "This deployment keeps each execution's results in a warehouse: create one first.";
 
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Execute" })).toHaveAttribute(
-        "title",
-        "This deployment keeps each execution's results in a warehouse: create one first."
-      )
-    );
+    await waitFor(() => expect(screen.getByRole("button", { name: "Execute" })).toHaveAttribute("title", why));
     expect(screen.getByRole("button", { name: "Execute" })).toBeDisabled();
-    const upTo = within(cardOf("Filter")).getByRole("button", { name: "Execute up to Filter" });
+    const upTo = within(canvas()).getByRole("button", { name: "Execute up to Filter" });
     expect(upTo).toHaveAttribute("aria-disabled", "true");
-    expect(upTo).toHaveAccessibleDescription(
-      "This deployment keeps each execution's results in a warehouse: create one first."
-    );
-    const item = within(await openMenu("Filter")).getByRole("menuitem", { name: "Execute up to here" });
+    expect(upTo).toHaveAccessibleDescription(why);
+    const item = within(await openMenu("filter")).getByRole("menuitem", { name: "Execute up to here" });
     expect(item).toHaveAttribute("aria-disabled", "true");
     // A menu shows no title: why is said under the item, which stays where the keyboard goes to be told it.
-    expect(item).toHaveAccessibleDescription(
-      "This deployment keeps each execution's results in a warehouse: create one first."
-    );
+    expect(item).toHaveAccessibleDescription(why);
   });
 
-  it("opens on the errors when an execution fails, naming the operator each is about", async () => {
+  it("opens on the errors when an execution fails, naming the operation each is about", async () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);
     await waitFor(() => expect(screen.getByRole("button", { name: "Execute" })).toBeEnabled());
@@ -444,7 +476,7 @@ describe("the workflow editor", () => {
 
     const execution = await screen.findByRole("region", { name: "Execution" });
     expect(await within(execution).findByRole("alert")).toHaveTextContent(
-      "CSV File Scan: java.io.FileNotFoundException: penguins.csv"
+      `CSV File Scan: java.io.FileNotFoundException: ${penguinsFile}`
     );
     expect(within(execution).getByRole("tab", { name: "Errors (1)" })).toHaveAttribute("aria-selected", "true");
   });
@@ -478,33 +510,34 @@ describe("the workflow editor", () => {
 
   it("lets someone who may only view the workflow look at it, but change nothing", async () => {
     const { wid } = addPenguinWorkflow({ grants: [{ uid: reader.uid, privilege: "READ" }] });
-    const { user } = await openEditor(wid, signedInUserFor(reader));
+    await openEditor(wid, signedInUserFor(reader));
 
     expect(screen.getByRole("toolbar", { name: "Workflow" })).toHaveTextContent("View only");
-    expect(screen.queryByRole("searchbox", { name: "Search operators" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Operators" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
-    const properties = await select(user, "Limit");
-    expect(within(properties).getByLabelText("Limit *")).toBeDisabled();
-    expect(within(properties).getByLabelText("Name")).toBeDisabled();
-    expect(within(cardOf("Filter")).getByRole("button", { name: "Keep the result of Filter" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Put a resource on this workflow" })).not.toBeInTheDocument();
+    expect(within(canvas()).queryByRole("button", { name: /^Add an operation/ })).not.toBeInTheDocument();
+    const card = await openCard("Limit");
+    expect(within(card).getByLabelText("Limit *")).toBeDisabled();
+    expect(within(card).getByLabelText("Name")).toBeDisabled();
+    expect(within(card).queryByRole("button", { name: "Remove Limit" })).not.toBeInTheDocument();
+    expect(within(await openMenu()).getByRole("menuitem", { name: "Nothing to do here" })).toBeInTheDocument();
   });
 
-  it("opens an operator's code in an editor, and saves what is typed there", async () => {
+  it("opens an operation's code in an editor, and saves what is typed there", async () => {
     const { wid } = addCodeWorkflow();
     const { user } = await openEditor(wid);
-    await select(user, "Python UDF");
+    await openCard("Python UDF");
 
     const { panel, editor } = await openCode(user, "Python UDF");
     expect(panel).toHaveTextContent("Python");
     expect(editor).toHaveTextContent("yield tuple_");
 
     typeAtStart(editor, "# mine\n");
-    await waitFor(() =>
-      expect(savedOperator(wid, "udf")?.operatorProperties[codeProperty]).toBe("# mine\nyield tuple_\n")
-    );
+    await waitFor(() => expect(savedOperation(wid, "udf")?.settings[codeProperty]).toBe("# mine\nyield tuple_\n"));
 
     await user.click(within(panel).getByRole("button", { name: "Close the code" }));
-    expect(await screen.findByRole("region", { name: "Properties of Python UDF" })).toBeVisible();
+    expect(await screen.findByRole("region", { name: "Python UDF" })).toBeVisible();
     expect(screen.queryByLabelText("Python script *")).not.toBeInTheDocument();
   });
 
@@ -512,7 +545,7 @@ describe("the workflow editor", () => {
     const { wid } = addCodeWorkflow();
     const { user } = await openEditor(wid);
     const grace = await coEditor(wid, "Grace");
-    await select(user, "Python UDF");
+    await openCard("Python UDF");
     const { panel, editor } = await openCode(user, "Python UDF");
 
     grace.room.openCode("udf");
@@ -537,13 +570,20 @@ describe("the workflow editor", () => {
 
     grace.room.select(["udf"]);
     grace.room.point({ x: 40, y: 20 });
-    const canvas = screen.getByLabelText("Workflow canvas");
-    expect(await within(canvas).findByRole("img", { name: "Pointer of Grace" })).toBeInTheDocument();
-    expect(await within(canvas).findByRole("list", { name: "Selected by" })).toHaveTextContent("Grace");
+    expect(await within(canvas()).findByRole("img", { name: "Pointer of Grace" })).toBeInTheDocument();
+    await waitFor(() => expect(markOf("Python UDF")).toHaveAttribute("title", "Python UDF · with Grace"));
+
+    // What they add is on this user's canvas and list at once.
+    const firstFive = { ...operation("Limit", "limit", { limit: 5 }), name: "First five" };
+    expect(grace.document.add(piece([firstFive], [read("udf", "limit")], { limit: { x: 600, y: 0 } }))).toBeUndefined();
+    await waitFor(() => expect(operationsOnCanvas()).toEqual(["CSV File Scan", "First five", "Python UDF"]));
+    const listed = screen.getByRole("region", { name: "On this workflow" });
+    expect(within(listed).getByRole("region", { name: "Results" })).toHaveTextContent("First five");
 
     grace.room.leave();
     await waitFor(() => expect(screen.queryByRole("list", { name: "Also editing" })).not.toBeInTheDocument());
-    expect(within(canvas).queryByRole("img", { name: "Pointer of Grace" })).not.toBeInTheDocument();
+    expect(within(canvas()).queryByRole("img", { name: "Pointer of Grace" })).not.toBeInTheDocument();
+    expect(markOf("Python UDF")).toHaveAttribute("title", "Python UDF");
   });
 
   it("follows someone: selects what they select, opens and closes their code with them, until the user goes their own way", async () => {
@@ -566,50 +606,52 @@ describe("the workflow editor", () => {
     grace.room.select(["scan"]);
     await waitFor(() => expect(grace.room.state().collaborators).toMatchObject([{ selection: ["scan"] }]));
     expect(follow).toHaveAttribute("aria-pressed", "true");
-    expect(screen.queryByRole("region", { name: /^Properties of/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Python UDF" })).not.toBeInTheDocument();
 
     // Opening a card of one's own is going one's own way: what Grace does next changes nothing here.
-    await select(user, "Python UDF");
+    await openCard("Python UDF");
     expect(follow).toHaveAttribute("aria-pressed", "false");
     grace.room.select(["scan"]);
     grace.room.openCode("scan");
     await waitFor(() => expect(grace.room.state().collaborators).toMatchObject([{ selection: ["udf"] }]));
-    expect(screen.getByRole("region", { name: "Properties of Python UDF" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Python UDF" })).toBeVisible();
     expect(screen.queryByRole("region", { name: "Code of CSV File Scan" })).not.toBeInTheDocument();
   });
 
-  it("opens the card of an operator that is added from the menu, its first field ready to type in", async () => {
+  it("opens the card of an operation that is added from the menu, its first field ready to type in", async () => {
     const { wid } = addCodeWorkflow();
     const { user } = await openEditor(wid);
 
+    await user.click(screen.getByRole("tab", { name: "Operators" }));
     await user.click(screen.getByRole("button", { name: "Limit" }));
 
-    const properties = await screen.findByRole("region", { name: "Properties of Limit" });
-    await waitFor(() => expect(within(properties).getByLabelText("Limit *")).toHaveFocus());
+    const card = await screen.findByRole("region", { name: "Limit" });
+    await waitFor(() => expect(within(card).getByLabelText("Limit *")).toHaveFocus());
     await user.keyboard("7");
-    expect(within(properties).getByLabelText("Limit *")).toHaveValue(7);
+    expect(within(card).getByLabelText("Limit *")).toHaveValue(7);
   });
 
-  it("does not go back to an operator that was added once following someone ends, nor open their card", async () => {
+  it("does not go back to an operation that was added once following someone ends, nor open its card", async () => {
     const { wid } = addCodeWorkflow();
     const { user } = await openEditor(wid);
     const grace = await coEditor(wid, "Grace");
 
+    await user.click(screen.getByRole("tab", { name: "Operators" }));
     await user.click(screen.getByRole("button", { name: "Limit" }));
-    expect(await screen.findByRole("region", { name: "Properties of Limit" })).toBeVisible();
+    expect(await screen.findByRole("region", { name: "Limit" })).toBeVisible();
 
     // Following someone leaves this user's own card: the canvas is theirs to show.
     await user.click(await screen.findByRole("button", { name: "Follow Grace" }));
-    expect(screen.queryByRole("region", { name: "Properties of Limit" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Limit" })).not.toBeInTheDocument();
     grace.room.select(["scan"]);
     await waitFor(() => expect(grace.room.state().collaborators).toMatchObject([{ selection: ["scan"] }]));
 
-    // Going one's own way shows what was opened for it, not the operator that was added before.
-    await select(user, "Python UDF");
+    // Going one's own way shows what was opened for it, not the operation that was added before.
+    await openCard("Python UDF");
     expect(screen.getByRole("button", { name: "Follow Grace" })).toHaveAttribute("aria-pressed", "false");
     await waitFor(() => expect(grace.room.state().collaborators).toMatchObject([{ selection: ["udf"] }]));
-    expect(screen.getByRole("region", { name: "Properties of Python UDF" })).toBeVisible();
-    expect(screen.queryByRole("region", { name: "Properties of Limit" })).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Python UDF" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Limit" })).not.toBeInTheDocument();
   });
 
   // Coming back takes the time the connection waits before it tries again: a second, and more on a busy machine.
@@ -620,24 +662,78 @@ describe("the workflow editor", () => {
 
     cutSharedEditing();
     await waitFor(() => expect(toolbar).toHaveTextContent("Offline"));
-    const properties = await select(user, "Limit");
-    await user.type(within(properties).getByLabelText("Name"), ", renamed offline");
-    expect(operatorsOnCanvas()).toContain("Limit, renamed offline");
+    const card = await openCard("Limit");
+    await user.type(within(card).getByLabelText("Name"), ", renamed offline");
+    expect(operationsOnCanvas()).toContain("Limit, renamed offline");
 
     const notice = await screen.findByRole("alert", {}, { timeout: 10_000 });
     expect(notice).toHaveTextContent("What you changed while offline is not in it.");
-    await waitFor(() => expect(operatorsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]));
-    expect(savedOperator(wid, "limit")?.customDisplayName).toBe("Limit");
+    await waitFor(() => expect(operationsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]));
+    expect(savedOperation(wid, "limit")?.name).toBe("Limit");
 
     await user.click(within(notice).getByRole("button", { name: "Got it" }));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   }, 20_000);
 
-  it("shows the server's message for a workflow the user may not see, and finds no page for an id that is not a number", async () => {
+  it("shows the server's message for a workflow the user may not see", async () => {
     const { wid } = addWorkflow(db, { name: "Private", ownerUid: reader.uid });
 
     renderApp(`/workflows/${wid}`, { signedIn: signedInUserFor(admin) });
     expect(await screen.findByRole("alert")).toHaveTextContent("No sufficient access privilege.");
+  });
+});
+
+// The room keeps every workflow to the rules of its shape (rules.ts), whoever changes it: the agent through the room's
+// API, or someone whose change reaches the room though their canvas would not offer it. What it refuses, every canvas
+// in the room says.
+describe("a change the room refuses", () => {
+  it("is said on the canvas when the agent asks for one that would close a cycle, and changes nothing", async () => {
+    const { wid } = addPenguinWorkflow();
+    const { user } = await openEditor(wid);
+
+    const answer = await askForChanges(wid, closingACycle);
+
+    const cycle = "That would close a cycle: Filter → Limit → Filter.";
+    expect(answer).toEqual({ status: 409, body: { error: cycle } });
+    expect(await screen.findByRole("alert")).toHaveTextContent(cycle);
+    expect(canvas().querySelector('.react-flow__edge[data-id="scan->filter:0"]')).toBeInTheDocument();
+    expect(canvas().querySelector('.react-flow__edge[data-id="limit->filter:0"]')).not.toBeInTheDocument();
+
+    await user.click(within(screen.getByRole("alert")).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("is taken back when someone else's change reads into a port what it does not take, and said on the canvas", async () => {
+    const { wid } = addPenguinWorkflow();
+    await openEditor(wid);
+    const grace = await coEditor(wid, "Grace");
+    const before = grace.document.content();
+
+    // Grace's change reaches the room as it is, as from a canvas that did not check it.
+    applyChanges(grace.document.doc, before, versionIntoInput(before));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Filter reads only results into input 1.");
+    await waitFor(() => expect(grace.document.content().reads).toEqual(before.reads));
+    expect(canvas().querySelector('.react-flow__edge[data-id="penguins->filter:0"]')).not.toBeInTheDocument();
+  });
+
+  it("is not said when the page opens on a refusal the room recorded before, and the next one is", async () => {
+    const { wid } = addPenguinWorkflow();
+    // Grace keeps the room open, with what it recorded, in a browser of her own.
+    signInAs(admin);
+    const grace = await coEditor(wid, "Grace");
+    expect((await askForChanges(wid, closingACycle)).status).toBe(409);
+    await waitFor(() =>
+      expect(grace.document.refused()?.message).toBe("That would close a cycle: Filter → Limit → Filter.")
+    );
+
+    await openEditor(wid);
+
+    // The page is in the room once it shows who else is.
+    expect(await screen.findByRole("button", { name: "Follow Grace" })).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect((await askForChanges(wid, versionIntoInput)).status).toBe(409);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Filter reads only results into input 1.");
   });
 });
 
@@ -652,10 +748,7 @@ describe("a public workflow, for whoever it is not shared with", () => {
       ownerUid: reader.uid,
       isPublic: true,
       grants: seed.grants,
-      content: workflowContent(
-        [operator("CSVFileScan", "scan", { fileName: "penguins.csv" }), operator("Limit", "limit", { limit: 5 })],
-        [link("scan", "limit")]
-      ),
+      content: workflowContent([scan, limit], [read("scan", "limit")]),
     });
     db.likes.push({ type: "workflow", id: workflow.wid, uid: newcomer.uid });
     db.clones.push(workflow.wid);
@@ -667,7 +760,7 @@ describe("a public workflow, for whoever it is not shared with", () => {
     isPublic?: boolean;
     grants?: { uid: number; privilege: "READ" }[];
   }) {
-    const read = addDataset(db, {
+    const penguinsOfReader = addDataset(db, {
       name: "penguins",
       description: "Palmer Archipelago penguins",
       ownerUid: reader.uid,
@@ -678,37 +771,35 @@ describe("a public workflow, for whoever it is not shared with", () => {
       name: "Penguin masses",
       ownerUid: reader.uid,
       isPublic: true,
-      content: workflowContent([
-        operator("CSVFileScan", "scan", { fileName: "/dataset/reader@example.com/penguins/v1/penguins.csv" }),
-      ]),
+      content: workflowContent(
+        [scan],
+        [readFile("penguins", "scan", "penguins.csv")],
+        [version("penguins", penguinsOfReader.did, 1)]
+      ),
     });
     // Which of the Dashboard Service's two searches the page asks: the one anyone may ask, or the user's.
     const searched: string[] = [];
     server.use(http.get("/api/dashboard/:search", ({ params }) => void searched.push(String(params.search))));
-    return { dataset: read, workflow, searched };
+    return { dataset: penguinsOfReader, workflow, searched };
   }
 
-  /** Opens the dataset chip above the workflow's scan, and gives the details it shows. */
-  async function openDatasetChip(user: UserEvent) {
-    const canvas = await screen.findByLabelText("Workflow canvas");
-    await user.click(await within(canvas).findByRole("button", { name: "penguins v1" }));
+  /** Opens the version the workflow reads, by its capsule on the canvas, and gives what it says of it. */
+  async function openVersion() {
+    clickOnCanvas(await within(await screen.findByLabelText("Workflow canvas")).findByTitle(/\/penguins\/v1$/));
     return screen.findByRole("dialog", { name: "penguins" });
   }
 
-  it("opens for a guest as its public copy, with the card of each operator to read, and the way to sign in and back", async () => {
+  it("opens for a guest as its public copy, with the card of each operation to read, and the way to sign in and back", async () => {
     const { wid } = addPublicWorkflow();
-    const { user } = renderApp(`/workflows/${wid}`);
+    renderApp(`/workflows/${wid}`);
 
     expect(await screen.findByRole("heading", { level: 1, name: "Penguin masses" })).toBeInTheDocument();
     expect(screen.getByText("The public copy, as its owner shows it to everyone.")).toBeInTheDocument();
-    const limit = within(screen.getByLabelText("Workflow canvas")).getByRole("group", { name: "Limit" });
-    expect(limit).toHaveTextContent("Limit 5");
-    limit.focus();
-    await user.keyboard("{Enter}");
+    const card = await openCard("Limit");
 
-    const properties = await within(limit).findByRole("region", { name: "Properties of Limit" });
-    expect(within(properties).getByRole("spinbutton", { name: "Limit *" })).toHaveValue(5);
-    expect(within(properties).getByRole("spinbutton", { name: "Limit *" })).toBeDisabled();
+    expect(within(card).getByRole("spinbutton", { name: "Limit *" })).toHaveValue(5);
+    expect(within(card).getByRole("spinbutton", { name: "Limit *" })).toBeDisabled();
+    expect(within(card).queryByRole("button", { name: "Remove Limit" })).not.toBeInTheDocument();
     // It is looked at, not edited: there is no editor's toolbar, and nothing beside the canvas.
     expect(screen.queryByRole("toolbar", { name: "Workflow" })).not.toBeInTheDocument();
     expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
@@ -755,32 +846,32 @@ describe("a public workflow, for whoever it is not shared with", () => {
     expect(screen.queryByRole("button", { name: "Make a copy" })).not.toBeInTheDocument();
   });
 
-  it("shows a guest the versions its operators read, looked up as anyone may", async () => {
+  it("shows a guest the version it reads, looked up as anyone may", async () => {
     const { dataset, workflow, searched } = addWorkflowThatReadsADataset({ isPublic: true });
-    const { user } = renderApp(`/workflows/${workflow.wid}`);
+    renderApp(`/workflows/${workflow.wid}`);
 
-    const details = await openDatasetChip(user);
+    const details = await openVersion();
 
     expect(await within(details).findByText("Palmer Archipelago penguins")).toBeInTheDocument();
     expect(await within(details).findByRole("link", { name: "Open" })).toHaveAttribute(
       "href",
-      `/datasets/${dataset.did}?version=${dataset.versions[0].dvid}&file=penguins.csv`
+      `/datasets/${dataset.did}?version=${dataset.versions[0].dvid}`
     );
     expect(searched).toEqual(["publicSearch"]);
   });
 
-  it("looks the versions up among what the user may open, for whoever is signed in: a private one shared with them too", async () => {
+  it("looks the version up among what the user may open, for whoever is signed in: a private one shared with them too", async () => {
     const { dataset, workflow, searched } = addWorkflowThatReadsADataset({
       grants: [{ uid: admin.uid, privilege: "READ" }],
     });
-    const { user } = renderApp(`/workflows/${workflow.wid}`, { signedIn: signedInUserFor(admin) });
+    renderApp(`/workflows/${workflow.wid}`, { signedIn: signedInUserFor(admin) });
 
-    const details = await openDatasetChip(user);
+    const details = await openVersion();
 
     expect(await within(details).findByText("Palmer Archipelago penguins")).toBeInTheDocument();
     expect(await within(details).findByRole("link", { name: "Open" })).toHaveAttribute(
       "href",
-      `/datasets/${dataset.did}?version=${dataset.versions[0].dvid}&file=penguins.csv`
+      `/datasets/${dataset.did}?version=${dataset.versions[0].dvid}`
     );
     expect(searched).toEqual(["search"]);
   });
@@ -824,17 +915,12 @@ describe("the editor's panels", () => {
   it("keeps the workspace in a panel with a rail of its views, which stays when the panel is minimized", async () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);
-    const rail = screen.getByRole("tablist", { name: "Workspace" });
-    expect(
-      within(rail)
-        .getAllByRole("tab")
-        .map(tab => tab.getAttribute("aria-label"))
-    ).toEqual(["Operators", "Versions", "Executions", "Settings"]);
-    const workspace = screen.getByRole("region", { name: "Operators" });
-    expect(within(workspace).getByRole("searchbox", { name: "Search operators" })).toBeVisible();
+    expect(railOrder()).toEqual(["On this workflow", "Operators", "Versions", "Executions", "Settings"]);
+    const workspace = screen.getByRole("region", { name: "On this workflow" });
+    expect(within(workspace).getByRole("button", { name: "Put a resource on this workflow" })).toBeVisible();
 
-    await user.click(within(workspace).getByRole("button", { name: "Minimize Operators" }));
-    expect(screen.queryByRole("searchbox", { name: "Search operators" })).not.toBeInTheDocument();
+    await user.click(within(workspace).getByRole("button", { name: "Minimize On this workflow" }));
+    expect(screen.queryByRole("region", { name: "On this workflow" })).not.toBeInTheDocument();
 
     await user.click(within(screen.getByRole("tablist", { name: "Workspace" })).getByRole("tab", { name: "Versions" }));
     expect(await screen.findByRole("region", { name: "Versions" })).toBeVisible();
@@ -850,34 +936,54 @@ describe("the editor's panels", () => {
     };
 
     await moveUp();
-    expect(railOrder()).toEqual(["Operators", "Versions", "Settings", "Executions"]);
-    expect(screen.getByText("Settings is now 3 of 4 in the rail.")).toBeInTheDocument();
+    expect(railOrder()).toEqual(["On this workflow", "Operators", "Versions", "Settings", "Executions"]);
+    expect(screen.getByText("Settings is now 4 of 5 in the rail.")).toBeInTheDocument();
     await waitFor(() => expect(settings()).toHaveFocus());
     await moveUp();
     await moveUp();
-    expect(railOrder()).toEqual(["Settings", "Operators", "Versions", "Executions"]);
+    await moveUp();
+    expect(railOrder()).toEqual(["Settings", "On this workflow", "Operators", "Versions", "Executions"]);
     // The first view goes no higher.
     await moveUp();
-    expect(railOrder()).toEqual(["Settings", "Operators", "Versions", "Executions"]);
+    expect(railOrder()).toEqual(["Settings", "On this workflow", "Operators", "Versions", "Executions"]);
 
     unmount();
     await openEditor(wid);
-    expect(railOrder()).toEqual(["Settings", "Operators", "Versions", "Executions"]);
+    expect(railOrder()).toEqual(["Settings", "On this workflow", "Operators", "Versions", "Executions"]);
   });
 
   it("keeps the place of a view that someone does not see when they move the others", async () => {
     const { wid } = addPenguinWorkflow({ grants: [{ uid: reader.uid, privilege: "READ" }] });
     const { user, unmount } = await openEditor(wid, signedInUserFor(reader));
-    expect(railOrder()).toEqual(["Versions", "Executions", "Settings"]);
+    expect(railOrder()).toEqual(["On this workflow", "Versions", "Executions", "Settings"]);
 
     screen.getByRole("tab", { name: "Settings" }).focus();
     await user.keyboard("{Alt>}{ArrowUp}{/Alt}");
-    expect(railOrder()).toEqual(["Versions", "Settings", "Executions"]);
+    expect(railOrder()).toEqual(["On this workflow", "Versions", "Settings", "Executions"]);
 
-    // In the same browser, someone who may add operators has them where they were.
+    // In the same browser, someone who may add operations has the operators where they were.
     unmount();
     await openEditor(wid);
-    expect(railOrder()).toEqual(["Operators", "Versions", "Settings", "Executions"]);
+    expect(railOrder()).toEqual(["On this workflow", "Operators", "Versions", "Settings", "Executions"]);
+  });
+
+  it("folds the list of what is on the workflow and the chat, which stay folded when the page is opened again", async () => {
+    const { wid } = addPenguinWorkflow();
+    const { user, unmount } = await openEditor(wid);
+    // The chat with the agent comes beside the canvas, in a panel of its own.
+    expect(screen.getByRole("region", { name: "Agent" })).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Minimize On this workflow" }));
+    await user.click(screen.getByRole("button", { name: "Minimize Agent" }));
+    expect(screen.queryByRole("region", { name: "On this workflow" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Agent" })).not.toBeInTheDocument();
+
+    unmount();
+    const { user: again } = await openEditor(wid);
+    expect(screen.queryByRole("region", { name: "On this workflow" })).not.toBeInTheDocument();
+    await again.click(screen.getByRole("tab", { name: "On this workflow" }));
+    expect(await screen.findByRole("region", { name: "On this workflow" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Agent" })).not.toBeInTheDocument();
   });
 
   it("keeps what an execution printed minimized until the user shows it, and then as they leave it", async () => {
@@ -908,88 +1014,91 @@ describe("the editor's panels", () => {
 });
 
 describe("the canvas's menu, the clipboard and comments", () => {
-  it("duplicates an operator from the menu on it, beside it and with its properties", async () => {
+  it("duplicates an operation from the menu on it, down and to the right of it, with its settings and what it reads", async () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);
 
-    await user.click(within(await openMenu("Limit")).getByRole("menuitem", { name: /Duplicate/ }));
+    await user.click(within(await openMenu("limit")).getByRole("menuitem", { name: /Duplicate/ }));
 
-    expect(operatorsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit", "Limit"]);
-    await waitFor(() => expect(savedContent(wid).operators).toHaveLength(4));
-    const copy = savedContent(wid).operators.find(
-      each => each.operatorType === "Limit" && each.operatorID !== "limit"
-    )!;
-    expect(copy.operatorProperties).toEqual({ limit: 5 });
-    expect(savedContent(wid).operatorPositions[copy.operatorID]).toEqual({ x: 640, y: 40 });
+    expect(operationsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit", "Limit"]);
+    await waitFor(() => expect(savedContent(wid).operations).toHaveLength(4));
+    const copy = savedContent(wid).operations.find(each => each.operatorType === "Limit" && each.id !== "limit")!;
+    const original = savedOperation(wid, "limit")!;
+    expect(copy.settings.limit).toBe(5);
+    expect(copy.position.x).toBeGreaterThan(original.position.x);
+    expect(copy.position.y).toBeGreaterThan(original.position.y);
+    // It reads what the limit reads: the result of the filter.
+    expect(savedContent(wid).reads.filter(each => each.operation === copy.id)).toEqual([
+      expect.objectContaining({ resource: "filter:output-0", port: "input-0" }),
+    ]);
   });
 
-  it("copies the selected operators with the keyboard and pastes them with their link, under new ids", async () => {
+  it("copies the selected operations with the keyboard and pastes them with the read between them, under new ids", async () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);
-    await select(user, "Filter");
+    clickOnCanvas(markOf("Filter"));
     await user.keyboard("{Control>}");
-    within(screen.getByLabelText("Workflow canvas")).getByRole("group", { name: "Limit" }).focus();
-    await user.keyboard("{Enter}{/Control}");
+    clickOnCanvas(markOf("Limit"));
+    await user.keyboard("{/Control}");
 
     await user.paste(copyFromCanvas());
 
-    expect(operatorsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Filter", "Limit", "Limit"]);
-    await waitFor(() => expect(savedContent(wid).links).toHaveLength(3));
-    const ids = savedContent(wid).operators.map(each => each.operatorID);
+    expect(operationsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Filter", "Limit", "Limit"]);
+    // The read between the copies, and the copy of the filter's read of the scan, which stays on the workflow.
+    await waitFor(() => expect(savedContent(wid).reads).toHaveLength(5));
+    const ids = savedContent(wid).operations.map(each => each.id);
     expect(new Set(ids).size).toBe(5);
   });
 
   it("takes nothing from the clipboard that is not a piece of a workflow", async () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);
-    await select(user, "Limit");
-    // Closing the card gives the keyboard back to the operator on the canvas.
+    await openCard("Limit");
+    // Closing the card gives the keyboard back to the operation's mark on the canvas.
     await user.keyboard("{Escape}");
-    expect(cardOf("Limit")).toHaveFocus();
+    expect(markOf("Limit")).toHaveFocus();
 
     await user.paste("select * from penguins");
 
-    expect(operatorsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]);
+    expect(operationsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]);
   });
 
-  it("leaves an operator out of executions from the menu on it, and keeps the results of several at once", async () => {
+  it("leaves an operation out of executions from the menu on it, and keeps the results of several at once", async () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);
 
-    const menu = await openMenu("Filter");
-    // One operator's result is kept with the eye on its card.
-    expect(within(menu).queryByRole("menuitemcheckbox", { name: /^Keep/ })).not.toBeInTheDocument();
+    const menu = await openMenu("filter");
+    expect(within(menu).getByRole("menuitemcheckbox", { name: "Keep the result" })).not.toBeChecked();
     await user.click(within(menu).getByRole("menuitemcheckbox", { name: "Leave out of executions" }));
-    await waitFor(() => expect(savedOperator(wid, "filter")).toMatchObject({ isDisabled: true }));
+    await waitFor(() => expect(savedOperation(wid, "filter")).toMatchObject({ disabled: true }));
     expect(
-      within(await openMenu("Filter")).getByRole("menuitemcheckbox", { name: "Leave out of executions" })
+      within(await openMenu("filter")).getByRole("menuitemcheckbox", { name: "Leave out of executions" })
     ).toBeChecked();
     await user.keyboard("{Escape}");
 
-    cardOf("Limit").focus();
+    markOf("Limit").focus();
     await user.keyboard("{Control>}a{/Control}");
-    await user.click(within(await openMenu("Limit")).getByRole("menuitemcheckbox", { name: "Keep their results" }));
+    await user.click(within(await openMenu("limit")).getByRole("menuitemcheckbox", { name: "Keep the results" }));
 
-    await waitFor(() => expect(savedContent(wid).operators.every(each => each.viewResult)).toBe(true));
+    await waitFor(() => expect(savedContent(wid).results.every(each => each.kept)).toBe(true));
   });
 
-  it("executes the workflow up to an operator from the menu on it, keeping each result marked to keep before it", async () => {
+  it("executes the workflow up to an operation from the menu on it, keeping each result marked to keep before it", async () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);
     await waitFor(() => expect(screen.getByRole("button", { name: "Execute" })).toBeEnabled());
-    await user.click(within(cardOf("CSV File Scan")).getByRole("button", { name: "Keep the result of CSV File Scan" }));
-    await waitFor(() => expect(savedOperator(wid, "scan")).toMatchObject({ viewResult: true }));
+    await user.click(within(await openMenu("scan")).getByRole("menuitemcheckbox", { name: "Keep the result" }));
+    await waitFor(() =>
+      expect(savedContent(wid).results.find(each => each.id === "scan:output-0")).toMatchObject({ kept: true })
+    );
 
-    await user.click(within(await openMenu("Filter")).getByRole("menuitem", { name: "Execute up to here" }));
+    await user.click(within(await openMenu("filter")).getByRole("menuitem", { name: "Execute up to here" }));
 
     await standing("Completed");
-    const canvas = screen.getByLabelText("Workflow canvas");
-    expect(within(canvas).getByRole("group", { name: "Filter" })).toHaveTextContent(/Completed.*3 → 2 rows/);
-    // The operator after it was not executed.
-    expect(within(canvas).getByRole("group", { name: "Limit" })).not.toHaveTextContent("Completed");
-    expect(await within(canvas).findByRole("button", { name: "Result of CSV File Scan: 3 rows" })).toBeVisible();
-    expect(await within(canvas).findByRole("button", { name: "Result of Filter: 2 rows" })).toBeVisible();
-    expect(within(canvas).queryByRole("button", { name: /^Result of Limit/ })).not.toBeInTheDocument();
+    expect(await keptTile("CSV File Scan", "3 rows")).toBeVisible();
+    expect(await keptTile("Filter", "2 rows")).toBeVisible();
+    // The operation after it was not executed.
+    expect(tileOf("Limit")).toHaveTextContent("Result of Limit, not executed yet:");
   });
 
   it("starts a comment where the empty canvas is right-clicked, and takes replies to it", async () => {
@@ -1002,18 +1111,17 @@ describe("the canvas's menu, the clipboard and comments", () => {
     await user.type(within(thread).getByRole("textbox", { name: "Write a comment" }), "Check the units");
     await user.click(within(thread).getByRole("button", { name: "Comment" }));
 
-    const canvas = screen.getByLabelText("Workflow canvas");
-    expect(within(canvas).getByRole("group", { name: "Comment by texera" })).toHaveTextContent("Check the units");
-    // The comment is a box on the canvas now, which is selected, and its thread is the box's.
+    expect(within(canvas()).getByLabelText("Comment by texera")).toHaveTextContent("Check the units");
+    // The comment is a note on the canvas now, which is selected, and its thread is the note's.
     const replies = await screen.findByRole("region", { name: "Comments" });
     expect(within(replies).getByRole("heading", { name: "Comments" })).toBeInTheDocument();
     await user.type(
       within(replies).getByRole("textbox", { name: "Write a comment" }),
       "They are grams{Control>}{Enter}{/Control}"
     );
-    expect(within(canvas).getByRole("group", { name: "Comment by texera" })).toHaveTextContent("1 reply");
+    expect(within(canvas()).getByLabelText("Comment by texera")).toHaveTextContent("1 reply");
     await waitFor(() =>
-      expect(savedContent(wid).commentBoxes[0].comments.map(comment => comment.content)).toEqual([
+      expect(savedContent(wid).notes[0].comments.map(comment => comment.content)).toEqual([
         "Check the units",
         "They are grams",
       ])
@@ -1021,25 +1129,22 @@ describe("the canvas's menu, the clipboard and comments", () => {
   });
 
   it("lets the author change and delete their own comment, and no one else's", async () => {
-    const box: CommentBox = {
-      commentBoxID: "commentBox-1",
-      commentBoxPosition: { x: 0, y: 200 },
-      comments: [
-        {
-          content: "Is mass in grams?",
-          creationTime: "2026-11-18T09:00:00.000Z",
-          creatorName: "Reader",
-          creatorID: reader.uid,
-        },
-        { content: "Yes", creationTime: "2026-11-18T09:05:00.000Z", creatorName: admin.name, creatorID: admin.uid },
-      ],
-    };
     const workflow = addPenguinWorkflow();
-    workflow.content = JSON.stringify({ ...savedContent(workflow.wid), commentBoxes: [box] });
+    const question = note(
+      "note-1",
+      { x: 0, y: 200 },
+      {
+        content: "Is mass in grams?",
+        creationTime: "2026-11-18T09:00:00.000Z",
+        creatorName: "Reader",
+        creatorID: reader.uid,
+      },
+      { content: "Yes", creationTime: "2026-11-18T09:05:00.000Z", creatorName: admin.name, creatorID: admin.uid }
+    );
+    workflow.content = JSON.stringify({ ...savedContent(workflow.wid), notes: [question] });
     const { user } = await openEditor(workflow.wid);
 
-    within(screen.getByLabelText("Workflow canvas")).getByRole("group", { name: "Comment by Reader" }).focus();
-    await user.keyboard("{Enter}");
+    clickOnCanvas(within(canvas()).getByLabelText("Comment by Reader"));
     const thread = await screen.findByRole("region", { name: "Comments" });
     expect(within(thread).getAllByRole("button", { name: "Edit your comment" })).toHaveLength(1);
 
@@ -1052,156 +1157,156 @@ describe("the canvas's menu, the clipboard and comments", () => {
 
     await user.click(within(thread).getByRole("button", { name: "Delete your comment" }));
     await waitFor(() =>
-      expect(savedContent(workflow.wid).commentBoxes[0].comments.map(comment => comment.content)).toEqual([
+      expect(savedContent(workflow.wid).notes[0].comments.map(comment => comment.content)).toEqual([
         "Is mass in grams?",
       ])
     );
   });
 });
 
-describe("an operator's card", () => {
-  it("opens with a double click or its pencil, one at a time, and closes with Done or Escape", async () => {
+describe("an operation's card", () => {
+  it("opens from the operation's mark, one at a time, and closes with its button or Escape, back to the mark", async () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);
 
-    // The press of a click would start a drag, which jsdom cannot do: the click itself is sent, as the browser does.
-    fireEvent.doubleClick(cardOf("Filter"));
-    expect(await screen.findByRole("region", { name: "Properties of Filter" })).toBeVisible();
-    await user.click(within(cardOf("Limit")).getByRole("button", { name: "Edit Limit" }));
-    expect(await screen.findByRole("region", { name: "Properties of Limit" })).toBeVisible();
-    expect(propertiesOf("Filter")).not.toBeInTheDocument();
+    await openCard("Filter");
+    const card = await openCard("Limit");
+    expect(screen.queryByRole("region", { name: "Filter" })).not.toBeInTheDocument();
+    expect(markOf("Limit")).toHaveAttribute("aria-expanded", "true");
 
-    await user.click(within(propertiesOf("Limit")!).getByRole("button", { name: "Done" }));
-    expect(propertiesOf("Limit")).not.toBeInTheDocument();
-    expect(cardOf("Limit")).toHaveFocus();
-    await select(user, "CSV File Scan");
+    await user.click(within(card).getByRole("button", { name: "Close Limit" }));
+    expect(screen.queryByRole("region", { name: "Limit" })).not.toBeInTheDocument();
+    expect(markOf("Limit")).toHaveFocus();
+    await openCard("CSV File Scan");
     await user.keyboard("{Escape}");
-    expect(propertiesOf("CSV File Scan")).not.toBeInTheDocument();
-    expect(cardOf("CSV File Scan")).toHaveFocus();
+    expect(screen.queryByRole("region", { name: "CSV File Scan" })).not.toBeInTheDocument();
+    expect(markOf("CSV File Scan")).toHaveFocus();
   });
 
-  it("keeps the operator when Backspace or Delete is pressed in a list of choices its open card opened", async () => {
+  it("keeps the operation when Backspace or Delete is pressed in a list of choices its open card opened", async () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);
-    const filter = await select(user, "Filter");
+    const card = await openCard("Filter");
 
     // The list is drawn apart from the card, under the page's body, though it is the card's.
-    await user.click(await within(filter).findByRole("combobox", { name: "Attribute *" }));
+    await user.click(await within(card).findByRole("combobox", { name: "Attribute *" }));
     await screen.findAllByRole("option");
     await user.keyboard("{Backspace}{Delete}{Escape}");
 
     await waitFor(() => expect(screen.queryByRole("listbox")).not.toBeInTheDocument());
-    expect(operatorsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]);
-    expect(screen.getByRole("region", { name: "Properties of Filter" })).toBeVisible();
+    expect(operationsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]);
+    expect(screen.getByRole("region", { name: "Filter" })).toBeVisible();
   });
 
-  it("closes the card of an operator someone else removes, and does not open it when they bring it back", async () => {
+  it("closes the card of an operation someone else removes, and does not open it when they bring it back", async () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);
     const grace = await coEditor(wid, "Grace");
-    await waitFor(() => expect(grace.document.content().operators).toHaveLength(3));
-    await select(user, "Limit");
+    await waitFor(() => expect(grace.document.content().operations).toHaveLength(3));
+    await openCard("Limit");
+    await user.click(screen.getByRole("tab", { name: "Operators" }));
     const search = screen.getByRole("searchbox", { name: "Search operators" });
     await user.type(search, "so");
 
-    grace.document.remove({ operators: ["limit"] });
-    await waitFor(() => expect(operatorsOnCanvas()).toEqual(["CSV File Scan", "Filter"]));
+    grace.document.remove(["limit"]);
+    await waitFor(() => expect(operationsOnCanvas()).toEqual(["CSV File Scan", "Filter"]));
     grace.document.undo();
-    await waitFor(() => expect(operatorsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]));
+    await waitFor(() => expect(operationsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]));
 
     // Its card would take the keyboard from what this user is doing now.
-    expect(screen.queryByRole("region", { name: /^Properties of/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Limit" })).not.toBeInTheDocument();
     expect(search).toHaveFocus();
     expect(search).toHaveValue("so");
   });
 
-  it("keeps the operator when Backspace or Delete is typed in its open card", async () => {
+  it("no longer selects what someone else removes, as the others are told, nor when they bring it back", async () => {
     const { wid } = addPenguinWorkflow();
-    const { user } = await openEditor(wid);
-    const scan = await select(user, "CSV File Scan");
+    await openEditor(wid);
+    const grace = await coEditor(wid, "Grace");
+    const mine = () => grace.room.state().collaborators.map(each => each.selection);
+    clickOnCanvas(markOf("Filter"));
+    await waitFor(() => expect(mine()).toEqual([["filter"]]));
 
-    within(scan).getByRole("checkbox", { name: "Header *" }).focus();
-    await user.keyboard("{Backspace}{Delete}");
-    const limit = await select(user, "Limit");
-    await user.type(within(limit).getByLabelText("Limit *"), "{Backspace}{Delete}");
+    grace.document.remove(["filter"]);
+    await waitFor(() => expect(mine()).toEqual([[]]));
+    grace.document.undo();
 
-    expect(operatorsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]);
-    // The key on the operator itself still deletes it.
-    await user.keyboard("{Escape}{Backspace}");
-    await waitFor(() => expect(operatorsOnCanvas()).toEqual(["CSV File Scan", "Filter"]));
+    await waitFor(() => expect(operationsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]));
+    expect(nodeOf("filter")).not.toHaveClass("selected");
+    expect(mine()).toEqual([[]]);
   });
 
-  it("keeps an operator's result with the eye on its card, in the workflow everyone in the room shares", async () => {
+  it("keeps the operation when Backspace or Delete is typed in its open card, which the key on its mark deletes", async () => {
+    const { wid } = addPenguinWorkflow();
+    const { user } = await openEditor(wid);
+    const scanCard = await openCard("CSV File Scan");
+
+    within(scanCard).getByRole("checkbox", { name: "Header *" }).focus();
+    await user.keyboard("{Backspace}{Delete}");
+    const limitCard = await openCard("Limit");
+    await user.type(within(limitCard).getByLabelText("Limit *"), "{Backspace}{Delete}");
+
+    expect(operationsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]);
+    // The key on the selected operation's mark still deletes it.
+    await user.click(within(limitCard).getByRole("button", { name: "Close Limit" }));
+    await user.keyboard("{Backspace}");
+    await waitFor(() => expect(operationsOnCanvas()).toEqual(["CSV File Scan", "Filter"]));
+  });
+
+  it("keeps an operation's result from the menu on it, in the workflow everyone in the room shares", async () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);
     const grace = await coEditor(wid, "Grace");
-    const eye = within(cardOf("Filter")).getByRole("button", { name: "Keep the result of Filter" });
-    expect(eye).toHaveAttribute("aria-pressed", "false");
+    const keep = async () =>
+      within(await openMenu("filter")).getByRole("menuitemcheckbox", { name: "Keep the result" });
+    const keptInRoom = () => grace.document.content().results.find(each => each.id === "filter:output-0")?.kept;
 
-    await user.click(eye);
+    await user.click(await keep());
 
-    expect(eye).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() => expect(keptInRoom()).toBe(true));
     await waitFor(() =>
-      expect(grace.document.content().operators.find(each => each.operatorID === "filter")?.viewResult).toBe(true)
+      expect(savedContent(wid).results.find(each => each.id === "filter:output-0")).toMatchObject({ kept: true })
     );
-    await waitFor(() => expect(savedOperator(wid, "filter")).toMatchObject({ viewResult: true }));
-    await user.click(eye);
-    await waitFor(() => expect(savedOperator(wid, "filter")).toMatchObject({ viewResult: false }));
+    const checked = await keep();
+    expect(checked).toBeChecked();
+    await user.click(checked);
+    await waitFor(() => expect(keptInRoom()).toBe(false));
   });
 
-  it("executes the workflow up to an operator from its card, keeping each result marked to keep before it", async () => {
+  it("executes the workflow up to an operation from its result, keeping each result marked to keep before it", async () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);
-    await user.click(within(cardOf("CSV File Scan")).getByRole("button", { name: "Keep the result of CSV File Scan" }));
-    const upTo = within(cardOf("Filter")).getByRole("button", { name: "Execute up to Filter" });
+    await user.click(within(await openMenu("scan")).getByRole("menuitemcheckbox", { name: "Keep the result" }));
+    const upTo = within(canvas()).getByRole("button", { name: "Execute up to Filter" });
     await waitFor(() => expect(upTo).toHaveAttribute("aria-disabled", "false"));
 
-    await user.click(upTo);
+    clickOnCanvas(upTo);
 
     await standing("Completed");
-    expect(cardOf("CSV File Scan")).toHaveTextContent(/Completed.*3 rows/);
-    expect(cardOf("Filter")).toHaveTextContent(/Completed.*3 → 2 rows/);
-    // The operator after it was not executed.
-    expect(cardOf("Limit")).not.toHaveTextContent("Completed");
-    const canvas = screen.getByLabelText("Workflow canvas");
-    expect(await within(canvas).findByRole("button", { name: "Result of CSV File Scan: 3 rows" })).toBeVisible();
-    expect(await within(canvas).findByRole("button", { name: "Result of Filter: 2 rows" })).toBeVisible();
-    expect(within(canvas).queryByRole("button", { name: /^Result of Limit/ })).not.toBeInTheDocument();
+    expect(await keptTile("CSV File Scan", "3 rows")).toBeVisible();
+    expect(await keptTile("Filter", "2 rows")).toBeVisible();
+    // The operation after it was not executed.
+    expect(tileOf("Limit")).toHaveTextContent("Result of Limit, not executed yet:");
   });
 
-  it("shows every setting on each card when the user asks, and keeps that choice for every canvas", async () => {
-    const { wid } = addPenguinWorkflow();
-    const { user, unmount } = await openEditor(wid);
-    const predicates = () => within(cardOf("Filter")).queryByRole("term");
-    expect(predicates()).not.toBeInTheDocument();
-    expect(cardOf("Filter")).toHaveTextContent("mass > 3600");
-
-    await user.click(screen.getByRole("button", { name: "More" }));
-    await user.click(screen.getByRole("menuitemcheckbox", { name: "Show every setting on its card" }));
-
-    expect(predicates()).toHaveTextContent("Predicates");
-    expect(within(cardOf("Filter")).getByRole("definition")).toHaveTextContent("mass > 3600");
-    unmount();
-    const { wid: other } = addPenguinWorkflow();
-    const { user: again } = await openEditor(other);
-    expect(predicates()).toHaveTextContent("Predicates");
-    await again.click(screen.getByRole("button", { name: "More" }));
-    expect(screen.getByRole("menuitemcheckbox", { name: "Show every setting on its card" })).toBeChecked();
-  });
-
-  it("says on the card why the workflow cannot be executed up to an operator", async () => {
+  it("says on its result why the workflow cannot be executed up to an operation", async () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);
 
+    await user.click(screen.getByRole("tab", { name: "Operators" }));
     await user.click(screen.getByRole("button", { name: "Sort" }));
 
-    const upTo = within(cardOf("Sort")).getByRole("button", { name: "Execute up to Sort" });
+    const upTo = within(canvas()).getByRole("button", { name: "Execute up to Sort" });
     await waitFor(() => expect(upTo).toHaveAccessibleDescription("Attributes is not set."));
     expect(upTo).toHaveAttribute("aria-disabled", "true");
   });
 });
 
-describe("an operator someone else is editing", () => {
+describe("an operation someone else is editing", () => {
+  /** Whether an operation's mark says that someone else is at it, by their name. */
+  const withWhom = (name: string, who?: string) =>
+    expect(markOf(name)).toHaveAttribute("title", who ? `${name} · with ${who}` : name);
+
   it("is left to them: it shows who, opens here only to read, and changes nothing here, but it moves", async () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);
@@ -1209,114 +1314,92 @@ describe("an operator someone else is editing", () => {
 
     grace.room.edit("scan");
 
-    const scan = cardOf("CSV File Scan");
-    await waitFor(() => expect(scan).toHaveTextContent("Grace is editing"));
-    const eye = within(scan).getByRole("button", { name: "Keep the result of CSV File Scan" });
-    expect(eye).toHaveAttribute("aria-disabled", "true");
-    expect(eye).toHaveAccessibleDescription("Grace is editing");
-    await user.click(eye);
-    expect(within(scan).getByRole("button", { name: "View CSV File Scan" })).toHaveAccessibleDescription(
-      "Grace is editing"
-    );
-    // Enter selects it, and opens it to read: nothing in it changes it, and the others are told of no card.
-    scan.focus();
-    await user.keyboard("{Enter}");
-    const properties = await screen.findByRole("region", { name: "Properties of CSV File Scan" });
-    expect(within(properties).getByRole("textbox", { name: "Name" })).toBeDisabled();
-    expect(within(properties).getByRole("button", { name: "Keep the result of CSV File Scan" })).toBeDisabled();
-    expect(within(properties).getByLabelText("Offset")).toBeDisabled();
+    await waitFor(() => withWhom("CSV File Scan", "Grace"));
+    // Its mark opens it to read: nothing in it changes it, and the others are told of no card.
+    const card = await openCard("CSV File Scan");
+    expect(within(card).getByLabelText("Name")).toBeDisabled();
+    expect(within(card).getByLabelText("Offset")).toBeDisabled();
+    expect(within(card).queryByRole("button", { name: "Remove CSV File Scan" })).not.toBeInTheDocument();
     await waitFor(() => expect(grace.room.state().collaborators).toMatchObject([{ selection: ["scan"] }]));
     expect(toldBy(grace)).toBeUndefined();
-    await user.click(within(properties).getByRole("button", { name: "Done" }));
-    // A double click opens it to read too.
-    fireEvent.doubleClick(scan);
-    const again = await screen.findByRole("region", { name: "Properties of CSV File Scan" });
-    expect(within(again).getByLabelText("Offset")).toBeDisabled();
-    await user.click(within(again).getByRole("button", { name: "Done" }));
+    await user.click(within(card).getByRole("button", { name: "Close CSV File Scan" }));
 
-    // Neither its key nor the menu on it deletes it, cuts it or leaves it out.
-    scan.focus();
+    // Neither its key nor the menu on it deletes it, cuts it, keeps its result or leaves it out.
     await user.keyboard("{Delete}{Backspace}");
-    const menu = await openMenu("CSV File Scan");
+    const menu = await openMenu("scan");
     const items = [
       within(menu).getByRole("menuitem", { name: /^Delete/ }),
       within(menu).getByRole("menuitem", { name: /^Cut/ }),
+      within(menu).getByRole("menuitemcheckbox", { name: "Keep the result" }),
       within(menu).getByRole("menuitemcheckbox", { name: "Leave out of executions" }),
     ];
     for (const item of items) {
       expect(item).toHaveAttribute("aria-disabled", "true");
       expect(item).toHaveAccessibleDescription("Grace is editing");
     }
-    // Each stays where the keyboard goes, after Copy, so that whoever comes to it is told why, and choosing it does
-    // nothing: the menu stays open.
-    await user.keyboard("{Home}{ArrowDown}{ArrowDown}{ArrowDown}");
-    expect(items[0]).toHaveFocus();
-    await user.keyboard("{Enter}");
+    // Choosing one does nothing: the menu stays open.
     await user.click(items[0]);
-    await user.click(items[2]);
+    await user.click(items[3]);
     expect(items[0]).toBeInTheDocument();
     await user.keyboard("{Escape}");
-    expect(operatorsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]);
-    expect(cardOf("CSV File Scan")).not.toHaveTextContent("Left out");
+    expect(operationsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]);
+    expect(markOf("CSV File Scan").getAttribute("title")).not.toContain("left out of executions");
 
     // Where it stands is anyone's to change. What is saved then holds all that came before it, which left it as it was.
-    dragRight("CSV File Scan", 80);
-    await waitFor(() => expect(savedContent(wid).operatorPositions.scan.x).toBeGreaterThan(0));
-    expect(savedOperator(wid, "scan")).not.toHaveProperty("viewResult", true);
-    expect(savedOperator(wid, "scan")).not.toHaveProperty("isDisabled", true);
+    dragRight("scan", 80);
+    await waitFor(() => expect(savedOperation(wid, "scan")?.position.x).toBeGreaterThan(scan.position.x));
+    expect(savedOperation(wid, "scan")).not.toHaveProperty("disabled", true);
   });
 
   it("opens here to change once whoever was editing it is done, or has left", async () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);
     const grace = await coEditor(wid, "Grace");
-    const pencil = (name: string) => within(cardOf("CSV File Scan")).getByRole("button", { name });
 
     grace.room.edit("scan");
-    await waitFor(() => expect(pencil("View CSV File Scan")).toHaveAccessibleDescription("Grace is editing"));
+    await waitFor(() => withWhom("CSV File Scan", "Grace"));
     grace.room.edit(undefined);
-    await waitFor(() => expect(cardOf("CSV File Scan")).not.toHaveTextContent("Grace is editing"));
-    await user.click(pencil("Edit CSV File Scan"));
-    const properties = await screen.findByRole("region", { name: "Properties of CSV File Scan" });
-    expect(within(properties).getByLabelText("Offset")).toBeEnabled();
+    await waitFor(() => withWhom("CSV File Scan"));
+    const card = await openCard("CSV File Scan");
+    expect(within(card).getByLabelText("Offset")).toBeEnabled();
     await waitFor(() => expect(toldBy(grace)).toMatchObject({ operatorId: "scan" }));
-    await user.click(within(properties).getByRole("button", { name: "Done" }));
+    await user.click(within(card).getByRole("button", { name: "Close CSV File Scan" }));
 
     grace.room.edit("scan");
-    await waitFor(() => expect(cardOf("CSV File Scan")).toHaveTextContent("Grace is editing"));
+    await waitFor(() => withWhom("CSV File Scan", "Grace"));
     grace.room.leave();
-    await waitFor(() => expect(cardOf("CSV File Scan")).not.toHaveTextContent("Grace is editing"));
-    expect(within(await select(user, "CSV File Scan")).getByLabelText("Offset")).toBeEnabled();
+    await waitFor(() => withWhom("CSV File Scan"));
+    expect(within(await openCard("CSV File Scan")).getByLabelText("Offset")).toBeEnabled();
   });
 
   it("stays with whoever opened it first when two open it at once, and closes for the other", async () => {
     const { wid } = addPenguinWorkflow();
-    const { user } = await openEditor(wid);
+    await openEditor(wid);
     const grace = await coEditor(wid, "Grace");
 
     // This user opens the Limit, and Grace opened it a moment before, though her word of it comes after.
-    await select(user, "Limit");
+    await openCard("Limit");
     await waitFor(() => expect(toldBy(grace)).toMatchObject({ operatorId: "limit" }));
     const earlier = toldBy(grace)!.since - 1000;
     const now = vi.spyOn(Date, "now").mockReturnValueOnce(earlier);
     grace.room.edit("limit");
     now.mockRestore();
 
-    await waitFor(() => expect(propertiesOf("Limit")).not.toBeInTheDocument());
-    expect(cardOf("Limit")).toHaveTextContent("Grace is editing");
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Limit" })).not.toBeInTheDocument());
+    withWhom("Limit", "Grace");
     await waitFor(() => expect(toldBy(grace)).toBeUndefined());
     // It opens again, to read.
-    expect(within(await select(user, "Limit")).getByLabelText("Limit *")).toBeDisabled();
+    expect(within(await openCard("Limit")).getByLabelText("Limit *")).toBeDisabled();
 
     // This user opens the Filter before Grace does: it stays this user's.
-    const filter = await select(user, "Filter");
+    const card = await openCard("Filter");
     await waitFor(() => expect(toldBy(grace)).toMatchObject({ operatorId: "filter" }));
     grace.room.edit("filter");
     grace.room.select(["filter"]);
     // Her word of it comes before what she selects.
-    expect(await within(cardOf("Filter")).findByRole("list", { name: "Selected by" })).toHaveTextContent("Grace");
-    expect(filter).toBeVisible();
-    expect(cardOf("Filter")).not.toHaveTextContent("Grace is editing");
+    await waitFor(() => withWhom("Filter", "Grace"));
+    expect(card).toBeVisible();
+    expect(within(card).getByLabelText("Name")).toBeEnabled();
     expect(holderOf("filter", [grace.room.state().me!, ...grace.room.state().collaborators])).toMatchObject({
       name: admin.name,
     });
@@ -1326,7 +1409,7 @@ describe("an operator someone else is editing", () => {
     const { wid } = addCodeWorkflow();
     const { user } = await openEditor(wid);
     const grace = await coEditor(wid, "Grace");
-    await select(user, "Python UDF");
+    await openCard("Python UDF");
     const { panel, editor } = await openCode(user, "Python UDF");
     await waitFor(() => expect(toldBy(grace)).toMatchObject({ operatorId: "udf" }));
 
@@ -1335,8 +1418,8 @@ describe("an operator someone else is editing", () => {
     grace.room.edit("udf");
     now.mockRestore();
 
-    await waitFor(() => expect(propertiesOf("Python UDF")).not.toBeInTheDocument());
-    expect(cardOf("Python UDF")).toHaveTextContent("Grace is editing");
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Python UDF" })).not.toBeInTheDocument());
+    withWhom("Python UDF", "Grace");
     // Code is shared text that everyone types into: no one holds it.
     expect(panel).toBeInTheDocument();
     typeAtStart(editor, "# mine\n");
@@ -1348,12 +1431,11 @@ describe("an operator someone else is editing", () => {
     const { user } = await openEditor(wid);
     const grace = await coEditor(wid, "Grace");
     grace.room.edit("udf");
-    await waitFor(() => expect(cardOf("Python UDF")).toHaveTextContent("Grace is editing"));
+    await waitFor(() => withWhom("Python UDF", "Grace"));
 
-    const properties = await select(user, "Python UDF");
-    expect(within(properties).getByRole("textbox", { name: "Name" })).toBeDisabled();
-    expect(within(properties).getByLabelText("Worker count *")).toBeDisabled();
-    expect(within(properties).getByRole("button", { name: "Keep the result of Python UDF" })).toBeDisabled();
+    const card = await openCard("Python UDF");
+    expect(within(card).getByLabelText("Name")).toBeDisabled();
+    expect(within(card).getByLabelText("Worker count *")).toBeDisabled();
     // Code is shared text that no one holds: it opens to type in.
     const { editor } = await openCode(user, "Python UDF");
     typeAtStart(editor, "# mine\n");
@@ -1362,11 +1444,11 @@ describe("an operator someone else is editing", () => {
 
     // Once she is done, the card stays as it was opened, to read, and opened again, it opens to change.
     grace.room.edit(undefined);
-    await waitFor(() => expect(cardOf("Python UDF")).not.toHaveTextContent("Grace is editing"));
-    expect(within(properties).getByLabelText("Worker count *")).toBeDisabled();
+    await waitFor(() => withWhom("Python UDF"));
+    expect(within(card).getByLabelText("Worker count *")).toBeDisabled();
     expect(toldBy(grace)).toBeUndefined();
-    await user.click(within(properties).getByRole("button", { name: "Done" }));
-    expect(within(await select(user, "Python UDF")).getByLabelText("Worker count *")).toBeEnabled();
+    await user.click(within(card).getByRole("button", { name: "Close Python UDF" }));
+    expect(within(await openCard("Python UDF")).getByLabelText("Worker count *")).toBeEnabled();
     await waitFor(() => expect(toldBy(grace)).toMatchObject({ operatorId: "udf" }));
   });
 
@@ -1375,16 +1457,14 @@ describe("an operator someone else is editing", () => {
     const { user } = await openEditor(wid);
     const grace = await coEditor(wid, "Grace");
 
-    const limit = await select(user, "Limit");
+    await openCard("Limit");
     await waitFor(() => expect(toldBy(grace)).toMatchObject({ operatorId: "limit" }));
-    await user.click(within(cardOf("Filter")).getByRole("button", { name: "Edit Filter" }));
+    const card = await openCard("Filter");
     await waitFor(() => expect(toldBy(grace)).toMatchObject({ operatorId: "filter" }));
-    await user.click(
-      within(screen.getByRole("region", { name: "Properties of Filter" })).getByRole("button", { name: "Done" })
-    );
+    await user.click(within(card).getByRole("button", { name: "Close Filter" }));
 
     await waitFor(() => expect(toldBy(grace)).toBeUndefined());
-    expect(limit).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Limit" })).not.toBeInTheDocument();
   });
 
   it("opens to read for someone who may only view the workflow too, while they edit it, telling nobody", async () => {
@@ -1394,22 +1474,19 @@ describe("an operator someone else is editing", () => {
     const grace = await coEditor(wid, "Grace");
     const edit = vi.spyOn(WorkflowRoom.prototype, "edit");
     onTestFinished(() => edit.mockRestore());
-    const { user } = await openEditor(wid, signedInUserFor(reader));
+    await openEditor(wid, signedInUserFor(reader));
 
     grace.room.edit("limit");
-    await waitFor(() => expect(cardOf("Limit")).toHaveTextContent("Grace is editing"));
-    expect(within(cardOf("Limit")).getByRole("button", { name: "View Limit" })).toHaveAccessibleDescription(
-      "Grace is editing"
-    );
-    const limit = await select(user, "Limit");
-    expect(within(limit).getByLabelText("Limit *")).toBeDisabled();
+    await waitFor(() => withWhom("Limit", "Grace"));
+    const card = await openCard("Limit");
+    expect(within(card).getByLabelText("Limit *")).toBeDisabled();
 
     // A card open only to read stays as it is, whether she is done or opens it anew.
     grace.room.edit(undefined);
-    await waitFor(() => expect(cardOf("Limit")).not.toHaveTextContent("Grace is editing"));
+    await waitFor(() => withWhom("Limit"));
     grace.room.edit("limit");
-    await waitFor(() => expect(cardOf("Limit")).toHaveTextContent("Grace is editing"));
-    expect(limit).toBeVisible();
+    await waitFor(() => withWhom("Limit", "Grace"));
+    expect(card).toBeVisible();
     const toldByThisUser = edit.mock.calls.filter((_, call) => edit.mock.contexts[call] !== grace.room);
     expect(toldByThisUser.length).toBeGreaterThan(0);
     expect(toldByThisUser.every(([operatorId]) => operatorId === undefined)).toBe(true);
@@ -1424,47 +1501,48 @@ describe("an operator someone else is editing", () => {
     grace.room.select(["filter"]);
     grace.room.edit("filter");
 
-    await waitFor(() => expect(cardOf("Filter")).toHaveTextContent("Grace is editing"));
+    await waitFor(() => withWhom("Filter", "Grace"));
     await waitFor(() => expect(grace.room.state().collaborators).toMatchObject([{ selection: ["filter"] }]));
-    expect(screen.queryByRole("region", { name: /^Properties of/ })).not.toBeInTheDocument();
-    // Enter on it is this user's own doing: it opens to read, and following her ends.
-    cardOf("Filter").focus();
-    await user.keyboard("{Enter}");
-    const properties = await screen.findByRole("region", { name: "Properties of Filter" });
-    expect(within(properties).getByRole("textbox", { name: "Name" })).toBeDisabled();
+    expect(screen.queryByRole("region", { name: "Filter" })).not.toBeInTheDocument();
+    // Its mark is this user's own doing: it opens to read, and following her ends.
+    const card = await openCard("Filter");
+    expect(within(card).getByLabelText("Name")).toBeDisabled();
     expect(screen.getByRole("button", { name: "Follow Grace" })).toHaveAttribute("aria-pressed", "false");
     expect(toldBy(grace)).toBeUndefined();
   });
 
-  it("is left out of what the menu and the keys change for several operators at once", async () => {
+  it("is left out of what the menu and the keys change for several operations at once", async () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);
     const grace = await coEditor(wid, "Grace");
     grace.room.edit("filter");
-    await waitFor(() => expect(cardOf("Filter")).toHaveTextContent("Grace is editing"));
-    cardOf("Limit").focus();
+    await waitFor(() => withWhom("Filter", "Grace"));
+    markOf("Limit").focus();
     await user.keyboard("{Control>}a{/Control}");
     const leaveOut = async () =>
-      within(await openMenu("Limit")).getByRole("menuitemcheckbox", { name: "Leave out of executions" });
+      within(await openMenu("limit")).getByRole("menuitemcheckbox", { name: "Leave out of executions" });
+    const kept = (id: string) => savedContent(wid).results.find(each => each.operation === id)?.kept;
 
     await user.click(await leaveOut());
-    await user.click(within(await openMenu("Limit")).getByRole("menuitemcheckbox", { name: "Keep their results" }));
-    await waitFor(() => expect(savedOperator(wid, "limit")).toMatchObject({ isDisabled: true, viewResult: true }));
-    expect(savedOperator(wid, "scan")).toMatchObject({ isDisabled: true, viewResult: true });
-    expect(savedOperator(wid, "filter")).not.toHaveProperty("isDisabled", true);
-    expect(savedOperator(wid, "filter")).not.toHaveProperty("viewResult", true);
+    await user.click(within(await openMenu("limit")).getByRole("menuitemcheckbox", { name: "Keep the results" }));
+    await waitFor(() => expect(savedOperation(wid, "limit")).toMatchObject({ disabled: true }));
+    await waitFor(() => expect(kept("limit")).toBe(true));
+    expect(savedOperation(wid, "scan")).toMatchObject({ disabled: true });
+    expect(kept("scan")).toBe(true);
+    expect(savedOperation(wid, "filter")).not.toHaveProperty("disabled", true);
+    expect(kept("filter")).toBe(false);
 
-    // A switch says how the operators it changes are set: the Filter, which is Grace's, has no say in it.
+    // A switch says how the operations it changes are set: the Filter, which is Grace's, has no say in it.
     const leftOut = await leaveOut();
     expect(leftOut).toBeChecked();
     await user.click(leftOut);
-    await waitFor(() => expect(savedOperator(wid, "limit")).toMatchObject({ isDisabled: false }));
-    expect(savedOperator(wid, "scan")).toMatchObject({ isDisabled: false });
+    await waitFor(() => expect(savedOperation(wid, "limit")).toMatchObject({ disabled: false }));
+    expect(savedOperation(wid, "scan")).toMatchObject({ disabled: false });
 
-    cardOf("Limit").focus();
+    markOf("Limit").focus();
     const cut = readPiece(copyFromCanvas("cut"));
-    expect(cut?.operators.map(each => each.operatorID).toSorted()).toEqual(["limit", "scan"]);
-    expect(operatorsOnCanvas()).toEqual(["Filter"]);
+    expect(cut?.operations.map(each => each.id).toSorted()).toEqual(["limit", "scan"]);
+    expect(operationsOnCanvas()).toEqual(["Filter"]);
   });
 
   it("is not changed from the menu when everything selected is someone else's, which says who is editing", async () => {
@@ -1474,19 +1552,19 @@ describe("an operator someone else is editing", () => {
     const alan = await coEditor(wid, "Alan");
     grace.room.edit("filter");
     alan.room.edit("limit");
-    await waitFor(() => expect(cardOf("Filter")).toHaveTextContent("Grace is editing"));
-    await waitFor(() => expect(cardOf("Limit")).toHaveTextContent("Alan is editing"));
-    cardOf("Filter").focus();
-    await user.keyboard("{Enter}{Control>}");
-    cardOf("Limit").focus();
-    await user.keyboard("{Enter}{/Control}");
+    await waitFor(() => withWhom("Filter", "Grace"));
+    await waitFor(() => withWhom("Limit", "Alan"));
+    clickOnCanvas(markOf("Filter"));
+    await user.keyboard("{Control>}");
+    clickOnCanvas(markOf("Limit"));
+    await user.keyboard("{/Control}");
 
-    const menu = await openMenu("Limit");
+    const menu = await openMenu("limit");
 
     const items = [
       within(menu).getByRole("menuitem", { name: /^Delete/ }),
       within(menu).getByRole("menuitem", { name: /^Cut/ }),
-      within(menu).getByRole("menuitemcheckbox", { name: "Keep their results" }),
+      within(menu).getByRole("menuitemcheckbox", { name: "Keep the results" }),
       within(menu).getByRole("menuitemcheckbox", { name: "Leave out of executions" }),
     ];
     for (const item of items) {
@@ -1501,41 +1579,38 @@ describe("an operator someone else is editing", () => {
 describe("the workflow's history", () => {
   const minute = 60_000;
   const start = Date.UTC(2026, 10, 18, 9, 0);
-  const scan = operator("CSVFileScan", "scan", { fileName: "penguins.csv" });
-  const filter = operator("Filter", "filter", { predicates: [{ attribute: "mass", condition: ">", value: "3600" }] });
-  const limit = operator("Limit", "limit", { limit: 5 });
-  /** Four saves: the scan, then a Filter after it, then a Limit, then the Filter's condition changed. */
-  const saves: [number, WorkflowContent][] = [
-    [start, workflowContent([scan])],
-    [start + 2 * minute, workflowContent([scan, filter], [link("scan", "filter")])],
-    [start + 60 * minute, workflowContent([scan, filter, limit], [link("scan", "filter"), link("filter", "limit")])],
-    [
-      start + 61 * minute,
-      workflowContent(
-        [
-          scan,
-          { ...filter, operatorProperties: { predicates: [{ attribute: "mass", condition: ">", value: "4000" }] } },
-          limit,
-        ],
-        [link("scan", "filter"), link("filter", "limit")]
-      ),
-    ],
-  ];
-  const addHistoryWorkflow = (grants: { uid: number; privilege: "READ" | "WRITE" }[] = []) => {
-    db.files["penguins.csv"] = penguins;
-    addComputingUnit(db, { name: "Small unit" });
-    return addWorkflow(db, { name: "Heavy penguins", saves, grants });
+  const heavier = operation("Filter", "filter", { predicates: [{ attribute: "mass", condition: ">", value: "4000" }] });
+  /** Four saves of the penguins: the scan, then a Filter after it, then a Limit, then the Filter's condition changed. */
+  const savesOf = (did: number): [number, WorkflowContent][] => {
+    const versions = [version("penguins", did, 1)];
+    const reads = [readFile("penguins", "scan", "penguins.csv"), read("scan", "filter"), read("filter", "limit")];
+    return [
+      [start, workflowContent([scan], reads.slice(0, 1), versions)],
+      [start + 2 * minute, workflowContent([scan, filter], reads.slice(0, 2), versions)],
+      [start + 60 * minute, workflowContent([scan, filter, limit], reads, versions)],
+      [start + 61 * minute, workflowContent([scan, heavier, limit], reads, versions)],
+    ];
   };
+  const addHistoryWorkflow = (grants: { uid: number; privilege: "READ" | "WRITE" }[] = []) => {
+    const { did } = addPenguins();
+    addComputingUnit(db, { name: "Small unit" });
+    const saves = savesOf(did);
+    return { ...addWorkflow(db, { name: "Heavy penguins", saves, grants }), saves };
+  };
+  /** How the version shown marks each operation on the canvas, by its name: Added, Removed, Changed, or "-". */
   const marksOnCanvas = (): Record<string, string> =>
     Object.fromEntries(
-      within(screen.getByLabelText("Workflow canvas"))
-        .getAllByRole("group")
-        .filter(group => group.getAttribute("aria-roledescription") === "node")
-        .map((node): [string, string] => [
-          node.getAttribute("aria-label") ?? "",
-          node.textContent?.match(/Added|Removed|Changed/)?.[0] ?? "-",
-        ])
+      [...canvas().querySelectorAll(".react-flow__node-mark")].map(node => [
+        node.querySelector("button[aria-label]")?.getAttribute("aria-label") ?? "",
+        node.textContent?.match(/Added|Removed|Changed/)?.[0] ?? "-",
+      ])
     );
+  /** Shows the version saved at a time of day, from the list of versions. */
+  async function showVersion(user: UserEvent, time: RegExp) {
+    await user.click(screen.getByRole("tab", { name: "Versions" }));
+    await user.click(await screen.findByRole("button", { name: time }));
+    return screen.getByRole("toolbar", { name: "Version" });
+  }
 
   it("lists the versions in stretches of work, newest first, each saying what it changed", async () => {
     const { wid } = addHistoryWorkflow();
@@ -1562,19 +1637,18 @@ describe("the workflow's history", () => {
   it("shows a version in place of the workflow, with what it changed marked, and steps to the one before", async () => {
     const { wid } = addHistoryWorkflow();
     const { user, router } = await openEditor(wid);
-    await user.click(screen.getByRole("tab", { name: "Versions" }));
 
-    await user.click(await screen.findByRole("button", { name: /10:00:00/ }));
+    const bar = await showVersion(user, /10:00:00/);
 
     expect(router.state.location.search).toEqual({ version: 3 });
-    const bar = screen.getByRole("toolbar", { name: "Version" });
     expect(bar).toHaveTextContent("The version of Nov 18, 2026, 10:00 AM");
     expect(marksOnCanvas()).toEqual({ "CSV File Scan": "-", Filter: "-", Limit: "Added" });
     expect(
       within(screen.getByRole("region", { name: "What changed" })).getByRole("region", { name: "Added" })
     ).toHaveTextContent("Limit");
-    // Nothing on the canvas can be changed, and nothing is added to the workflow.
-    expect(screen.queryByRole("searchbox", { name: "Search operators" })).not.toBeInTheDocument();
+    // Nothing is added to a version, nor put on it.
+    expect(screen.queryByRole("tab", { name: "Operators" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Put a resource on this workflow" })).not.toBeInTheDocument();
 
     await user.click(within(bar).getByRole("button", { name: "The version before" }));
     expect(router.state.location.search).toEqual({ version: 2 });
@@ -1582,20 +1656,21 @@ describe("the workflow's history", () => {
 
     await user.click(within(bar).getByRole("button", { name: "Back to the workflow" }));
     expect(router.state.location.search).toEqual({});
-    expect(operatorsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]);
+    expect(operationsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]);
   });
 
-  it("opens the card of an operator in a version that is shown, to read, beside what the version changed", async () => {
+  it("opens the card of an operation in a version that is shown, to read, beside what the version changed", async () => {
     const { wid } = addHistoryWorkflow();
     const { user } = await openEditor(wid);
-    await user.click(screen.getByRole("tab", { name: "Versions" }));
-    await user.click(await screen.findByRole("button", { name: /10:00:00/ }));
+    await showVersion(user, /10:00:00/);
 
-    const limit = await select(user, "Limit");
+    const card = await openCard("Limit");
 
-    expect(within(limit).getByLabelText("Limit *")).toBeDisabled();
-    expect(within(limit).getByLabelText("Name")).toBeDisabled();
-    expect(within(limit).queryByRole("button", { name: "Execute up to Limit" })).not.toBeInTheDocument();
+    expect(within(card).getByLabelText("Limit *")).toBeDisabled();
+    expect(within(card).getByLabelText("Name")).toBeDisabled();
+    expect(within(card).queryByRole("button", { name: "Remove Limit" })).not.toBeInTheDocument();
+    // A version is looked at, not executed.
+    expect(within(canvas()).queryByRole("button", { name: "Execute up to Limit" })).not.toBeInTheDocument();
     expect(screen.getByRole("region", { name: "What changed" })).toBeVisible();
   });
 
@@ -1603,85 +1678,77 @@ describe("the workflow's history", () => {
     const { wid } = addHistoryWorkflow();
     const { user } = await openEditor(wid);
     const grace = await coEditor(wid, "Grace");
-    await select(user, "Limit");
+    await openCard("Limit");
     await waitFor(() => expect(toldBy(grace)).toMatchObject({ operatorId: "limit" }));
 
     // Showing a version closes the card, and what it told.
-    await user.click(screen.getByRole("tab", { name: "Versions" }));
-    await user.click(await screen.findByRole("button", { name: /10:00:00/ }));
+    await showVersion(user, /10:00:00/);
     await waitFor(() => expect(toldBy(grace)).toBeUndefined());
     const edit = vi.spyOn(WorkflowRoom.prototype, "edit");
     onTestFinished(() => edit.mockRestore());
-    await select(user, "Limit");
+    await openCard("Limit");
 
     expect(edit).not.toHaveBeenCalledWith(expect.any(String));
   });
 
-  it("shows no one editing an operator of a version that is shown, whose card opens to read", async () => {
+  it("shows no one editing an operation of a version that is shown, whose card opens to read", async () => {
     const { wid } = addHistoryWorkflow();
     const { user } = await openEditor(wid);
     const grace = await coEditor(wid, "Grace");
     grace.room.edit("limit");
-    await waitFor(() => expect(cardOf("Limit")).toHaveTextContent("Grace is editing"));
+    await waitFor(() => expect(markOf("Limit").getAttribute("title")).toContain("with Grace"));
 
     // The version is the workflow as it was, which no one is editing.
-    await user.click(screen.getByRole("tab", { name: "Versions" }));
-    await user.click(await screen.findByRole("button", { name: /10:00:00/ }));
+    await showVersion(user, /10:00:00/);
 
-    expect(cardOf("Limit")).not.toHaveTextContent("Grace is editing");
-    expect(within(cardOf("Limit")).getByRole("button", { name: "View Limit" })).not.toHaveAccessibleDescription(
-      "Grace is editing"
-    );
-    const limit = await select(user, "Limit");
-    expect(within(limit).getByLabelText("Limit *")).toBeDisabled();
+    expect(markOf("Limit").getAttribute("title")).not.toContain("Grace");
+    const card = await openCard("Limit");
+    expect(within(card).getByLabelText("Limit *")).toBeDisabled();
   });
 
-  it("says how a property changed, and compares a version with the workflow as it is now", async () => {
+  it("says how a setting changed, and compares a version with the workflow as it is now", async () => {
     const { wid } = addHistoryWorkflow();
     const { user } = await openEditor(wid);
-    await user.click(screen.getByRole("tab", { name: "Versions" }));
-    await user.click(await screen.findByRole("button", { name: /10:01:00/ }));
+    const bar = await showVersion(user, /10:01:00/);
 
     const changes = screen.getByRole("region", { name: "What changed" });
     expect(within(changes).getByRole("region", { name: "Changed" })).toHaveTextContent(/Predicates.*3600.*→.*4000/);
 
-    await user.click(
-      within(screen.getByRole("toolbar", { name: "Version" })).getByRole("button", { name: "The version before" })
-    );
-    await user.click(
-      within(screen.getByRole("toolbar", { name: "Version" })).getByRole("combobox", { name: "Compared with" })
-    );
+    await user.click(within(bar).getByRole("button", { name: "The version before" }));
+    await user.click(within(bar).getByRole("combobox", { name: "Compared with" }));
     await user.click(screen.getByRole("option", { name: "Changes from the workflow now" }));
     expect(marksOnCanvas()).toEqual({ "CSV File Scan": "-", Filter: "Changed", Limit: "-" });
   });
 
   it("restores a version for everyone in the room, as one step that its user can undo", async () => {
-    const { wid } = addHistoryWorkflow();
+    const { wid, saves } = addHistoryWorkflow();
     const { user } = await openEditor(wid);
     const grace = await coEditor(wid, "Grace");
-    await user.click(screen.getByRole("tab", { name: "Versions" }));
-    await user.click(await screen.findByRole("button", { name: /9:02:00/ }));
+    const bar = await showVersion(user, /9:02:00/);
 
-    await user.click(within(screen.getByRole("toolbar", { name: "Version" })).getByRole("button", { name: "Restore" }));
+    await user.click(within(bar).getByRole("button", { name: "Restore" }));
 
-    expect(operatorsOnCanvas()).toEqual(["CSV File Scan", "Filter"]);
+    expect(operationsOnCanvas()).toEqual(["CSV File Scan", "Filter"]);
     const notice = screen
       .getByText(/The version of Nov 18, 2026, 9:02.AM is restored/)
       .closest<HTMLElement>("[role=status]")!;
     await waitFor(() =>
-      expect(grace.document.content().operators.map(each => each.operatorID)).toEqual(["filter", "scan"])
+      expect(
+        grace.document
+          .content()
+          .operations.map(each => each.id)
+          .toSorted()
+      ).toEqual(["filter", "scan"])
     );
-    await waitFor(() => expect(savedContent(wid).operators).toHaveLength(2));
+    await waitFor(() => expect(savedContent(wid).operations).toHaveLength(2));
 
     await user.click(within(notice).getByRole("button", { name: "Undo" }));
-    expect(operatorsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]);
-    await waitFor(() =>
-      expect(savedOperator(wid, "filter")?.operatorProperties).toEqual(saves[3][1].operators[1].operatorProperties)
-    );
+    expect(operationsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]);
+    await waitFor(() => expect(savedOperation(wid, "filter")?.settings).toEqual(saves[3][1].operations[1].settings));
   });
 
   it("copies a version into a new workflow of the user's, and opens it", async () => {
-    const { wid } = addHistoryWorkflow();
+    const { wid, saves } = addHistoryWorkflow();
     const { user, router } = await openEditor(wid);
 
     await router.navigate({ to: "/workflows/$workflowId", params: { workflowId: wid }, search: { version: 2 } });
@@ -1702,6 +1769,35 @@ describe("the workflow's history", () => {
     expect(bar).toHaveTextContent("The version of Nov 18, 2026, 9:00 AM");
     expect(within(bar).queryByRole("button", { name: "Restore" })).not.toBeInTheDocument();
     expect(within(bar).getByRole("button", { name: "Make a copy" })).toBeEnabled();
+  });
+
+  it("makes no version of a save that only moves what is on the workflow, and leaves the newest as it was", async () => {
+    const { did } = addPenguins();
+    addComputingUnit(db, { name: "Small unit" });
+    // Saved as the room saves it, in its order, so that what the move changes is all that the next save changes.
+    const saved = new WorkflowDocument();
+    writeContent(saved.doc, penguinContent(did));
+    const workflow = addWorkflow(db, { name: "Heavy penguins", content: saved.content() });
+    const wid = workflow.wid;
+    const { user } = await openEditor(wid);
+    const [count, [, newest]] = [workflow.saves.length, workflow.saves.at(-1)!];
+    const before = savedOperation(wid, "limit")!.position;
+
+    dragRight("limit", 80);
+
+    await waitFor(() => expect(savedOperation(wid, "limit")?.position.x).toBeGreaterThan(before.x));
+    expect(workflow.saves).toHaveLength(count);
+    expect(workflow.saves.at(-1)?.[1]).toBe(newest);
+    // Any other change makes one, which holds where the Limit was moved to as well.
+    const field = within(await openCard("Limit")).getByLabelText("Limit *");
+    await user.clear(field);
+    await user.type(field, "2");
+    await waitFor(() => expect(workflow.saves).toHaveLength(count + 1));
+    expect(workflow.saves.at(-2)?.[1]).toBe(newest);
+    expect(workflow.saves.at(-1)?.[1].operations.find(each => each.id === "limit")).toMatchObject({
+      settings: { limit: 2 },
+      position: savedOperation(wid, "limit")?.position,
+    });
   });
 });
 
@@ -1773,39 +1869,25 @@ describe("the workflow's executions", () => {
     await user.click(within(renamed).getByRole("button", { name: "Delete" }));
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(db.executionRecords.find(record => record.eid === eid)).toBeUndefined());
-    expect(await screen.findByText("Not executed yet")).toBeInTheDocument();
+    expect(
+      await within(screen.getByRole("region", { name: "Executions" })).findByText("Not executed yet")
+    ).toBeVisible();
   });
 
-  it("opens the version an execution executed, and shows what each operator did", async () => {
+  it("opens the version an execution executed, and shows what each operation did", async () => {
     const workflow = addPenguinWorkflow();
-    addExecutionRecord(db, {
-      wid: workflow.wid,
-      vid: 1,
-      statistics: [
-        {
-          operatorId: "filter",
-          timestamp: at(0, 1),
-          inputTupleCount: 3,
-          outputTupleCount: 1,
-          dataProcessingTime: 1e9,
-          controlProcessingTime: 0,
-          idleTime: 0,
-          numWorkers: 1,
-          status: 1,
-        },
-        {
-          operatorId: "filter",
-          timestamp: at(0, 2),
-          inputTupleCount: 3,
-          outputTupleCount: 2,
-          dataProcessingTime: 2e9,
-          controlProcessingTime: 0,
-          idleTime: 0,
-          numWorkers: 1,
-          status: 3,
-        },
-      ],
+    const sample = (outputTupleCount: number, second: number, status: number) => ({
+      operatorId: "filter",
+      timestamp: at(0, second),
+      inputTupleCount: 3,
+      outputTupleCount,
+      dataProcessingTime: second * 1e9,
+      controlProcessingTime: 0,
+      idleTime: 0,
+      numWorkers: 1,
+      status,
     });
+    addExecutionRecord(db, { wid: workflow.wid, vid: 1, statistics: [sample(1, 1, 1), sample(2, 2, 3)] });
     const { user, router } = await openEditor(workflow.wid);
     const executions = await openExecutions(user);
 
@@ -1834,7 +1916,7 @@ describe("the workflow's executions", () => {
     expect(within(executions).queryByRole("button", { name: "Bookmark" })).not.toBeInTheDocument();
   });
 
-  it("says so when the address names a version that the workflow does not have", async () => {
+  it("says so when the address names a version that the workflow does not have, and shows the workflow", async () => {
     const { wid } = addPenguinWorkflow();
 
     renderApp(`/workflows/${wid}?version=99`, { signedIn: signedInUserFor(admin) });
@@ -1842,11 +1924,8 @@ describe("the workflow's executions", () => {
     expect(
       await screen.findByText("This workflow has no version 99 to show.", {}, { timeout: 5000 })
     ).toBeInTheDocument();
-    // The workflow itself is shown in its place.
-    const graph = await screen.findByLabelText("Resource graph");
-    for (const name of ["CSV File Scan", "Filter", "Limit"]) {
-      expect(await within(graph).findByRole("button", { name })).toBeInTheDocument();
-    }
+    await screen.findByLabelText("Workflow canvas");
+    await waitFor(() => expect(operationsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]));
   });
 });
 
@@ -1869,13 +1948,13 @@ describe("the user's last execution, while no unit shows one", () => {
     numWorkers: 1,
     status,
   });
-  /** What the heavy penguins leave once their workflow has completed: what each operator did, and the limit's rows. */
+  /** What the heavy penguins leave once their workflow has completed: what each operation did, and the limit's rows. */
   const completed = {
     statistics: [sample("scan", 3, 0, 3), sample("filter", 3, 3, 2), sample("limit", 3, 2, 2)],
     results: { limit: { columns: penguins.columns, rows: penguins.rows.filter(row => row.mass > 3600) } },
   };
-  const resultChip = (name: RegExp | string) =>
-    within(screen.getByLabelText("Workflow canvas")).queryByRole("button", { name });
+  /** The tiles on the canvas that open a kept result. */
+  const keptTiles = () => within(canvas()).queryAllByRole("button", { name: /^Result of/ });
 
   it("is shown as it was recorded when the workflow is opened once its unit has let go of it", async () => {
     const { wid } = addPenguinWorkflow();
@@ -1890,13 +1969,12 @@ describe("the user's last execution, while no unit shows one", () => {
 
     const { user } = await openEditor(wid);
 
-    // Its panel says which execution it tells of, once it is shown.
+    // Its panel says which execution it tells of, once it is shown, and each result how many rows it made.
     await user.click(await standing("Completed"));
     expect(screen.getByRole("region", { name: "Execution" })).toHaveTextContent(/Your last execution · ended /);
-    expect(await within(cardOf("Filter")).findByText("3 → 2 rows")).toBeInTheDocument();
-    expect(within(cardOf("Filter")).getByText("Completed")).toBeInTheDocument();
-    // And so does the result it kept, which opens under its chip.
-    const result = await openResult(user, "Result of Limit: 2 rows");
+    await waitFor(() => expect(tileOf("Filter")).toHaveTextContent("Result of Filter, made, not kept: 2 rows"));
+    // And so does the result it kept, which opens under its tile.
+    const result = await openResult("Limit", "2 rows");
     expect(result).toHaveTextContent(/Your last execution · ended /);
     const rows = await within(result).findAllByRole("row");
     expect(rows.map(row => row.textContent)).toEqual(["species stringmass integer", "Adelie3750", "Gentoo5000"]);
@@ -1910,10 +1988,10 @@ describe("the user's last execution, while no unit shows one", () => {
     const { wid } = addPenguinWorkflow({ unit: false });
     const rows = Array.from({ length: 45 }, (_, index) => ({ species: `Penguin ${index + 1}`, mass: 3000 + index }));
     addExecutionRecord(db, { wid, ...completed, results: { limit: { columns: penguins.columns, rows } } });
-
     const { user } = await openEditor(wid);
 
-    const result = await openResult(user, "Result of Limit: 45 rows");
+    const result = await openResult("Limit", "45 rows");
+
     expect(await within(result).findByText("45 rows · page 1 of 3")).toBeInTheDocument();
     expect(within(result).getByRole("cell", { name: "Penguin 20" })).toBeInTheDocument();
     await user.click(within(result).getByRole("button", { name: "Next" }));
@@ -1921,7 +1999,7 @@ describe("the user's last execution, while no unit shows one", () => {
     expect(await within(result).findByRole("cell", { name: "Penguin 21" })).toBeInTheDocument();
   });
 
-  it("opens on why it failed, with each operator that was still at work ended as it did", async () => {
+  it("opens on why it failed, with each operation that was still at work ended as it did", async () => {
     const { wid } = addPenguinWorkflow();
     addExecutionRecord(db, {
       wid,
@@ -1935,35 +2013,35 @@ describe("the user's last execution, while no unit shows one", () => {
     const execution = await screen.findByRole("region", { name: "Execution" });
     expect(await within(execution).findByRole("alert")).toHaveTextContent("unit lost");
     expect(within(execution).getByRole("tab", { name: "Errors (1)" })).toHaveAttribute("aria-selected", "true");
-    expect(await within(cardOf("Filter")).findByText("Failed")).toBeInTheDocument();
-    expect(within(cardOf("CSV File Scan")).getByText("Completed")).toBeInTheDocument();
+    await waitFor(() => expect(tileOf("Filter")).toHaveTextContent("Result of Filter, failed:"));
+    expect(tileOf("CSV File Scan")).toHaveTextContent("Result of CSV File Scan, made, not kept: 3 rows");
   });
 
-  it("still tells what each operator did once it keeps none of its results, and says that it keeps none", async () => {
+  it("still tells what each operation made once it keeps none of its results, and says that it keeps none", async () => {
     const { wid } = addPenguinWorkflow();
     // Its results went when they were a day old, or when its unit executed the workflow again.
     addExecutionRecord(db, { wid, ...completed, results: {} });
-
     const { user } = await openEditor(wid);
 
     await user.click(await standing("Completed"));
+
     const execution = screen.getByRole("region", { name: "Execution" });
     expect(await within(execution).findByText(/ · none of its results is kept$/)).toBeInTheDocument();
-    expect(await within(cardOf("Filter")).findByText("3 → 2 rows")).toBeInTheDocument();
-    expect(resultChip(/^Result of/)).not.toBeInTheDocument();
+    await waitFor(() => expect(tileOf("Filter")).toHaveTextContent("Result of Filter, made, not kept: 2 rows"));
+    expect(keptTiles()).toEqual([]);
   });
 
   it("says that its results could not be read when the service that keeps them does not answer", async () => {
     const { wid } = addPenguinWorkflow();
     addExecutionRecord(db, { wid, ...completed });
     server.use(http.get("/api/results/executions/:eid", () => new HttpResponse(null, { status: 503 })));
-
     const { user } = await openEditor(wid);
 
     await user.click(await standing("Completed"));
+
     const execution = screen.getByRole("region", { name: "Execution" });
     expect(await within(execution).findByText(/ · its results could not be read$/)).toBeInTheDocument();
-    expect(within(cardOf("Filter")).getByText("3 → 2 rows")).toBeInTheDocument();
+    expect(tileOf("Filter")).toHaveTextContent("Result of Filter, made, not kept: 2 rows");
   });
 
   it("says the same when the results it lists cannot be read, as when the lake does not answer", async () => {
@@ -1975,13 +2053,13 @@ describe("the user's last execution, while no unit shows one", () => {
         () => new HttpResponse(null, { status: 503 })
       )
     );
-
     const { user } = await openEditor(wid);
 
     await user.click(await standing("Completed"));
+
     const execution = screen.getByRole("region", { name: "Execution" });
     expect(await within(execution).findByText(/ · its results could not be read$/)).toBeInTheDocument();
-    expect(resultChip(/^Result of/)).not.toBeInTheDocument();
+    expect(keptTiles()).toEqual([]);
   });
 
   it("is the user's own: nothing is shown of an execution that someone else started", async () => {
@@ -1993,7 +2071,7 @@ describe("the user's last execution, while no unit shows one", () => {
 
     await waitFor(() => expect(queryClient.getQueryState(["ownLatestExecution", wid, 0])?.status).toBe("success"));
     expect(screen.queryByRole("region", { name: "Execution" })).not.toBeInTheDocument();
-    expect(within(cardOf("Filter")).queryByText("Completed")).not.toBeInTheDocument();
+    expect(tileOf("Filter")).toHaveTextContent("Result of Filter, not executed yet:");
   });
 
   it("is not shown in place of an execution that the unit holds, while the unit has not named it yet", async () => {
@@ -2008,9 +2086,9 @@ describe("the user's last execution, while no unit shows one", () => {
     db.unitReadsMs = 150;
 
     // Within half a minute: the unit still holds what it executed, which the service has not closed yet.
-    const { user, queryClient } = await openEditor(wid);
+    const { queryClient } = await openEditor(wid);
 
-    const result = await openResult(user, "Result of Limit: 2 rows");
+    const result = await openResult("Limit", "2 rows");
     expect(await within(result).findByText("2 rows · page 1 of 1")).toBeInTheDocument();
     expect(within(result).queryByText(/Your last execution/)).not.toBeInTheDocument();
     // The panel does not come up on why the execution before it failed.
@@ -2065,7 +2143,7 @@ describe("the user's last execution, while no unit shows one", () => {
     // The panel, which came up on why the recorded one failed, is as the user left it again.
     await standing("Completed");
     expect(screen.queryByRole("region", { name: "Execution" })).not.toBeInTheDocument();
-    const result = await openResult(user, "Result of Limit: 2 rows");
+    const result = await openResult("Limit", "2 rows");
     expect(await within(result).findByText("2 rows · page 1 of 1")).toBeInTheDocument();
     expect(within(result).queryByText(/Your last execution/)).not.toBeInTheDocument();
   });
@@ -2148,15 +2226,13 @@ class ProcessTupleOperator(UDFOperatorV2):
         yield tuple_
 `;
   const declared = 'self.count = self.UiParameter("count", AttributeType.INT).value';
+  const udf = (open: string, settings: Record<string, unknown> = {}) =>
+    operation("PythonUDFV2", "udf", { [codeProperty]: code(open), ...settings });
   const addUdfWorkflow = (open: string, grants: { uid: number; privilege: "READ" | "WRITE" }[] = []) => {
     addComputingUnit(db, { name: "Small unit" });
-    return addWorkflow(db, {
-      name: "Heavy penguins",
-      grants,
-      content: workflowContent([operator("PythonUDFV2", "udf", { [codeProperty]: code(open) })]),
-    });
+    return addWorkflow(db, { name: "Heavy penguins", grants, content: workflowContent([udf(open)]) });
   };
-  const parametersOf = (wid: number) => savedOperator(wid, "udf")?.operatorProperties.uiParameters;
+  const parametersOf = (wid: number) => savedOperation(wid, "udf")?.settings.uiParameters;
 
   it("lists the parameters the code declares, and keeps the value given to each", async () => {
     const { wid } = addUdfWorkflow(
@@ -2164,8 +2240,8 @@ class ProcessTupleOperator(UDFOperatorV2):
     );
     const { user } = await openEditor(wid);
 
-    const properties = await select(user, "Python UDF");
-    const parameters = within(properties).getByRole("region", { name: "Parameters" });
+    const card = await openCard("Python UDF");
+    const parameters = within(card).getByRole("region", { name: "Parameters" });
     await user.type(within(parameters).getByRole("spinbutton", { name: "count integer" }), "10");
     await user.click(within(parameters).getByRole("checkbox", { name: "on boolean" }));
 
@@ -2180,8 +2256,8 @@ class ProcessTupleOperator(UDFOperatorV2):
   it("keeps the parameters in step with the code as it is typed, with the values they had", async () => {
     const { wid } = addUdfWorkflow(declared);
     const { user } = await openEditor(wid);
-    const properties = await select(user, "Python UDF");
-    await user.type(within(properties).getByRole("spinbutton", { name: "count integer" }), "7");
+    const card = await openCard("Python UDF");
+    await user.type(within(card).getByRole("spinbutton", { name: "count integer" }), "7");
     const { editor } = await openCode(user, "Python UDF");
 
     const view = EditorView.findFromDOM(editor.closest<HTMLElement>(".cm-editor")!)!;
@@ -2222,21 +2298,21 @@ class ProcessTupleOperator(UDFOperatorV2):
     );
   });
 
-  it("declares a new parameter in the code from the properties", async () => {
+  it("declares a new parameter in the code from the card", async () => {
     const { wid } = addUdfWorkflow("pass");
     const { user } = await openEditor(wid);
-    const properties = await select(user, "Python UDF");
+    const card = await openCard("Python UDF");
 
-    await user.click(within(properties).getByRole("button", { name: "Add a parameter" }));
-    const form = within(properties).getByRole("form", { name: "New parameter" });
+    await user.click(within(card).getByRole("button", { name: "Add a parameter" }));
+    const form = within(card).getByRole("form", { name: "New parameter" });
     await user.type(within(form).getByRole("textbox", { name: "Name" }), "rate");
     await user.click(within(form).getByRole("combobox", { name: "Type" }));
     await user.click(screen.getByRole("option", { name: "double" }));
     await user.click(within(form).getByRole("button", { name: "Declare it in the code" }));
 
-    expect(await within(properties).findByRole("spinbutton", { name: "rate double" })).toBeInTheDocument();
+    expect(await within(card).findByRole("spinbutton", { name: "rate double" })).toBeInTheDocument();
     await waitFor(() =>
-      expect(savedOperator(wid, "udf")?.operatorProperties[codeProperty]).toContain(
+      expect(savedOperation(wid, "udf")?.settings[codeProperty]).toContain(
         'self.rate = self.UiParameter(name="rate", type=AttributeType.DOUBLE).value'
       )
     );
@@ -2246,11 +2322,11 @@ class ProcessTupleOperator(UDFOperatorV2):
     const { wid } = addUdfWorkflow(
       `${declared}\n        self.again = self.UiParameter("count", AttributeType.LONG).value`
     );
-    const { user } = await openEditor(wid);
+    await openEditor(wid);
 
-    const properties = await select(user, "Python UDF");
+    const card = await openCard("Python UDF");
 
-    expect(within(properties).getByRole("region", { name: "Parameters" })).toHaveTextContent(
+    expect(within(card).getByRole("region", { name: "Parameters" })).toHaveTextContent(
       "The parameter count is declared more than once."
     );
   });
@@ -2258,181 +2334,95 @@ class ProcessTupleOperator(UDFOperatorV2):
   it("shows someone who may only view the workflow the values, and changes none of them", async () => {
     const workflow = addUdfWorkflow(declared, [{ uid: reader.uid, privilege: "READ" }]);
     const content = savedContent(workflow.wid);
-    content.operators[0].operatorProperties.uiParameters = [
+    content.operations[0].settings.uiParameters = [
       { attribute: { attributeName: "count", attributeType: "integer" }, value: "3" },
     ];
     workflow.content = JSON.stringify(content);
-    const { user } = await openEditor(workflow.wid, signedInUserFor(reader));
+    await openEditor(workflow.wid, signedInUserFor(reader));
 
-    const properties = await select(user, "Python UDF");
+    const card = await openCard("Python UDF");
 
-    const count = within(properties).getByRole("spinbutton", { name: "count integer" });
+    const count = within(card).getByRole("spinbutton", { name: "count integer" });
     expect(count).toHaveValue(3);
     expect(count).toBeDisabled();
-    expect(within(properties).queryByRole("button", { name: "Add a parameter" })).not.toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: "Add a parameter" })).not.toBeInTheDocument();
+  });
+
+  /** A workflow whose UDF reads the version v3 of the model "resnet" into its parameter "weights". */
+  function addModelWorkflow(open: string) {
+    const resnet = addModel(db, { name: "resnet", versions: [{ name: "v3", files: { "weights.pt": "" } }] });
+    addComputingUnit(db, { name: "Small unit" });
+    const weights = { attribute: { attributeName: "weights", attributeType: "string" }, value: "", inputType: "model" };
+    return addWorkflow(db, {
+      name: "Heavy penguins",
+      content: workflowContent(
+        [udf(open, { uiParameters: [weights] })],
+        [readParameter("resnet", "udf", "weights")],
+        [version("resnet", resnet.mid, 1)]
+      ),
+    });
+  }
+
+  it("reads the version that a parameter which takes one is given on the canvas", async () => {
+    const { wid } = addModelWorkflow(
+      'self.weights = self.UiParameter("weights", AttributeType.STRING, value=Resource.MODEL).value'
+    );
+    await openEditor(wid);
+
+    expect(await within(canvas()).findByTitle("/model/texera/resnet/v3")).toHaveTextContent("resnetModel · v3");
+    const card = await openCard("Python UDF");
+    const reads = within(card).getByRole("region", { name: "Reads" });
+    expect(await within(reads).findByText("resnet v3")).toBeVisible();
+    expect(reads).toHaveTextContent(/^Readsweightsresnet v3$/);
+  });
+
+  it("names a read into a parameter that the code does not declare by the parameter", async () => {
+    const { wid } = addModelWorkflow("pass");
+    await openEditor(wid);
+
+    const card = await openCard("Python UDF");
+
+    const reads = within(card).getByRole("region", { name: "Reads" });
+    expect(await within(reads).findByText("resnet v3")).toBeVisible();
+    expect(reads).toHaveTextContent(/^Readsweightsresnet v3$/);
   });
 });
 
-describe("the chips around the cards", () => {
-  /** Where the admin's dataset "penguins" keeps the file the scan reads, in its version v1. */
-  const penguinsFile = "/dataset/texera/penguins/v1/penguins.csv";
+describe("what an execution kept, and the versions a workflow reads", () => {
+  /** The tiles on the canvas that open what an execution kept. */
+  const keptTiles = () => within(canvas()).queryAllByRole("button", { name: /^Result of/ });
 
-  /**
-   * The admin's dataset "penguins", with the file the scan reads in its version v1, which the stand-in engine reads by
-   * its whole path; and the workflow "Heavy penguins" reading it: scan -> filter -> limit.
-   */
-  function addDatasetWorkflow() {
-    const dataset = addDataset(db, {
-      name: "penguins",
-      description: "Palmer Archipelago penguins",
-      versions: [{ name: "v1", files: { "penguins.csv": "species,mass\n" } }],
-    });
-    db.files[penguinsFile] = penguins;
-    addComputingUnit(db, { name: "Small unit" });
-    const workflow = addWorkflow(db, {
-      name: "Heavy penguins",
-      content: workflowContent(
-        [
-          operator("CSVFileScan", "scan", { fileName: penguinsFile }),
-          operator("Filter", "filter", { predicates: [{ attribute: "mass", condition: ">", value: "3600" }] }),
-          operator("Limit", "limit", { limit: 5 }),
-        ],
-        [link("scan", "filter"), link("filter", "limit")]
-      ),
-    });
-    return { dataset, workflow };
-  }
-
-  /** The chips of the versions the operators read, by what each says. */
-  const resourceChips = () =>
-    within(screen.getByLabelText("Workflow canvas"))
-      .queryAllByRole("button", { name: / v\d+$/ })
-      .map(chip => chip.textContent);
-
-  it("shows above the scan the version of the dataset it reads, and what the backend says of it", async () => {
-    const { dataset, workflow } = addDatasetWorkflow();
-    const { user } = await openEditor(workflow.wid);
-
-    await user.click(within(screen.getByLabelText("Workflow canvas")).getByRole("button", { name: "penguins v1" }));
-
-    const details = await screen.findByRole("dialog", { name: "penguins" });
-    expect(await within(details).findByText("Palmer Archipelago penguins")).toBeInTheDocument();
-    expect(within(details).getByRole("link", { name: "Open" })).toHaveAttribute(
-      "href",
-      `/datasets/${dataset.did}?version=${dataset.versions[0].dvid}&file=penguins.csv`
-    );
-  });
-
-  it("shows the version of a model a UDF's parameter takes, and none for a file named without its dataset", async () => {
-    addComputingUnit(db, { name: "Small unit" });
-    const { wid } = addWorkflow(db, {
-      name: "Heavy penguins",
-      content: workflowContent([
-        operator("CSVFileScan", "scan", { fileName: "penguins.csv" }),
-        operator("PythonUDFV2", "udf", {
-          uiParameters: [
-            {
-              attribute: { attributeName: "weights", attributeType: "string" },
-              value: "/model/texera/resnet/v3",
-              inputType: "model",
-            },
-          ],
-        }),
-      ]),
-    });
-
-    await openEditor(wid);
-
-    expect(resourceChips()).toEqual(["resnet v3"]);
-  });
-
-  it("never counts a chip as a part of the workflow: selecting all, copying, arranging and deleting see operators only", async () => {
-    const { workflow } = addDatasetWorkflow();
-    const { user } = await openEditor(workflow.wid);
-    expect(resourceChips()).toEqual(["penguins v1"]);
-    const before = savedContent(workflow.wid);
-
-    cardOf("Limit").focus();
-    await user.keyboard("{Control>}a{/Control}");
-    const piece = readPiece(copyFromCanvas());
-    expect(piece?.operators.map(each => each.operatorID).toSorted()).toEqual(["filter", "limit", "scan"]);
-    expect(piece?.links).toHaveLength(2);
-    await user.click(screen.getByRole("button", { name: "More" }));
-    await user.click(screen.getByRole("menuitem", { name: "Arrange the operators" }));
-    await waitFor(() => expect(savedContent(workflow.wid).operatorPositions).toEqual(layout(before)));
-    expect(operatorsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]);
-
-    cardOf("Limit").focus();
-    await user.keyboard("{Control>}a{/Control}{Delete}");
-
-    // Nothing is left on the canvas, which draws no chip without its card.
-    expect(within(screen.getByLabelText("Workflow canvas")).queryAllByRole("group")).toEqual([]);
-    expect(resourceChips()).toEqual([]);
-    await waitFor(() => expect(savedContent(workflow.wid)).toMatchObject({ operators: [], links: [] }));
-  });
-
-  it("shows under a card the result it kept, and opens that result there when its chip is clicked", async () => {
+  it("keeps showing the result an earlier execution kept while its operation is as it was, as an earlier one's", async () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);
     await waitFor(() => expect(screen.getByRole("button", { name: "Execute" })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: "Execute" }));
     await standing("Completed");
-
-    // The limit is a sink, whose result is kept; the filter's is not, until its eye keeps it.
-    const canvas = screen.getByLabelText("Workflow canvas");
-    await within(canvas).findByRole("button", { name: "Result of Limit: 2 rows" });
-    expect(within(canvas).queryByRole("button", { name: /^Result of Filter/ })).not.toBeInTheDocument();
-
-    const result = await openResult(user, "Result of Limit: 2 rows");
-
-    // In a card under its chip, in the layer in front of the canvas: the execution's panel stays as it was, minimized.
-    expect(canvas.parentElement).toContainElement(result);
-    expect(await within(result).findByText("2 rows · page 1 of 1")).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Execution" })).not.toBeInTheDocument();
-
-    await user.click(within(cardOf("Filter")).getByRole("button", { name: "Keep the result of Filter" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Execute" })).toBeEnabled());
-    await user.click(screen.getByRole("button", { name: "Execute" }));
-    expect(await within(canvas).findByRole("button", { name: "Result of Filter: 2 rows" })).toBeInTheDocument();
-  });
-
-  it("keeps showing the result an earlier execution kept while its operator is as it was, as an earlier one's", async () => {
-    const { wid } = addPenguinWorkflow();
-    const { user } = await openEditor(wid);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Execute" })).toBeEnabled());
-    await user.click(screen.getByRole("button", { name: "Execute" }));
-    await standing("Completed");
-    const canvas = screen.getByLabelText("Workflow canvas");
-    await within(canvas).findByRole("button", { name: "Result of Limit: 2 rows" });
+    await keptTile("Limit", "2 rows");
 
     // Up to the filter: the execution shown next keeps the filter's rows, and nothing of the limit, which it left out.
-    const upTo = within(cardOf("Filter")).getByRole("button", { name: "Execute up to Filter" });
-    await waitFor(() => expect(upTo).not.toHaveAttribute("aria-disabled", "true"));
-    await user.click(upTo);
-    await within(canvas).findByRole("button", { name: "Result of Filter: 2 rows" });
+    const upTo = within(canvas()).getByRole("button", { name: "Execute up to Filter" });
+    await waitFor(() => expect(upTo).toHaveAttribute("aria-disabled", "false"));
+    clickOnCanvas(upTo);
+    await keptTile("Filter", "2 rows");
 
     // The limit is as it was when the execution before kept its rows: they are shown still, as an earlier one's.
-    const earlier = await within(canvas).findByRole(
-      "button",
-      { name: "Earlier result of Limit: 2 rows" },
-      { timeout: 4000 }
-    );
-    expect(within(canvas).queryByRole("button", { name: /^Result of Limit/ })).not.toBeInTheDocument();
-    await user.click(earlier);
-    const opened = screen.getByRole("region", { name: "Earlier result of Limit" });
+    await waitFor(() => expect(keptTiles()).toHaveLength(2), { timeout: 4000 });
+    const earlier = await keptTile("Limit", "2 rows");
+    expect(earlier).toHaveAccessibleDescription(/From an earlier execution · ended /);
+    clickOnCanvas(earlier);
+    const opened = await screen.findByRole("region", { name: "Earlier result of Limit" });
     expect(await within(opened).findByText("2 rows · page 1 of 1")).toBeInTheDocument();
     expect(opened).toHaveTextContent(/From an earlier execution · ended /);
 
-    // Another limit: what the earlier execution kept is its result no more. The filter's, upstream of it, stays.
-    const properties = await select(user, "Limit");
-    const limit = within(properties).getByLabelText("Limit *");
+    // Another limit: what the earlier execution kept is its result no more. The filter's, before it, stays.
+    const limit = within(await openCard("Limit")).getByLabelText("Limit *");
     await user.clear(limit);
     await user.type(limit, "1");
-    await waitFor(
-      () => expect(within(canvas).queryByRole("button", { name: /^Earlier result of Limit/ })).not.toBeInTheDocument(),
-      { timeout: 5000 }
-    );
-    expect(within(canvas).getByRole("button", { name: "Result of Filter: 2 rows" })).toBeInTheDocument();
+    await waitFor(() => expect(tileOf("Limit")).toHaveTextContent("Result of Limit, not executed yet:"), {
+      timeout: 5000,
+    });
+    expect(await keptTile("Filter", "2 rows")).toBeInTheDocument();
   });
 
   it("closes the result that is open when a version is shown in place of the workflow, and leaves it closed after", async () => {
@@ -2441,85 +2431,66 @@ describe("the chips around the cards", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Execute" })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: "Execute" }));
     await standing("Completed");
-    await openResult(user, "Result of Limit: 2 rows");
+    await openResult("Limit", "2 rows");
 
-    // A version kept nothing: its canvas has no chip, and so no result open.
+    // A version kept nothing: its canvas has no result to open.
     await user.click(screen.getByRole("tab", { name: "Versions" }));
     await user.click(await screen.findByRole("button", { name: /12:00:00/ }));
     await waitFor(() => expect(screen.queryByRole("region", { name: "Result of Limit" })).not.toBeInTheDocument());
+    expect(keptTiles()).toEqual([]);
     await user.click(
       within(screen.getByRole("toolbar", { name: "Version" })).getByRole("button", { name: "Back to the workflow" })
     );
 
-    // The chip is there again, and the panel, which is not drawn while a version is shown, as it was.
-    const canvas = screen.getByLabelText("Workflow canvas");
-    expect(await within(canvas).findByRole("button", { name: "Result of Limit: 2 rows" })).toHaveAttribute(
-      "aria-expanded",
-      "false"
-    );
+    // The tile is there again, closed, and the panel, which is not drawn while a version is shown, as it was.
+    expect(await keptTile("Limit", "2 rows")).toHaveAttribute("aria-expanded", "false");
     expect(await standing("Completed")).toBeVisible();
     expect(screen.queryByRole("region", { name: "Execution" })).not.toBeInTheDocument();
   });
 
-  it("shows a version's datasets, as it read them, and no result of the execution on screen", async () => {
+  it("shows a version's datasets as it read them, and no result of the execution on screen", async () => {
     const start = Date.UTC(2026, 10, 18, 9, 0);
-    const reading = (version: string) =>
-      workflowContent(
-        [
-          operator("CSVFileScan", "scan", { fileName: `/dataset/texera/penguins/${version}/penguins.csv` }),
-          operator("Limit", "limit", { limit: 5 }),
-        ],
-        [link("scan", "limit")]
-      );
+    const dataset = addDataset(db, {
+      name: "penguins",
+      versions: [
+        { name: "v1", files: { "penguins.csv": "" } },
+        { name: "v2", files: { "penguins.csv": "" } },
+      ],
+    });
     db.files["/dataset/texera/penguins/v2/penguins.csv"] = penguins;
     addComputingUnit(db, { name: "Small unit" });
+    const reading = (vno: number) =>
+      workflowContent(
+        [scan, limit],
+        [readFile("penguins", "scan", "penguins.csv"), read("scan", "limit")],
+        [version("penguins", dataset.did, vno)]
+      );
     const { wid } = addWorkflow(db, {
       name: "Heavy penguins",
       saves: [
-        [start, reading("v1")],
-        [start + 60 * 60_000, reading("v2")],
+        [start, reading(1)],
+        [start + 60 * 60_000, reading(2)],
       ],
     });
     const { user } = await openEditor(wid);
     await waitFor(() => expect(screen.getByRole("button", { name: "Execute" })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: "Execute" }));
-    const canvas = screen.getByLabelText("Workflow canvas");
-    await within(canvas).findByRole("button", { name: "Result of Limit: 3 rows" });
-    expect(resourceChips()).toEqual(["penguins v2"]);
+    await keptTile("Limit", "3 rows");
+    expect(within(canvas()).getByTitle("/dataset/texera/penguins/v2")).toHaveTextContent("penguinsDataset · v2");
 
     await user.click(screen.getByRole("tab", { name: "Versions" }));
     await user.click(await screen.findByRole("button", { name: /9:00:00/ }));
 
-    await waitFor(() => expect(resourceChips()).toEqual(["penguins v1"]));
-    expect(within(canvas).queryByRole("button", { name: /^Result of/ })).not.toBeInTheDocument();
-  });
-
-  it("hides every chip when the user asks, and keeps that choice for every canvas", async () => {
-    const { workflow } = addDatasetWorkflow();
-    const { user, unmount } = await openEditor(workflow.wid);
-    expect(resourceChips()).toEqual(["penguins v1"]);
-
-    await user.click(screen.getByRole("button", { name: "More" }));
-    const choice = screen.getByRole("menuitemcheckbox", { name: "Show datasets, models, repositories and results" });
-    expect(choice).toBeChecked();
-    await user.click(choice);
-
-    expect(resourceChips()).toEqual([]);
-    unmount();
-    const { user: again } = await openEditor(workflow.wid);
-    expect(resourceChips()).toEqual([]);
-    await again.click(screen.getByRole("button", { name: "More" }));
-    expect(
-      screen.getByRole("menuitemcheckbox", { name: "Show datasets, models, repositories and results" })
-    ).not.toBeChecked();
+    expect(await within(canvas()).findByTitle("/dataset/texera/penguins/v1")).toHaveTextContent("penguinsDataset · v1");
+    expect(keptTiles()).toEqual([]);
   });
 });
 
-describe("asking the agent about an operator", () => {
-  /** Whether an operator's card is drawn as selected. */
-  const isSelected = (name: string) => cardOf(name).querySelector("[data-selected]")?.getAttribute("data-selected");
+describe("asking the agent about an operation", () => {
+  /** Whether a node is selected on the canvas, by its id. */
+  const isSelected = (id: string) => nodeOf(id).classList.contains("selected");
 
-  it("puts the operator in the chat's box from the canvas's menu, sends it with the message, and shows it again from there", async () => {
+  it("puts the operation in the chat's box from the canvas's menu, sends it with the message, and shows it again from there", async () => {
     const asked: Reference[][] = [];
     db.agent.answer = ({ references }) => {
       asked.push(references);
@@ -2528,7 +2499,7 @@ describe("asking the agent about an operator", () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);
 
-    await user.click(within(await openMenu("Filter")).getByRole("menuitem", { name: "Ask the agent about this" }));
+    await user.click(within(await openMenu("filter")).getByRole("menuitem", { name: "Ask the agent about this" }));
 
     const chat = screen.getByRole("region", { name: "Agent" });
     const picked = await within(chat).findByRole("list", { name: "Picked to go with your message" });
@@ -2541,68 +2512,75 @@ describe("asking the agent about an operator", () => {
       { kind: "operator", workflowId: wid, operatorId: "filter", name: "Filter", operatorType: "Filter" },
     ]);
 
-    // Something else is selected meanwhile; the message's operator is selected again from it.
-    cardOf("Limit").focus();
-    await user.keyboard("{Enter}{Escape}");
-    await waitFor(() => expect(isSelected("Filter")).toBe("false"));
+    // Something else is selected meanwhile; the message's operation is selected again from it.
+    clickOnCanvas(markOf("Limit"));
+    await waitFor(() => expect(isSelected("filter")).toBe(false));
     const sent = await within(chat).findByRole("region", { name: "You said" });
     await user.click(within(sent).getByRole("button", { name: "About: Filter" }));
-    await waitFor(() => expect(isSelected("Filter")).toBe("true"));
+    await waitFor(() => expect(isSelected("filter")).toBe(true));
   });
 
-  it("offers to ask the agent about one operator at a time", async () => {
+  it("offers to ask the agent about one operation at a time", async () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);
-
-    cardOf("Limit").focus();
+    markOf("Limit").focus();
     await user.keyboard("{Control>}a{/Control}");
-    const menu = await openMenu("Limit");
+
+    const menu = await openMenu("limit");
 
     expect(within(menu).queryByRole("menuitem", { name: "Ask the agent about this" })).not.toBeInTheDocument();
   });
 });
 
-describe("what an operator was made from", () => {
-  it("is a chip above its card, which a duplicate keeps, and which opens the repository's page on its file", async () => {
+describe("what an operation's code was made from", () => {
+  it("is an external resource read into the code, which a duplicate reads too, and which opens the file it was made from", async () => {
+    const file = "brainglobe_utils/brainmapper/analysis.py";
     const utils = addExternalResource(db, {
       name: "brainglobe-utils",
-      files: { "brainglobe_utils/brainmapper/analysis.py": "def calculate_densities():\n    pass\n" },
+      files: { [file]: "def calculate_densities():\n    pass\n" },
     });
-    const madeFrom = [
-      {
-        rid: utils.rid,
-        name: "brainglobe-utils",
-        revision: utils.revision,
-        path: "brainglobe_utils/brainmapper/analysis.py",
-        symbol: "calculate_densities",
-      },
-    ];
     addComputingUnit(db, { name: "Small unit" });
     const { wid } = addWorkflow(db, {
       name: "Heavy penguins",
-      content: workflowContent([
-        { ...operator("PythonUDFV2", "densities", { [codeProperty]: "yield tuple_\n" }), derivedFrom: madeFrom },
-      ]),
+      content: {
+        ...workflowContent(
+          [operation("PythonUDFV2", "densities", { [codeProperty]: "yield tuple_\n" })],
+          [readCode("utils", "densities", file, "calculate_densities")]
+        ),
+        externalResources: [externalResource("utils", utils.rid, utils.revision)],
+      },
     });
     const { user, router } = await openEditor(wid);
-    const canvas = screen.getByLabelText("Workflow canvas");
-    const chips = () =>
-      within(canvas).queryAllByRole("link", { name: "brainglobe-utils analysis.py · calculate_densities" });
-    expect(chips()).toHaveLength(1);
+    expect(within(canvas()).getByRole("link", { name: /brainglobe-utils/ })).toHaveAttribute(
+      "title",
+      `brainglobe-utils, at commit ${utils.revision}`
+    );
 
-    await user.click(within(await openMenu("Python UDF")).getByRole("menuitem", { name: /Duplicate/ }));
+    await user.click(within(await openMenu("densities")).getByRole("menuitem", { name: /Duplicate/ }));
 
-    await waitFor(() => expect(chips()).toHaveLength(2));
-    await waitFor(() => expect(savedContent(wid).operators).toHaveLength(2));
-    expect(savedContent(wid).operators.map(each => each.derivedFrom)).toEqual([madeFrom, madeFrom]);
+    await waitFor(() => expect(savedContent(wid).operations).toHaveLength(2));
+    const { operations, reads } = savedContent(wid);
+    expect(
+      reads
+        .filter(each => each.resource === "utils")
+        .map(({ operation: reading, port, file: read, symbol }) => ({ reading, port, read, symbol }))
+        .toSorted((a, b) => a.reading.localeCompare(b.reading))
+    ).toEqual(
+      operations
+        .map(each => ({ reading: each.id, port: "code", read: file, symbol: "calculate_densities" }))
+        .toSorted((a, b) => a.reading.localeCompare(b.reading))
+    );
 
-    await user.click(chips()[0]);
+    // The card of the operation says what its code was made from, and opens it in the repository.
+    clickOnCanvas(within(nodeOf("densities")).getByRole("button", { name: "Python UDF" }));
+    const card = await screen.findByRole("region", { name: "Python UDF" });
+    const made = within(within(card).getByRole("region", { name: "Reads" })).getByRole("link", {
+      name: "analysis.py · calculate_densities",
+    });
+    await user.click(made);
 
     await waitFor(() => expect(router.state.location.pathname).toBe(`/external-resources/${utils.rid}`));
-    expect(router.state.location.search).toEqual({
-      file: "brainglobe_utils/brainmapper/analysis.py",
-      symbol: "calculate_densities",
-    });
+    expect(router.state.location.search).toEqual({ file, symbol: "calculate_densities" });
     const shown = await screen.findByRole("region", { name: "Preview of analysis.py" });
     expect(await within(shown).findByRole("textbox", { name: "Text of analysis.py" })).toHaveTextContent(
       "def calculate_densities():"
@@ -2610,250 +2588,135 @@ describe("what an operator was made from", () => {
   });
 });
 
-describe("a workflow's page, on the graph of its resources", () => {
-  /** The penguins of one version of a dataset, and the heavier ones: scan -> filter, each with a name of its own. */
-  const penguinGraph = workflowContent(
-    [
-      {
-        ...operator("CSVFileScan", "scan", { fileName: "/dataset/texera/penguins/v1/penguins.csv" }),
-        customDisplayName: "Load penguins",
-      },
-      {
-        ...operator("Filter", "filter", { predicates: [{ attribute: "mass", condition: ">", value: "3600" }] }),
-        customDisplayName: "Heavier ones",
-      },
-    ],
-    [link("scan", "filter")]
-  );
-  /** The penguins with one more operation, whose code weighs the heavier ones. */
-  const weighed = workflowContent(
-    [
-      ...penguinGraph.operators,
-      { ...operator("PythonUDFV2", "udf", { [codeProperty]: "yield tuple_\n" }), customDisplayName: "Weigh them" },
-    ],
-    [...penguinGraph.links, link("filter", "udf")]
-  );
+describe("putting resources on a workflow, and adding operations that read them", () => {
   const contents = () => screen.getByRole("region", { name: "On this workflow" });
 
-  it("opens on the graph, with what it reads and what is made of it listed beside it, and the chat", async () => {
-    const { wid } = addWorkflow(db, { name: "Heavy penguins", content: penguinGraph });
-    await openEditor(wid, signedInUserFor(admin), "resources");
-
-    expect(screen.getByRole("radio", { name: "Resources" })).toBeChecked();
-    const read = await within(contents()).findByRole("region", { name: "Resources" });
-    expect(within(read).getByRole("button", { name: /penguins/ })).toHaveTextContent("Dataset · v1");
-    const made = within(contents()).getByRole("region", { name: "Results" });
-    expect(
-      within(made)
-        .getAllByRole("listitem")
-        .map(item => item.textContent)
-    ).toEqual([expect.stringContaining("Load penguins"), expect.stringContaining("Heavier ones")]);
-    // The chat with the agent comes beside the graph, in a panel of its own.
-    expect(screen.getByRole("region", { name: "Agent" })).toBeVisible();
-  });
-
-  it("folds the list and the chat, which stay folded when the page is opened again", async () => {
-    const { wid } = addWorkflow(db, { name: "Heavy penguins", content: penguinGraph });
-    const { user, unmount } = await openEditor(wid, signedInUserFor(admin), "resources");
-
-    await user.click(screen.getByRole("button", { name: "Minimize On this workflow" }));
-    await user.click(screen.getByRole("button", { name: "Minimize Agent" }));
-    expect(screen.queryByRole("region", { name: "On this workflow" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Agent" })).not.toBeInTheDocument();
-
-    unmount();
-    await openEditor(wid, signedInUserFor(admin), "resources");
-    expect(screen.queryByRole("region", { name: "On this workflow" })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("tab", { name: "On this workflow" }));
-    expect(await screen.findByRole("region", { name: "On this workflow" })).toBeVisible();
-    expect(screen.queryByRole("region", { name: "Agent" })).not.toBeInTheDocument();
-  });
-
-  it("shows who else is on it, and each sees the graph change as another changes it", async () => {
-    const { wid } = addWorkflow(db, { name: "Heavy penguins", content: penguinGraph });
-    await openEditor(wid, signedInUserFor(admin), "resources");
-    const grace = await coEditor(wid, "Grace");
-
-    const people = await screen.findByRole("list", { name: "Also editing" });
-    expect(within(people).getByRole("button", { name: "Follow Grace" })).toBeVisible();
-    grace.document.add({
-      operators: [{ ...operator("Limit", "limit", { limit: 5 }), customDisplayName: "First five" }],
-    });
-    grace.document.link(link("filter", "limit"));
-    const made = within(contents()).getByRole("region", { name: "Results" });
-    await waitFor(() => expect(made).toHaveTextContent("First five"));
-
-    grace.room.leave();
-    await waitFor(() => expect(screen.queryByRole("list", { name: "Also editing" })).not.toBeInTheDocument());
-  });
-
   it("puts a version and an external resource on it, which the others see at once, and takes one off", async () => {
-    addDataset(db, { name: "NHANES", versions: [{ name: "v1", files: { "exam.csv": "seqn,age\n1,40" } }] });
+    const nhanes = addDataset(db, {
+      name: "NHANES",
+      versions: [{ name: "v1", files: { "exam.csv": "seqn,age\n1,40" } }],
+    });
     const repository = addExternalResource(db, { name: "brainglobe-utils" });
     const { wid } = addWorkflow(db, { name: "Heavy penguins", content: emptyContent });
-    const { user } = await openEditor(wid, signedInUserFor(admin), "resources");
+    const { user } = await openEditor(wid);
     const grace = await coEditor(wid, "Grace");
+    const onNhanes = [{ rid: nhanes.did, vno: 1 }];
 
     await user.click(screen.getByRole("button", { name: "Put a resource on this workflow" }));
     let dialog = await screen.findByRole("dialog", { name: "Put a resource on this workflow" });
     await user.click(await within(dialog).findByRole("button", { name: /NHANES/ }));
     await user.click(await within(dialog).findByRole("button", { name: /^v1/ }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    const nhanes = { path: "/dataset/texera/NHANES/v1" };
-    await waitFor(() => expect(grace.document.content().resources).toEqual([nhanes]));
+    await waitFor(() => expect(grace.document.content().versions).toMatchObject(onNhanes));
 
     await user.click(screen.getByRole("button", { name: "Put a resource on this workflow" }));
     dialog = await screen.findByRole("dialog", { name: "Put a resource on this workflow" });
     await user.click(within(dialog).getByRole("tab", { name: "External resources" }));
     await user.click(await within(dialog).findByRole("button", { name: /brainglobe-utils/ }));
-    const atCommit = { rid: repository.rid, name: "brainglobe-utils", revision: repository.revision };
-    await waitFor(() => expect(grace.document.content().resources).toEqual([nhanes, atCommit]));
+    const atCommit = [{ rid: repository.rid, name: "brainglobe-utils", revision: repository.revision }];
+    await waitFor(() => expect(grace.document.content().externalResources).toMatchObject(atCommit));
 
-    // Each is on the list and on the graph.
-    const read = within(contents()).getByRole("region", { name: "Resources" });
-    expect(within(read).getByRole("button", { name: /^NHANES/ })).toHaveTextContent("Dataset · v1");
-    expect(within(read).getByRole("link", { name: /brainglobe-utils/ })).toBeVisible();
-    const canvas = screen.getByLabelText("Resource graph");
-    expect(await within(canvas).findByRole("button", { name: /^NHANES/ })).toBeVisible();
+    // Each is on the list and on the canvas.
+    const resources = within(contents()).getByRole("region", { name: "Resources" });
+    expect(await within(resources).findByTitle("/dataset/texera/NHANES/v1")).toHaveTextContent("NHANESDataset · v1");
+    expect(within(resources).getByRole("link", { name: /brainglobe-utils/ })).toBeVisible();
+    expect(await within(canvas()).findByTitle("/dataset/texera/NHANES/v1")).toBeVisible();
 
     // Changes made within a moment of each other are one step to undo; this one is apart.
     await new Promise(resolve => setTimeout(resolve, 350));
-    await user.click(within(read).getByRole("button", { name: "Remove NHANES v1" }));
-    await waitFor(() => expect(grace.document.content().resources).toEqual([atCommit]));
-    expect(within(canvas).queryByRole("button", { name: /^NHANES/ })).not.toBeInTheDocument();
+    await user.click(within(resources).getByRole("button", { name: "Remove this version" }));
+    await waitFor(() => expect(grace.document.content().versions).toEqual([]));
+    expect(within(canvas()).queryByTitle("/dataset/texera/NHANES/v1")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Undo" }));
-    await waitFor(() => expect(grace.document.content().resources).toEqual([nhanes, atCommit]));
-    await waitFor(() => expect(savedContent(wid).resources).toEqual([nhanes, atCommit]));
+    await waitFor(() => expect(grace.document.content().versions).toMatchObject(onNhanes));
+    await waitFor(() => expect(savedContent(wid).versions).toMatchObject(onNhanes));
+    expect(savedContent(wid).externalResources).toMatchObject(atCommit);
   });
 
-  it("adds an operation that reads a file of a version on it, opens its settings, and removes it", async () => {
-    addDataset(db, {
+  it("adds an operation that reads a file of a version on it, opens its card, and removes it", async () => {
+    const nhanes = addDataset(db, {
       name: "NHANES",
       versions: [{ name: "v1", files: { "exam.csv": "seqn,age\n1,40", "labs.csv": "seqn,a1c\n1,6.1" } }],
     });
-    const nhanes = { path: "/dataset/texera/NHANES/v1" };
-    const { wid } = addWorkflow(db, { name: "Heavy penguins", content: { ...emptyContent, resources: [nhanes] } });
-    const { user } = await openEditor(wid, signedInUserFor(admin), "resources");
-    const canvas = screen.getByLabelText("Resource graph");
+    const { wid } = addWorkflow(db, {
+      name: "Heavy penguins",
+      content: { ...emptyContent, versions: [version("nhanes", nhanes.did, 1)] },
+    });
+    const { user } = await openEditor(wid);
 
-    await user.click(await within(canvas).findByRole("button", { name: "Add an operation that reads NHANES v1" }));
+    await user.click(await within(canvas()).findByRole("button", { name: "Add an operation that reads this version" }));
     const dialog = await screen.findByRole("dialog", { name: "Add an operation" });
-    expect(within(dialog).getByText("It reads NHANES v1.")).toBeVisible();
+    expect(await within(dialog).findByText("It reads NHANES v1.")).toBeVisible();
     // The first file is chosen to begin with; another is chosen with a click.
     expect(await within(dialog).findByRole("button", { name: "exam.csv" })).toHaveAttribute("aria-current", "true");
     await user.click(within(dialog).getByRole("button", { name: "labs.csv" }));
     // A type that reads no file is greyed, and says why.
-    expect(within(dialog).getByRole("button", { name: "Filter" })).toHaveAttribute("aria-disabled", "true");
+    const filter = within(dialog).getByRole("button", { name: "Filter" });
+    expect(filter).toHaveAttribute("aria-disabled", "true");
+    expect(filter).toHaveAccessibleDescription("It reads no file.");
     await user.click(within(dialog).getByRole("button", { name: "CSV File Scan" }));
 
-    // It reads the file chosen, its result is planned, and its card opens with its settings to change.
-    await waitFor(() =>
-      expect(savedContent(wid).operators.map(each => each.operatorProperties.fileName)).toEqual([
-        "/dataset/texera/NHANES/v1/labs.csv",
-      ])
-    );
+    // It reads the file chosen, and its card opens with what it reads.
+    await waitFor(() => expect(savedContent(wid).operations.map(each => each.operatorType)).toEqual(["CSVFileScan"]));
+    const [added] = savedContent(wid).operations;
+    expect(savedContent(wid).reads).toMatchObject([
+      { resource: "nhanes", operation: added.id, port: "setting:fileName", file: "labs.csv" },
+    ]);
     const card = await screen.findByRole("region", { name: "CSV File Scan" });
-    expect(within(card).getByText("labs.csv")).toBeVisible();
+    expect(await within(within(card).getByRole("region", { name: "Reads" })).findByText(/labs\.csv/)).toBeVisible();
     expect(within(contents()).getByRole("region", { name: "Results" })).toHaveTextContent("CSV File Scan");
     // What an operation reads stays on the workflow while it does.
-    expect(screen.queryByRole("button", { name: "Remove NHANES v1" })).not.toBeInTheDocument();
+    expect(within(contents()).queryByRole("button", { name: "Remove this version" })).not.toBeInTheDocument();
 
     await user.click(within(card).getByRole("button", { name: "Remove CSV File Scan" }));
-    await waitFor(() => expect(savedContent(wid).operators).toEqual([]));
-    expect(screen.getByRole("button", { name: "Remove NHANES v1" })).toBeVisible();
+    await waitFor(() => expect(savedContent(wid).operations).toEqual([]));
+    expect(within(contents()).getByRole("button", { name: "Remove this version" })).toBeVisible();
   });
 
-  it("adds an operation that reads a result, linked to it, and executes up to it", async () => {
-    db.files["/dataset/texera/penguins/v1/penguins.csv"] = penguins;
-    addComputingUnit(db, { name: "Small unit" });
-    const { wid } = addWorkflow(db, { name: "Heavy penguins", content: penguinGraph });
-    const { user } = await openEditor(wid, signedInUserFor(admin), "resources");
-    const canvas = screen.getByLabelText("Resource graph");
+  it("adds an operation that reads a result, and executes the workflow up to what it reads", async () => {
+    const { wid } = addPenguinWorkflow();
+    const { user } = await openEditor(wid);
 
     await user.click(
-      await within(canvas).findByRole("button", { name: "Add an operation that reads the result of Heavier ones" })
+      within(canvas()).getByRole("button", { name: "Add an operation that reads the result of Filter" })
     );
     const dialog = await screen.findByRole("dialog", { name: "Add an operation" });
+    expect(within(dialog).getByText("It reads the result of Filter.")).toBeVisible();
     // A type that reads no input cannot read a result.
     expect(within(dialog).getByRole("button", { name: "CSV File Scan" })).toHaveAttribute("aria-disabled", "true");
-    await user.click(within(dialog).getByRole("button", { name: "Limit" }));
-    await waitFor(() =>
-      expect(savedContent(wid).links.filter(each => each.source.operatorID === "filter")).toHaveLength(1)
-    );
-    const limit = savedContent(wid).operators.find(each => each.operatorType === "Limit")!;
-    expect(savedContent(wid).links.find(each => each.source.operatorID === "filter")?.target.operatorID).toBe(
-      limit.operatorID
-    );
+    await user.click(within(dialog).getByRole("button", { name: "Distinct" }));
 
-    // The new operation's settings are not set yet, so the whole workflow cannot be executed, but what comes before it
-    // can.
-    const upTo = within(canvas).getByRole("button", { name: "Execute up to Heavier ones" });
-    await waitFor(() => expect(upTo).not.toHaveAttribute("aria-disabled", "true"));
-    expect(screen.getByRole("button", { name: "Execute" })).toBeDisabled();
-    await user.click(upTo);
+    await waitFor(() => expect(savedContent(wid).operations).toHaveLength(4));
+    const distinct = savedContent(wid).operations.find(each => each.operatorType === "Distinct")!;
+    expect(savedContent(wid).reads.filter(each => each.operation === distinct.id)).toMatchObject([
+      { resource: "filter:output-0", port: "input-0" },
+    ]);
 
-    // What was executed is kept, and shows its rows when it is selected; what comes after it is still planned.
-    const kept = await within(canvas).findByRole(
-      "button",
-      { name: /^Result of Heavier ones, kept/ },
-      { timeout: 5000 }
-    );
-    expect(within(canvas).getByText(/Result of Limit, not executed yet/)).toBeInTheDocument();
-    await user.click(kept);
-    const preview = await screen.findByRole("region", { name: "Result of Heavier ones" });
-    expect(await within(preview).findByText("Gentoo")).toBeVisible();
-  });
+    const upTo = within(canvas()).getByRole("button", { name: "Execute up to Filter" });
+    await waitFor(() => expect(upTo).toHaveAttribute("aria-disabled", "false"));
+    clickOnCanvas(upTo);
 
-  it("opens an operation's code in the editor's own panel, and saves what is typed there", async () => {
-    const { wid } = addWorkflow(db, { name: "Heavy penguins", content: weighed });
-    const { user } = await openEditor(wid, signedInUserFor(admin), "resources");
-    const canvas = screen.getByLabelText("Resource graph");
-
-    await user.click(await within(canvas).findByRole("button", { name: "Weigh them" }));
-    const card = await screen.findByRole("region", { name: "Weigh them" });
-    await user.click(within(card).getByRole("button", { name: "Edit the Python code" }));
-    const panel = await screen.findByRole("region", { name: "Code of Weigh them" });
-    expect(panel).toHaveTextContent("Python");
-    const editor = await within(panel).findByRole("textbox", { name: "Code of Weigh them" });
-    expect(editor).toHaveTextContent("yield tuple_");
-
-    typeAtStart(editor, "# heavier\n");
-    await waitFor(() =>
-      expect(savedOperator(wid, "udf")?.operatorProperties[codeProperty]).toBe("# heavier\nyield tuple_\n")
-    );
-    await user.click(within(panel).getByRole("button", { name: "Close the code" }));
-    expect(screen.queryByRole("region", { name: "Code of Weigh them" })).not.toBeInTheDocument();
-  });
-
-  it("is shown to someone it is shared with to view, who changes nothing on the graph", async () => {
-    const { wid } = addWorkflow(db, {
-      name: "Heavy penguins",
-      content: penguinGraph,
-      grants: [{ uid: reader.uid, privilege: "READ" }],
-    });
-    await openEditor(wid, signedInUserFor(reader), "resources");
-
-    expect(screen.getByRole("toolbar", { name: "Workflow" })).toHaveTextContent("View only");
-    await within(contents()).findByRole("region", { name: "Results" });
-    // Nothing is put on it, added to it or undone on it.
-    expect(screen.queryByRole("button", { name: "Put a resource on this workflow" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^Add an operation/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+    // What was executed is kept, and opens with its rows; what reads it is not executed yet.
+    const result = await openResult("Filter", "2 rows");
+    expect(await within(result).findByText("Gentoo")).toBeVisible();
+    expect(tileOf("Distinct")).toHaveTextContent("Result of Distinct, not executed yet:");
   });
 
   it("opens an operation's code only to read for someone it is shared with to view", async () => {
-    const { wid } = addWorkflow(db, {
-      name: "Heavy penguins",
-      content: weighed,
-      grants: [{ uid: reader.uid, privilege: "READ" }],
+    const { wid } = addPenguinWorkflow({ grants: [{ uid: reader.uid, privilege: "READ" }] });
+    const content = savedContent(wid);
+    content.operations.push({
+      ...operation("PythonUDFV2", "udf", { [codeProperty]: "yield tuple_\n" }),
+      name: "Weigh them",
     });
-    const { user } = await openEditor(wid, signedInUserFor(reader), "resources");
+    const workflow = db.workflows.find(each => each.wid === wid)!;
+    workflow.content = JSON.stringify(content);
+    const { user } = await openEditor(wid, signedInUserFor(reader));
+    await openCard("Weigh them");
 
-    await user.click(
-      await within(screen.getByLabelText("Resource graph")).findByRole("button", { name: "Weigh them" })
-    );
     await user.click(screen.getByRole("button", { name: "View the Python code" }));
+
     const panel = await screen.findByRole("region", { name: "Code of Weigh them" });
     expect(panel).toHaveTextContent("Python, view only");
     const editor = await within(panel).findByRole("textbox", { name: "Code of Weigh them" });
