@@ -41,11 +41,9 @@ import {
   type NoteComment,
   type OperationNode,
   type Point,
-  type Port,
   placesOf,
   type Read,
   type ResultNode,
-  resultIdOf,
   type VersionNode,
   type WorkflowContent,
   type WorkflowPiece,
@@ -446,57 +444,6 @@ export class WorkflowDocument {
   }
 
   /**
-   * Adds a port to a side of an operation that lets its user add ports: an output port comes with its result, placed
-   * under the operation's last.
-   */
-  addPort(operationId: string, side: "input" | "output"): void {
-    const operation = this.content().operations.find(each => each.id === operationId);
-    const shared = this.parts.operations.get(operationId);
-    if (!operation || !shared) return;
-    const ports = side === "input" ? operation.inputPorts : operation.outputPorts;
-    const port: Port = {
-      portID: nextPortId(ports, side),
-      displayName: "",
-      disallowMultiInputs: false,
-      isDynamicPort: true,
-    };
-    this.change(() => {
-      shared.set(side === "input" ? "inputPorts" : "outputPorts", [...ports, port]);
-      if (side === "input") return;
-      const id = resultIdOf(operationId, port.portID);
-      const last = this.content()
-        .results.filter(result => result.operation === operationId)
-        .at(-1)?.position;
-      const place = last ? { x: last.x, y: last.y + 72 } : { x: operation.position.x + 96, y: operation.position.y };
-      this.parts.results.set(id, { id, operation: operationId, port: port.portID, kept: false });
-      this.parts.positions.set(id, place);
-    });
-  }
-
-  /** Removes the last port of a side of an operation, if its user added it, with its result and the reads on it. */
-  removePort(operationId: string, side: "input" | "output"): void {
-    const content = this.content();
-    const operation = content.operations.find(each => each.id === operationId);
-    const shared = this.parts.operations.get(operationId);
-    const ports = side === "input" ? operation?.inputPorts : operation?.outputPorts;
-    const last = ports?.at(-1);
-    if (!shared || !ports || !last?.isDynamicPort) return;
-    const result = content.results.find(each => each.operation === operationId && each.port === last.portID);
-    this.change(() => {
-      shared.set(side === "input" ? "inputPorts" : "outputPorts", ports.slice(0, -1));
-      for (const read of content.reads) {
-        const onIt =
-          side === "input" ? read.operation === operationId && read.port === last.portID : read.resource === result?.id;
-        if (onIt) this.parts.reads.delete(read.id);
-      }
-      if (result) {
-        this.parts.results.delete(result.id);
-        this.parts.positions.delete(result.id);
-      }
-    });
-  }
-
-  /**
    * Puts a whole workflow in place of what is there, as when an earlier version is restored: one step to undo, and one
    * change to everyone else. Only what differs is changed, so that someone changing a part that is the same keeps
    * their change, and code that differs is retyped where it differs, so that whoever has it open keeps their place.
@@ -566,12 +513,6 @@ export class WorkflowDocument {
     }
     for (const listener of this.listeners) listener();
   };
-}
-
-/** The id of the next port on a side of an operation: ports are numbered in order, from 0. */
-function nextPortId(ports: Port[], side: "input" | "output"): string {
-  const taken = ports.map(port => Number(port.portID.slice(side.length + 1)));
-  return `${side}-${Math.max(-1, ...taken) + 1}`;
 }
 
 /** An operation as it is kept in the document: its settings one by one, its code as text, its place apart. */

@@ -19,7 +19,6 @@
 
 import { describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
-import { graphSizes, rowGap } from "@/lib/resource-graph/layout";
 import {
   externalResource,
   note,
@@ -361,51 +360,6 @@ describe("WorkflowDocument", () => {
 
       document.keep("limit:output-0", false);
       expect(kept()).toBe(false);
-    });
-
-    it("adds an input port to an operation that lets its user add them, and removes it with the reads into it", () => {
-      const document = new WorkflowDocument(writtenAs(workflowContent([scan, udf], [read("scan", "udf")])));
-      const inputs = () => operationOf(document, "udf")?.inputPorts.map(port => port.portID);
-
-      document.addPort("udf", "input");
-      expect(inputs()).toEqual(["input-0", "input-1"]);
-      expect(document.read(read("scan", "udf", 1))).toBeUndefined();
-
-      document.removePort("udf", "input");
-
-      expect(inputs()).toEqual(["input-0"]);
-      expect(ids(document.content().reads)).toEqual(["scan->udf:0"]);
-    });
-
-    it("adds an output port with its result a row under the operation's last, and removes it with the result and its reads", () => {
-      const document = new WorkflowDocument(writtenAs(workflowContent([udf, operation("Sort", "sort")])));
-
-      document.addPort("udf", "output");
-      const [first, added] = document.content().results.filter(each => each.operation === "udf");
-      expect(added).toEqual({
-        id: "udf:output-1",
-        operation: "udf",
-        port: "output-1",
-        kept: false,
-        position: { x: first.position.x, y: first.position.y + graphSizes.result.height + rowGap },
-      });
-      expect(document.read(read("udf", "sort", 0, 1))).toBeUndefined();
-
-      document.removePort("udf", "output");
-
-      expect(ids(document.content().results)).toEqual(["sort:output-0", "udf:output-0"]);
-      expect(document.content().reads).toEqual([]);
-    });
-
-    it("does not remove a port that the operation's type came with", () => {
-      const document = pipeline();
-      const listener = vi.fn();
-      document.subscribe(listener);
-
-      document.removePort("filter", "input");
-      document.removePort("limit", "output");
-
-      expect(listener).not.toHaveBeenCalled();
     });
   });
 
