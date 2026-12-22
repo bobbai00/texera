@@ -39,7 +39,17 @@ export class WorkflowResultState {
 
   constructor(private getAncestorPath: () => string[]) {}
 
+  /**
+   * Files what an execution gave of an operator at a step. A count of its rows alone, as an execution that only went
+   * through the operator gives, does not take the place of the records an earlier execution gave of the same result,
+   * one with the same fingerprint: those stay at hand.
+   */
   set(operatorId: string, stepId: string, operatorInfo: OperatorExecutionSummary, fingerprint?: string): void {
+    const counted = operatorInfo.resultSummary === undefined && operatorInfo.errorMessages.length === 0;
+    const held = this.get(operatorId);
+    if (counted && fingerprint !== undefined && held?.fingerprint === fingerprint && held.operatorInfo.resultSummary) {
+      return;
+    }
     let versions = this.results.get(operatorId);
     if (!versions) {
       versions = new Map();

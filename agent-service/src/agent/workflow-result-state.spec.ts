@@ -20,6 +20,7 @@
 import { describe, expect, test } from "bun:test";
 import { WorkflowResultState } from "./workflow-result-state";
 import { OperatorState, type OperatorExecutionSummary } from "../types/execution";
+import { makeExecutionFailure } from "./tools/workflow-execution-http";
 
 function makeInfo(totalTuplesCount: number): OperatorExecutionSummary {
   return {
@@ -90,5 +91,44 @@ describe("WorkflowResultState - ancestor walk", () => {
     state.set("op1", "step-A", makeInfo(1));
     state.set("op1", "step-A", makeInfo(42));
     expect(state.get("op1")?.operatorInfo.resultSummary?.totalTuplesCount).toBe(42);
+  });
+});
+
+describe("WorkflowResultState - a count of rows after records", () => {
+  /** What an execution that only went through an operator gives of it: its rows, counted. */
+  const counted = (outputTuples: number): OperatorExecutionSummary => ({
+    state: OperatorState.COMPLETED,
+    errorMessages: [],
+    outputTuples,
+  });
+
+  test("keeps the records of a result whose fingerprint is the same, and files the count of a changed one", () => {
+    let path = ["step-A"];
+    const state = new WorkflowResultState(() => path);
+    state.set("op1", "step-A", makeInfo(900), "fingerprint-1");
+
+    // A later execution up to an operator after op1 only counted op1's rows, and nothing op1 depends on changed.
+    path = ["step-A", "step-B"];
+    state.set("op1", "step-B", counted(900), "fingerprint-1");
+    expect(state.get("op1")?.operatorInfo.resultSummary?.totalTuplesCount).toBe(900);
+
+    // Once op1 changed, its new count is filed: the records it gave before are of another result.
+    path = ["step-A", "step-B", "step-C"];
+    state.set("op1", "step-C", counted(450), "fingerprint-2");
+    expect(state.get("op1")?.operatorInfo).toEqual(counted(450));
+  });
+
+  test("files a failure in place of earlier records, as a failure is no count", () => {
+    let path = ["step-A"];
+    const state = new WorkflowResultState(() => path);
+    state.set("op1", "step-A", makeInfo(900), "fingerprint-1");
+    const failed: OperatorExecutionSummary = {
+      state: OperatorState.FAILED,
+      errorMessages: [makeExecutionFailure("out of memory", "op1")],
+    };
+
+    path = ["step-A", "step-B"];
+    state.set("op1", "step-B", failed, "fingerprint-1");
+    expect(state.get("op1")?.operatorInfo).toEqual(failed);
   });
 });
