@@ -54,8 +54,17 @@ import org.apache.texera.amber.util.IcebergUtil
 import org.apache.texera.amber.util.serde.GlobalPortIdentitySerde.SerdeOps
 import org.apache.texera.auth.{JwtAuth, JwtAuthFilter, SessionUser, UnauthorizedExceptionMapper}
 import org.apache.texera.dao.{DatabaseFlatSpec, ResourceFixtures}
-import org.apache.texera.dao.jooq.generated.Tables.{OPERATOR_PORT_EXECUTIONS, WORKFLOW_EXECUTIONS}
-import org.apache.texera.dao.jooq.generated.enums.{OutputModeEnum, PrivilegeEnum, UserRoleEnum}
+import org.apache.texera.dao.jooq.generated.Tables.{
+  OPERATOR_PORT_EXECUTIONS,
+  RESOURCE,
+  WORKFLOW_EXECUTIONS
+}
+import org.apache.texera.dao.jooq.generated.enums.{
+  OutputModeEnum,
+  PrivilegeEnum,
+  ResourceKindEnum,
+  UserRoleEnum
+}
 import org.apache.texera.dao.jooq.generated.tables.daos.{
   OperatorPortExecutionsDao,
   UserDao,
@@ -66,6 +75,7 @@ import org.apache.texera.dao.jooq.generated.tables.pojos.{
   User,
   WorkflowExecutions
 }
+import org.apache.texera.resource.Results
 import org.glassfish.jersey.server.filter.RolesAllowedDynamicFeature
 
 import java.net.URI
@@ -165,6 +175,10 @@ class ResultResourceSpec extends DatabaseFlatSpec() {
   override protected def cleanup(): Unit = {
     getDSLContext.deleteFrom(OPERATOR_PORT_EXECUTIONS).execute()
     getDSLContext.deleteFrom(WORKFLOW_EXECUTIONS).execute()
+    getDSLContext
+      .deleteFrom(RESOURCE)
+      .where(RESOURCE.KIND.in(ResourceKindEnum.RESULT, ResourceKindEnum.DATASET))
+      .execute()
   }
 
   /** Runs `body` on what `replace` makes of the shared catalog, then puts the shared one back. */
@@ -677,5 +691,113 @@ class ResultResourceSpec extends DatabaseFlatSpec() {
     val eid = insertExecution(owner)
 
     get(owner, statisticsPath(eid)).getStatus shouldBe 404
+  }
+
+  // --- the results the workflow keeps ---
+
+  private val columns =
+    schema.getAttributes.map(column => Results.Column(column.getName, column.getType.getName))
+
+  /**
+    * Keeps what an execution of `startedBy` stored of operator `op`, under `key`, as a version of
+    * the result the workflow keeps for it, made from the workflow and `sources`.
+    */
+  private def keptVersion(
+      startedBy: User,
+      key: Char,
+      sources: Set[Integer] = Set.empty,
+      data: Seq[Tuple] = rows,
+      mode: OutputModeEnum = OutputModeEnum.SET_SNAPSHOT
+  ): Results.Version = {
+    val eid = insertExecution(startedBy)
+    val uri = storeResult(eid, data = data, mode = mode)
+    Results.keep(
+      getDSLContext,
+      wid,
+      Results.KeptAs("op:output-0", "Load the spots", sources + wid),
+      Results.Computed(
+        eid,
+        startedBy.getUid,
+        uri,
+        data.size.toLong,
+        columns,
+        Some(mode),
+        Some(key.toString * 64)
+      )
+    )
+  }
+
+  private def keptPath = s"/results/workflows/$wid/kept"
+  private def versionPagesPath(rid: Integer, vno: Int) = s"/results/kept/$rid/versions/$vno/pages"
+
+  "GET a workflow's kept results" should "list the versions of each result the caller may read, newest first" in {
+    val first = keptVersion(owner, 'a')
+    val second = keptVersion(grantee, 'b', data = rows.take(3))
+
+    val listed = getJson(publicViewer, keptPath)
+    listed.size shouldBe 1
+    val result = listed.get(0)
+    (result.get("rid").asInt, result.get("node").asText, result.get("name").asText) shouldBe
+      ((first.rid.intValue, "op:output-0", "Load the spots"))
+    val versions = result.get("versions")
+    (0 until versions.size).map { index =>
+      val version = versions.get(index)
+      (
+        version.get("vno").asInt,
+        version.get("rowCount").asLong,
+        version.get("creatorName").asText,
+        version.get("executionId").asInt,
+        version.get("outputMode").asText
+      )
+    } shouldBe Seq(
+      (2, 3L, "grantee", second.eid.get.intValue, "SET_SNAPSHOT"),
+      (1, 25L, "owner", first.eid.get.intValue, "SET_SNAPSHOT")
+    )
+  }
+
+  it should "leave out a result made from something the caller may not read" in {
+    val dataset = ResourceFixtures.dataset(getDSLContext, owner.getUid, name = "private")
+    keptVersion(owner, 'a', sources = Set(dataset))
+
+    getJson(owner, keptPath).size shouldBe 1
+    getJson(grantee, keptPath).size shouldBe 0
+    ResourceFixtures.share(getDSLContext, dataset, grantee.getUid, PrivilegeEnum.READ)
+    getJson(grantee, keptPath).size shouldBe 1
+  }
+
+  "GET a page of a version" should "read the rows the version holds, for whoever may read the result" in {
+    val version = keptVersion(owner, 'a', data = rows.take(12))
+    keptVersion(owner, 'b')
+
+    val page = getJson(grantee, versionPagesPath(version.rid, 1), "pageIndex" -> 2, "pageSize" -> 5)
+    page.get("rowCount").asLong shouldBe 12L
+    columnNames(page) shouldBe List("id", "first_name", "Last_Name")
+    (0 until page.get("table").size)
+      .map(page.get("table").get(_).get("id").asInt) shouldBe (5 until 10)
+    getJson(grantee, versionPagesPath(version.rid, 2)).get("rowCount").asLong shouldBe 25L
+  }
+
+  it should "hide a result the caller may not read, and answer a version it does not have" in {
+    val dataset = ResourceFixtures.dataset(getDSLContext, owner.getUid, name = "private")
+    val version = keptVersion(owner, 'a', sources = Set(dataset))
+
+    get(owner, versionPagesPath(version.rid, 1)).getStatus shouldBe 200
+    get(grantee, versionPagesPath(version.rid, 1)).getStatus shouldBe 404
+    get(owner, versionPagesPath(version.rid, 2)).getStatus shouldBe 404
+    get(owner, versionPagesPath(wid, 1)).getStatus shouldBe 404
+    get(owner, versionPagesPath(version.rid, 1), "pageSize" -> 0).getStatus shouldBe 400
+  }
+
+  it should "send a visualization's content whole" in {
+    val long = "x" * 150
+    val row = Seq(Tuple.builder(schema).addSequentially(Array[Any](0, long, "last-0")).build())
+    val version = keptVersion(owner, 'a', data = row, mode = OutputModeEnum.SINGLE_SNAPSHOT)
+
+    getJson(owner, versionPagesPath(version.rid, 1))
+      .get("table")
+      .get(0)
+      .get("first_name")
+      .asText shouldBe
+      long
   }
 }

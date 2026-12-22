@@ -54,11 +54,12 @@ import org.apache.texera.auth.SessionUser
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.jooq.generated.Tables.{
   OPERATOR_PORT_EXECUTIONS,
+  USER,
   WORKFLOW_EXECUTIONS,
   WORKFLOW_VERSION
 }
-import org.apache.texera.dao.jooq.generated.enums.OutputModeEnum
-import org.apache.texera.resource.{AccessLevel, ComputingUnits}
+import org.apache.texera.dao.jooq.generated.enums.{OutputModeEnum, ResourceKindEnum}
+import org.apache.texera.resource.{AccessLevel, ComputingUnits, ResourceAccess, Resources, Results}
 import org.apache.texera.service.resource.ResultResource._
 import org.jooq.DSLContext
 
@@ -84,6 +85,30 @@ object ResultResource {
   )
 
   case class ResultPage(table: List[ObjectNode], schema: List[Attribute], rowCount: Long)
+
+  /**
+    * A result a workflow keeps (design/workflow-graph.md, "Step 3"), as its catalog resource
+    * `rid`: the node of the workflow it is the result of, and its versions, newest first.
+    */
+  case class WorkflowResult(rid: Integer, node: String, name: String, versions: List[ResultVersion])
+
+  /**
+    * A version of a result a workflow keeps: what one run computed.
+    *
+    * @param outputMode   how the run wrote it, where its row said: "SINGLE_SNAPSHOT" is a
+    *                     visualization
+    * @param creatorName  who asked for the run
+    * @param creationTime when the version was made, in epoch milliseconds
+    * @param executionId  the run; empty once it is deleted
+    */
+  case class ResultVersion(
+      vno: Int,
+      rowCount: Long,
+      outputMode: Option[String],
+      creatorName: String,
+      creationTime: Long,
+      executionId: Option[Integer]
+  )
 
   /** A result an execution stored, as its row in `operator_port_executions` records it. */
   private case class StoredResult(
@@ -163,23 +188,129 @@ class ResultResource extends LazyLogging {
       @Auth user: SessionUser
   ): ResultPage = {
     requireReadable(eid, user)
+    val result = storedResult(eid, operatorId, port)
+    pageOf(
+      result.uri,
+      s"the result of operator $operatorId",
+      // A result with no recorded output mode is not treated as a visualization.
+      result.outputMode.contains(OutputModeEnum.SINGLE_SNAPSHOT),
+      pageIndex,
+      pageSize,
+      columnOffset,
+      columnLimit,
+      columnSearch
+    )
+  }
+
+  /**
+    * The results workflow `wid` keeps that the caller may read: whoever may read the workflow and
+    * everything each was made from ([[ResourceAccess]]). Each comes with its versions, newest
+    * first; one with no version yet is left out.
+    */
+  @GET
+  @Path("/workflows/{wid}/kept")
+  def getKeptResults(
+      @PathParam("wid") wid: Integer,
+      @Auth user: SessionUser
+  ): List[WorkflowResult] = {
+    val db = context
+    val readable = Results
+      .of(db, wid)
+      .toList
+      .filter {
+        case (_, rid) =>
+          ResourceAccess.levelOf(db, rid, user.getUid, ResourceKindEnum.RESULT) >= AccessLevel.Read
+      }
+    val versions = readable.map { case (_, rid) => rid -> Results.versions(db, rid) }.toMap
+    val names = creatorNames(db, versions.values.flatten.map(_.creator).toSet)
+    readable
+      .flatMap {
+        case (node, rid) =>
+          Resources.find(db, rid).filter(_ => versions(rid).nonEmpty).map { resource =>
+            WorkflowResult(
+              rid,
+              node,
+              resource.getName,
+              versions(rid).toList.map(version =>
+                ResultVersion(
+                  version.vno,
+                  version.rowCount,
+                  version.outputMode.map(_.getLiteral),
+                  names.getOrElse(version.creator, ""),
+                  version.creationTime.getTime,
+                  version.eid
+                )
+              )
+            )
+          }
+      }
+      .sortBy(_.node)
+  }
+
+  /**
+    * One page of version `vno` of result `rid`, a result a workflow keeps, for whoever may read
+    * it ([[ResourceAccess]]). `pageIndex` starts from 1. A result the caller may not read is
+    * answered as one that is not there, so ids cannot be probed.
+    */
+  @GET
+  @Path("/kept/{rid}/versions/{vno}/pages")
+  def getVersionPage(
+      @PathParam("rid") rid: Integer,
+      @PathParam("vno") vno: Int,
+      @QueryParam("pageIndex") @DefaultValue("1") pageIndex: Int,
+      @QueryParam("pageSize") @DefaultValue("10") pageSize: Int,
+      @QueryParam("columnOffset") @DefaultValue("0") columnOffset: Int,
+      @QueryParam("columnLimit") @DefaultValue("2147483647") columnLimit: Int,
+      @QueryParam("columnSearch") @DefaultValue("") columnSearch: String,
+      @Auth user: SessionUser
+  ): ResultPage = {
+    val db = context
+    if (ResourceAccess.levelOf(db, rid, user.getUid, ResourceKindEnum.RESULT) < AccessLevel.Read)
+      throw new NotFoundException(s"No result $rid.")
+    val version = Results
+      .version(db, rid, vno)
+      .getOrElse(throw new NotFoundException(s"The result $rid has no version $vno."))
+    pageOf(
+      version.uri,
+      s"version $vno of result $rid",
+      version.outputMode.contains(OutputModeEnum.SINGLE_SNAPSHOT),
+      pageIndex,
+      pageSize,
+      columnOffset,
+      columnLimit,
+      columnSearch
+    )
+  }
+
+  /**
+    * A page of the table at `uri`, `described` in what is answered when it cannot be read: the
+    * rows of page `pageIndex`, from 1, of `pageSize` rows each, in the columns whose names hold
+    * `columnSearch`, from the `columnOffset`th, `columnLimit` of them at most.
+    */
+  private def pageOf(
+      uri: URI,
+      described: String,
+      visualization: Boolean,
+      pageIndex: Int,
+      pageSize: Int,
+      columnOffset: Int,
+      columnLimit: Int,
+      columnSearch: String
+  ): ResultPage = {
     if (
       pageIndex < 1 || pageSize < 1 || pageSize > MaxPageSize || columnOffset < 0 ||
       columnLimit < 0 || pageIndex.toLong * pageSize > Int.MaxValue
     ) {
       throw new BadRequestException("the page or column range is out of bounds")
     }
-
-    val result = storedResult(eid, operatorId, port)
-    val (document, schema) = openResult(result.uri, operatorId)
+    val (document, schema) = openResult(uri, described)
     val columns = schema.getAttributeNames
       .filter(_.toLowerCase(Locale.ROOT).contains(columnSearch.toLowerCase(Locale.ROOT)))
       .drop(columnOffset)
       .take(columnLimit)
     val from = pageSize * (pageIndex - 1)
     // A visualization is HTML in a single cell, so it is sent whole, as the computing unit's result
-    // push sends it. A result with no recorded output mode is not treated as a visualization.
-    val visualization = result.outputMode.contains(OutputModeEnum.SINGLE_SNAPSHOT)
+    // push sends it.
     // Convert one row at a time, so building a page keeps at most one decoded row in memory. The
     // JSON keeps only a preview of each long value, except in a visualization.
     val table = document
@@ -203,8 +334,23 @@ class ResultResource extends LazyLogging {
       @Auth user: SessionUser
   ): Map[String, Map[String, Any]] = {
     requireReadable(eid, user)
-    openResult(storedResult(eid, operatorId, port).uri, operatorId)._1.getTableStatistics
+    openResult(
+      storedResult(eid, operatorId, port).uri,
+      s"the result of operator $operatorId"
+    )._1.getTableStatistics
   }
+
+  /** The names of the users `uids`, by their ids. */
+  private def creatorNames(db: DSLContext, uids: Set[Integer]): Map[Integer, String] =
+    if (uids.isEmpty) Map.empty
+    else
+      db.select(USER.UID, USER.NAME)
+        .from(USER)
+        .where(USER.UID.in(uids.asJava))
+        .fetch()
+        .asScala
+        .map(row => row.value1() -> row.value2())
+        .toMap
 
   /**
     * The caller may read an execution they started, or one that ran on a computing unit they can
@@ -266,11 +412,12 @@ class ResultResource extends LazyLogging {
       .getOrElse(throw new NotFoundException(s"no result for operator $operatorId, port $port"))
 
   /**
-    * Opens a stored result. A catalog that refuses this service, by not accepting its token or by
-    * not letting it read the table, is answered as the service being unavailable: the deployment
-    * is set up wrong, and no caller can work around it.
+    * Opens a stored result, `described` in what is answered when it cannot be. A catalog that
+    * refuses this service, by not accepting its token or by not letting it read the table, is
+    * answered as the service being unavailable: the deployment is set up wrong, and no caller can
+    * work around it.
     */
-  private def openResult(uri: URI, operatorId: String): (VirtualDocument[Tuple], Schema) =
+  private def openResult(uri: URI, described: String): (VirtualDocument[Tuple], Schema) =
     try {
       WarehouseReadGuard.assertReadable(uri)
       val document = DocumentFactory.openDocument(uri)
@@ -280,9 +427,9 @@ class ResultResource extends LazyLogging {
       case e @ (_: CatalogNotAuthorizedException | _: CatalogForbiddenException) =>
         logger.warn(s"the catalog refused to open the result at $uri", e)
         throw new ServiceUnavailableException(
-          s"the result of operator $operatorId cannot be read: the catalog refused this service"
+          s"$described cannot be read: the catalog refused this service"
         )
       case _: DocumentNotFoundException =>
-        throw new NotFoundException(s"the result of operator $operatorId is no longer stored")
+        throw new NotFoundException(s"$described is no longer stored")
     }
 }
