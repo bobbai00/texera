@@ -34,6 +34,7 @@ import org.jgrapht.graph.DirectedAcyclicGraph
 import org.jgrapht.traverse.TopologicalOrderIterator
 import org.jgrapht.util.SupplierUtil
 
+import java.net.URI
 import scala.jdk.CollectionConverters.{CollectionHasAsScala, IteratorHasAsScala}
 
 case class PhysicalPlan(
@@ -217,6 +218,15 @@ case class PhysicalPlan(
   @JsonIgnore
   def inputVersions: Seq[String] =
     operators.toSeq.flatMap(_.inputs.versions.map(_.place)).distinct.sorted
+
+  /**
+    * The stored results the plan's operators read, each by the location of its table, once and
+    * in order: the tables the execution is let read before the computing unit is handed the
+    * plan, which the unit asks for as the execution.
+    */
+  @JsonIgnore
+  def inputResults: Seq[URI] =
+    operators.toSeq.flatMap(_.inputs.results).distinct.sorted.map(new URI(_))
 
   @JsonIgnore
   def getPhysicalOpByWorkerId(workerId: ActorVirtualIdentity): PhysicalOp =

@@ -1,5 +1,5 @@
 {
-  "formatVersion": 7,
+  "formatVersion": 8,
   "workflowId": {
     "id": "7"
   },
@@ -243,7 +243,10 @@
             "/dataset/a@x.io/ds/v1/a.csv"
           ]
         },
-        "csvParserMaxColumns": 512
+        "csvParserMaxColumns": 512,
+        "results": [
+          "vfs:///wid/5/eid/3/globalportid/(logicalOpId=count,layerName=main,portId=0,isInternal=false,isInput=false)/result"
+        ]
       }
     },
     {

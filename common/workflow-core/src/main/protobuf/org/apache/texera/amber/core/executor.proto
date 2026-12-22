@@ -61,6 +61,11 @@ message OperatorInputs {
   // The versions of datasets and of models the operator's code reads as folders, each once, in
   // the order of their names.
   repeated InputVersion versions = 4;
+  // The stored results the operator reads, each by the location of its table, once and in order:
+  // the versions of kept results a workflow reads (design/workflow-graph.md, step 3). The
+  // Dashboard service lets the execution read each table before the computing unit is handed the
+  // plan, and the unit asks for it as the execution.
+  repeated string results = 5;
 }
 
 // A file an operator reads: a file of one version of a dataset or of a model. The compile that

@@ -34,7 +34,7 @@ import org.apache.texera.amber.core.storedplan.StoredPhysicalOp.{
 }
 import org.apache.texera.amber.core.storedplan.StoredWorkflowSettings.{ExecutionMode => StoredMode}
 import org.apache.texera.amber.core.storedplan._
-import org.apache.texera.amber.core.storage.VFSURIFactory
+import org.apache.texera.amber.core.storage.{VFSResourceType, VFSURIFactory}
 import org.apache.texera.amber.core.tuple.{Attribute, AttributeType, Schema}
 import org.apache.texera.amber.core.virtualidentity.{
   ExecutionIdentity,
@@ -51,6 +51,7 @@ import scalapb.{GeneratedEnum, GeneratedMessage, GeneratedMessageCompanion}
 import java.net.{URI, URISyntaxException}
 import java.nio.charset.StandardCharsets
 import scala.collection.mutable
+import scala.util.Try
 import scala.util.control.NonFatal
 
 /**
@@ -76,7 +77,7 @@ import scala.util.control.NonFatal
 object PhysicalPlanCodec {
 
   /** The version of the format this codec writes, and the only one it reads. */
-  val FormatVersion: Int = 7
+  val FormatVersion: Int = 8
 
   /**
     * The most bytes of UTF-8 a plan's text may be, and an update's: 16 MiB. A plan holds the
@@ -222,7 +223,7 @@ object PhysicalPlanCodec {
     requireDistinct(operators.map(_.id))(id => s"Operator ${show(id)}")
     val plan = PhysicalPlan(operators.toSet, stored.links.toSet)
     requireConsistent(plan, settings.outputPortsNeedingStorage)
-    requireMatchedResults(workflowId, executionId, stored.warehouse, plan, stored.matchedResults)
+    requireMatchedResults(workflowId, executionId, plan, stored.matchedResults)
     ExecutionPlan(
       context = new WorkflowContext(
         workflowId,
@@ -563,7 +564,7 @@ object PhysicalPlanCodec {
             )
           )
       }
-    requireMatchedResults(context.workflowId, context.executionId, context.warehouse, plan, stored)
+    requireMatchedResults(context.workflowId, context.executionId, plan, stored)
     stored
   }
 
@@ -981,14 +982,16 @@ object PhysicalPlanCodec {
   /**
     * Fails unless each of `matched`, the saved results a plan of `plan` reads, is of an output
     * port the plan has, given once and in the order of the ports, holds at least 0 rows, and is
-    * stored where an earlier execution of the plan's workflow stored that port, in the plan's
-    * warehouse. A unit reads a saved result where its plan says, so a plan cannot have it read
-    * another workflow's results, another warehouse's, or another port's.
+    * stored where an earlier execution of the plan's workflow stored that port, in whichever
+    * warehouse that execution wrote into: a version of a result its workflow keeps is read by
+    * whoever runs the workflow, whoever made it (design/workflow-graph.md, step 3). A unit reads
+    * a saved result where its plan says, so a plan cannot have it read another workflow's
+    * results, or another port's; the catalog lets the execution read only the tables the
+    * Dashboard service granted it.
     */
   private def requireMatchedResults(
       workflowId: WorkflowIdentity,
       executionId: ExecutionIdentity,
-      warehouse: Option[String],
       plan: PhysicalPlan,
       matched: Seq[StoredMatchedResult]
   ): Unit = {
@@ -1031,14 +1034,14 @@ object PhysicalPlanCodec {
         // Anything more than a port's location, such as another segment, would name another
         // table.
         val portLocation =
-          VFSURIFactory.createPortBaseURI(workflowId, named.executionId, port, warehouse)
+          VFSURIFactory.createPortBaseURI(workflowId, named.executionId, port, named.warehouse)
         if (
-          named.workflowId != workflowId || !earlier || named.warehouse != warehouse ||
-          !named.globalPortId.contains(port) || location != portLocation
+          named.workflowId != workflowId || !earlier || !named.globalPortId.contains(port) ||
+          location != portLocation
         ) {
           refuse(
             s"$what, which is not that port's location in an earlier execution of workflow " +
-              s"${workflowId.id}" + warehouse.fold(".")(name => s", in warehouse '$name'.")
+              s"${workflowId.id}."
           )
         }
     }
@@ -1122,6 +1125,22 @@ object PhysicalPlanCodec {
         s"Operator $operator reads CSV files of at most $limit columns, but a row has at least 1."
       )
     }
+    inputs.results.foreach { result =>
+      val isResult = Try(new URI(result)).toOption.exists { location =>
+        Try(VFSURIFactory.decodeURI(location)).toOption.exists { named =>
+          named.resourceType == VFSResourceType.RESULT && named.executionId.id >= 1 &&
+          location == VFSURIFactory.resultURI(VFSURIFactory.portBaseOf(location))
+        }
+      }
+      if (!isResult) {
+        refuse(s"Operator $operator reads '$result', which is not the location of a result.")
+      }
+    }
+    requireDistinct(inputs.results)(result => s"The result $result of operator $operator")
+    requireOrdered(
+      inputs.results,
+      s"The results operator $operator reads are not in the order of their locations"
+    )(result => s"result $result")
   }
 
   /**
