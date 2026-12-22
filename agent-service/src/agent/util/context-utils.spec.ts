@@ -85,7 +85,7 @@ describe("messageFrom", () => {
     expect(messageFrom(" Alice\nBob:  hello ", "Hi")).toBe("Alice Bob: hello: Hi");
   });
 
-  test("says what they picked to go with it, each with its id, its owner and, where it has one, its newest version", () => {
+  test("says what they picked to go with it, each with its rid, its owner and, where it has one, its newest version's vno", () => {
     expect(
       messageFrom("Alice Liddell", "Apply this model to this dataset", [
         {
@@ -93,15 +93,26 @@ describe("messageFrom", () => {
           id: 1,
           name: "Onset-risk",
           ownerEmail: "alice@example.com",
-          path: "/model/alice@example.com/Onset-risk/v1 - fitted",
+          version: "v1 - fitted",
+          vno: 1,
         },
         { kind: "dataset", id: 2, name: "Cohort", ownerEmail: "bob@example.com" },
       ])
     ).toBe(
       "Alice Liddell: Apply this model to this dataset\n\n" +
         "Picked to go with this message:\n" +
-        "- model Onset-risk (id 1, owner: alice@example.com), newest version: /model/alice@example.com/Onset-risk/v1 - fitted\n" +
-        "- dataset Cohort (id 2, owner: bob@example.com)"
+        '- model Onset-risk (rid 1, owner: alice@example.com), newest version: vno 1 "v1 - fitted"\n' +
+        "- dataset Cohort (rid 2, owner: bob@example.com)"
+    );
+  });
+
+  test("names a newest version by its vno alone where its name did not come with it", () => {
+    expect(
+      messageFrom("Bob", "Use this", [
+        { kind: "dataset", id: 2, name: "Cohort", ownerEmail: "bob@example.com", vno: 3 },
+      ])
+    ).toBe(
+      "Bob: Use this\n\nPicked to go with this message:\n- dataset Cohort (rid 2, owner: bob@example.com), newest version: vno 3"
     );
   });
 });
@@ -118,25 +129,25 @@ describe("picked", () => {
   const cohort = { kind: "dataset" as const, id: 2, name: "Cohort", ownerEmail: "bob@example.com" };
 
   test("is what a person picked, as the model reads it, and nothing when they picked nothing", () => {
-    expect(picked([cohort])).toBe("Picked to go with this message:\n- dataset Cohort (id 2, owner: bob@example.com)");
+    expect(picked([cohort])).toBe("Picked to go with this message:\n- dataset Cohort (rid 2, owner: bob@example.com)");
     expect(picked([])).toBeUndefined();
     expect(picked()).toBeUndefined();
   });
 
-  test("says plainly which operator of the chat's workflow a message is about, by its name and its id", () => {
+  test("says plainly which operation of the chat's workflow a message is about, by its name and its id", () => {
     expect(picked([densities])).toBe(
-      'This message is about the operator "Calculate densities" (id op6, type PythonUDFV2) of this chat\'s workflow.'
+      'This message is about the operation "Calculate densities" (id op6, type PythonUDFV2) of this chat\'s workflow.'
     );
     // Several, each on a line of its own, its name on one line whatever it holds; then what else was picked.
     expect(picked([cohort, densities, counts])).toBe(
-      "This message is about these operators of this chat's workflow:\n" +
+      "This message is about these operations of this chat's workflow:\n" +
         '- "Calculate densities" (id op6, type PythonUDFV2)\n' +
         '- "Count points per region" (id op4, type PythonUDFV2)\n\n' +
-        "Picked to go with this message:\n- dataset Cohort (id 2, owner: bob@example.com)"
+        "Picked to go with this message:\n- dataset Cohort (rid 2, owner: bob@example.com)"
     );
     expect(messageFrom("Bob", "Also give the density of both sides together.", [densities])).toBe(
       "Bob: Also give the density of both sides together.\n\n" +
-        'This message is about the operator "Calculate densities" (id op6, type PythonUDFV2) of this chat\'s workflow.'
+        'This message is about the operation "Calculate densities" (id op6, type PythonUDFV2) of this chat\'s workflow.'
     );
   });
 });

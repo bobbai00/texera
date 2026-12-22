@@ -18,7 +18,8 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import type { OperatorSchema } from "../../api/backend-api";
+import type { z } from "zod";
+import type { InputPortInfo, OperatorSchema } from "../../api/backend-api";
 import { WorkflowSystemMetadata } from "../util/workflow-system-metadata";
 import {
   createGetOperatorSchemaTool,
@@ -26,7 +27,14 @@ import {
   MAX_OPERATOR_TYPES_PER_LOOKUP,
 } from "./operator-tools";
 
-function schema(operatorType: string, friendly: string, group: string, description: string): OperatorSchema {
+function schema(
+  operatorType: string,
+  friendly: string,
+  group: string,
+  description: string,
+  inputPorts: InputPortInfo[] = [],
+  fileSetting = false
+): OperatorSchema {
   return {
     operatorType,
     operatorVersion: "1.0",
@@ -34,14 +42,15 @@ function schema(operatorType: string, friendly: string, group: string, descripti
       properties: {
         groupByKeys: { type: "array", items: { type: "string" } },
         dummyPropertyList: { type: "array" },
+        ...(fileSetting && { fileName: { type: "string" } }),
       },
-      required: ["groupByKeys"],
+      required: ["groupByKeys", ...(fileSetting ? ["fileName"] : [])],
     },
     additionalMetadata: {
       userFriendlyName: friendly,
       operatorGroupName: group,
       operatorDescription: description,
-      inputPorts: [],
+      inputPorts,
       outputPorts: [],
     },
   };
@@ -51,23 +60,34 @@ function metadata(): WorkflowSystemMetadata {
   const store = new WorkflowSystemMetadata();
   store.loadFromMetadata({
     operators: [
-      schema("Sort", "Sort", "Data Cleaning", "Sort rows by columns"),
+      schema("Sort", "Sort", "Data Cleaning", "Sort rows by columns", [{}]),
       schema("Aggregate", "Aggregate", "Data Cleaning", "Calculate aggregates\n  by group"),
-      schema("HashJoin", "Hash Join", "Join", "Join two inputs on a key"),
+      schema("HashJoin", "Hash Join", "Join", "Join two inputs on a key", [
+        { displayName: "left", disallowMultiLinks: true },
+        { displayName: "right", disallowMultiLinks: true },
+      ]),
+      schema("CSVFileScan", "CSV File Scan", "Data Input", "Load a CSV file", [], true),
     ],
     groups: [],
   });
   return store;
 }
 
-const run = async (agentTool: any, args: Record<string, unknown>) =>
-  agentTool.execute(args, { toolCallId: "test-call", messages: [] });
+type Execute = (args: Record<string, unknown>, options: { toolCallId: string; messages: [] }) => Promise<string>;
+
+/** Calls a tool as the SDK does, with what it gives every call. */
+const run = (agentTool: { execute?: unknown }, args: Record<string, unknown>) =>
+  (agentTool.execute as Execute)(args, { toolCallId: "test-call", messages: [] });
+
+/** What a tool's input takes, as zod checks it. */
+const inputOf = (agentTool: { inputSchema: unknown }) => agentTool.inputSchema as z.ZodTypeAny;
 
 describe("list_operator_types", () => {
   test("names every type and what it does, one line each, ordered by name", async () => {
     expect(await run(createListOperatorTypesTool(metadata()), {})).toBe(
       [
         "Aggregate: Calculate aggregates by group",
+        "CSVFileScan: Load a CSV file",
         "HashJoin: Join two inputs on a key",
         "Sort: Sort rows by columns",
       ].join("\n")
@@ -86,10 +106,41 @@ describe("get_operator_schema", () => {
   const get = createGetOperatorSchemaTool(metadata());
   const groupBy = { groupByKeys: { type: "array", items: { type: "string" } } };
 
-  test("gives each type's description and compact schema, without placeholder properties", async () => {
-    expect(JSON.parse(await run(get, { operatorTypes: ["HashJoin", "Sort"] }))).toEqual({
-      HashJoin: { description: "Join two inputs on a key", properties: groupBy, required: ["groupByKeys"] },
-      Sort: { description: "Sort rows by columns", properties: groupBy, required: ["groupByKeys"] },
+  test("gives each type's description, compact schema without placeholder properties, and the ports reads go into", async () => {
+    expect(JSON.parse(await run(get, { operatorTypes: ["HashJoin", "Sort", "Aggregate"] }))).toEqual({
+      HashJoin: {
+        description: "Join two inputs on a key",
+        properties: groupBy,
+        required: ["groupByKeys"],
+        ports: { "input-0": "reads results (left), one", "input-1": "reads results (right), one" },
+      },
+      Sort: {
+        description: "Sort rows by columns",
+        properties: groupBy,
+        required: ["groupByKeys"],
+        ports: { "input-0": "reads results" },
+      },
+      Aggregate: {
+        description: "Calculate aggregates\n  by group",
+        properties: groupBy,
+        required: ["groupByKeys"],
+        ports: {},
+      },
+    });
+  });
+
+  test("gives a setting that a version is read into as a port, and not among the settings to write", async () => {
+    // The file a scan loads is read into setting:fileName, by the version's rid and vno: no path is written for it.
+    expect(JSON.parse(await run(get, { operatorTypes: ["CSVFileScan"] }))).toEqual({
+      CSVFileScan: {
+        description: "Load a CSV file",
+        properties: groupBy,
+        required: ["groupByKeys"],
+        ports: {
+          "setting:fileName":
+            "reads the file it loads: a file of a dataset's or a model's version, by rid, vno and file",
+        },
+      },
     });
   });
 
@@ -104,19 +155,19 @@ describe("get_operator_schema", () => {
 
   test("takes at least one type", async () => {
     expect(get.inputSchema).toBeDefined();
-    expect((get.inputSchema as any).safeParse({ operatorTypes: [] }).success).toBe(false);
+    expect(inputOf(get).safeParse({ operatorTypes: [] }).success).toBe(false);
   });
 
   test("takes at most 20 types, and tells the model to ask again for the rest", () => {
     // Asking for every type would bring back the 219 KB of schemas the all-types prompt had, and the
     // result is sent again with every later model call.
     const types = (n: number) => Array.from({ length: n }, (_, i) => `Type${i}`);
-    const inputSchema = get.inputSchema as any;
+    const inputSchema = inputOf(get);
     expect(MAX_OPERATOR_TYPES_PER_LOOKUP).toBe(20);
     expect(inputSchema.safeParse({ operatorTypes: types(20) }).success).toBe(true);
     const tooMany = inputSchema.safeParse({ operatorTypes: types(21) });
     expect(tooMany.success).toBe(false);
-    expect(tooMany.error.issues.map((issue: any) => issue.message)).toEqual([
+    expect(tooMany.error?.issues.map(issue => issue.message)).toEqual([
       "Ask for at most 20 operator types in one call, then call again for the rest.",
     ]);
   });

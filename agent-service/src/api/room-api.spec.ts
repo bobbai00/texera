@@ -19,18 +19,12 @@
 
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { env } from "../config/env";
-import type { WorkflowContent } from "../types/workflow";
 import { changeRoom, readRoom, roomsInUse, tellPresence } from "./room-api";
+import { operation, workflowOf } from "../testing/workflow.fixture";
 
 const TOKEN = "tok-123";
-const content = (ids: string[]) =>
-  ({
-    operators: ids.map(operatorID => ({ operatorID })),
-    operatorPositions: {},
-    links: [],
-    commentBoxes: [],
-    settings: { dataTransferBatchSize: 400 },
-  }) as unknown as WorkflowContent;
+/** A workflow of operations that load something each, by these ids, with their results. */
+const content = (ids: string[]) => workflowOf({ operations: ids.map(id => operation(id, "TestScan")) });
 
 const settings = env as { SHARED_EDITING_ENDPOINT?: string };
 let endpoint: string | undefined;
@@ -98,7 +92,9 @@ describe("changeRoom", () => {
 
 describe("tellPresence", () => {
   test("shows the agent in the room, and takes it out again with null", async () => {
-    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async () => new Response("{}")) as any);
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
+      (async () => new Response("{}")) as unknown as typeof fetch
+    );
 
     await tellPresence(TOKEN, 7, { name: "Texera Agent", selection: ["op1"], pointer: { x: 1, y: 2 } });
     await tellPresence(TOKEN, 7, null);

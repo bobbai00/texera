@@ -42,7 +42,7 @@ export function createListOperatorTypesTool(metadataStore: WorkflowSystemMetadat
   return tool({
     description:
       "List every operator type, one per line, with what it does. Call it once, before you first choose " +
-      "operators in this conversation.",
+      "operator types in this conversation.",
     inputSchema: z.object({}),
     execute: async () => {
       const types = Object.entries(metadataStore.getAllOperatorTypes());
@@ -58,9 +58,10 @@ export function createListOperatorTypesTool(metadataStore: WorkflowSystemMetadat
 export function createGetOperatorSchemaTool(metadataStore: WorkflowSystemMetadata) {
   return tool({
     description:
-      "Get the properties of one or more operator types: which are required, and each one's type, allowed " +
-      "values and default. Call it, once for all the types you need, before you add or change operators of " +
-      "types you have not used in this conversation.",
+      "Get the settings of one or more operator types: which are required, and each one's type, allowed values " +
+      "and default; and the ports of an operation of the type that reads go into, each with what it reads. Call " +
+      "it, once for all the types you need, before you write operations of types you have not used in this " +
+      "conversation.",
     inputSchema: z.object({
       operatorTypes: z
         .array(z.string())

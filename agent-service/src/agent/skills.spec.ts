@@ -18,6 +18,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { MockLanguageModelV4 } from "ai/test";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
@@ -28,7 +29,7 @@ import { TEXERA_MCP_TOOLS } from "../mcp/texera-mcp";
 /** The tools an agent in a chat has of its own, by name. */
 function chatAgentTools(): string[] {
   const agent = new TexeraAgent({
-    model: {} as any,
+    model: new MockLanguageModelV4(),
     modelType: "test-model",
     agentId: "skills",
     agentName: "Agent 1",
@@ -120,15 +121,37 @@ describe("the skills that ship with the service", () => {
     }
   });
 
+  test("teach the workflow as operations and what they read, and a version by its rid and vno, never by a path", () => {
+    const text = skills.map(skill => `${skill.description}\n${skill.instructions}`).join("\n");
+    // The words of a workflow that held operators and links, with a path in a scan's settings.
+    for (const old of [
+      "operatorID",
+      "operatorProperties",
+      "derivedFrom",
+      "operatorPositions",
+      "/dataset/",
+      "/model/",
+    ]) {
+      expect(text).not.toContain(old);
+    }
+    const of = (name: string) => skills.find(skill => skill.name === name)!.instructions;
+    const readsAFile = '{"setting:fileName": [{"rid": 12, "vno": 3, "file": "sales.csv"}]}';
+    expect(of("texera-workflows")).toContain(readsAFile);
+    expect(of("exploring-resources")).toContain(readsAFile);
+    expect(of("texera-workflows")).toContain("Never write a path into a setting or a parameter");
+    expect(of("exploring-resources")).toContain("Never guess a rid, a vno or a file's name");
+    expect(of("texera-workflows")).toContain("read it into `parameter:<the parameter's name>` by rid and vno");
+  });
+
   test("say how the workflow is changed: in batches, executed once, with lookups written together", () => {
     const of = (name: string) => skills.find(skill => skill.name === name)!.instructions;
     const workflows = of("texera-workflows");
     expect(workflows).toContain("Change the workflow with `edit_workflow`, which takes a batch");
-    expect(workflows).toContain("and not one operator per call");
+    expect(workflows).toContain("and not one operation per call");
     expect(workflows).toContain(
-      "One with a mistake changes nothing, and its answer names each mistake by its operator"
+      "One with a mistake changes nothing, and its answer names each mistake by its operation"
     );
-    expect(workflows).toContain("a batch that writes operators is followed by one execution");
+    expect(workflows).toContain("a batch that writes operations is followed by one execution");
     expect(workflows).toContain("Execute again with `execute_workflow`");
     expect(workflows).toContain("Calls that only look something up");
     expect(workflows).toContain("are then answered at the same time");
@@ -136,10 +159,12 @@ describe("the skills that ship with the service", () => {
     expect(workflows).toContain("A batch is as large as what you know");
     // What an execution's answer holds is said where results are read.
     const results = of("reading-results");
-    expect(results).toContain("Executed 2 operators:");
-    expect(results).toContain("- op2: 900 rows, 4 columns (patient_id, age, glucose, outcome)");
-    expect(results).toContain("Records of op2:");
-    expect(results).toContain("`get_operator_result` gives the records of any other operator the execution was for");
+    expect(results).toContain("Executed 2 operations, up to Filter-operator-5c1e…:output-0:");
+    expect(results).toContain(
+      "- Filter-operator-5c1e… (Keep adults): 900 rows, 4 columns (patient_id, age, glucose, outcome)"
+    );
+    expect(results).toContain("Records of Filter-operator-5c1e…:");
+    expect(results).toContain("`get_operator_result` gives the latest result of any operation the execution kept");
   });
 
   test("say execution, and never run", () => {
@@ -159,8 +184,10 @@ describe("the skills that ship with the service", () => {
     expect(of("r-udf")).toContain("function(table, port) {");
     expect(of("using-models")).toContain('joblib.load(io.BytesIO(table["model"].iloc[0]))');
     expect(of("computing-units")).toContain("Choose the Running unit you recommend with `use_computing_unit`");
-    expect(of("exploring-resources")).toContain("/dataset/<owner email>/<dataset name>/<version name>/<file>");
-    expect(of("texera-workflows")).toContain("### Operator `<operator_id>` (<operator_type>)");
+    expect(of("exploring-resources")).toContain(
+      "`read_file` reads the start of a file, by the resource's rid, the version's vno and the file's name in the version"
+    );
+    expect(of("texera-workflows")).toContain("### Operation `<operation id>` (<operator type>)");
   });
 
   test("say where Python executes: in Default, unless the operator's environment names one that has what it imports", () => {
@@ -199,31 +226,34 @@ describe("the skills that ship with the service", () => {
     expect(text).toContain("Otherwise use a Python UDF whose code is the repository's, adapted to the table it gets");
     expect(text).toContain("Use the person's data: the datasets they named or picked");
     expect(text).toContain("Keep the repository's names where they still fit");
-    expect(text).toContain('`[{"resource": <its rid>, "path": "<the file\'s path>", "symbol": "<the function>"}]`');
-    expect(text).toContain("Write the operators in batches, as the `texera-workflows` skill says");
+    expect(text).toContain(
+      '`{"code": [{"rid": <its rid>, "file": "<the file\'s path>", "symbol": "<the function>"}]}`'
+    );
+    expect(text).toContain("Write the operations in batches, as the `texera-workflows` skill says");
     expect(text).toContain("check them before you write on");
     expect(text).toContain("what could not be carried over, and why");
     expect(text).toContain("what was adapted");
   });
 
-  test("say how to take feedback on one operator: that one and only what feeds it, its lineage kept, executed again, said briefly", () => {
+  test("say how to take feedback on one operation: that one and only what feeds it, the code it reads kept, executed again, said briefly", () => {
     const feedback = skills.find(skill => skill.name === "operator-feedback")!;
-    // A message about an operator can come to any agent in a chat, whatever tools it has.
+    // A message about an operation can come to any agent in a chat, whatever tools it has.
     expect(feedback.requires).toEqual([]);
     const text = feedback.instructions;
     expect(text).toContain("Change it with `edit_workflow`, written by its id, to do what was asked, and nothing else");
-    // The operator stays: what it lacks comes from what feeds it, never from an operator put in its place.
+    // The operation stays: what it lacks comes from what feeds it, never from an operation put in its place.
     expect(text).toContain(
-      "Keep the operator: never delete it or write another operator in its place, not even one of another type."
+      "Keep the operation: never delete it or write another operation in its place, not even one of another type."
     );
-    expect(text).toContain("When it needs a column that its input does not give, change what feeds it");
-    expect(text).toContain("leave `derivedFrom` out of the call, and the operator keeps it");
-    expect(text).toContain("Give `derivedFrom` only when the change replaces the code the operator came from");
-    expect(text).toContain("The batch executes the operator again, with the ones that read from it. Read its result");
+    expect(text).toContain("When it needs a column that what it reads does not give, change what feeds it");
+    // A port left out of a batch keeps its reads, so the code the operation was made from stays read.
+    expect(text).toContain("leave its `code` port out of the batch's `reads`, and it keeps what it reads there");
+    expect(text).toContain("Give `code` only when the change replaces the code the operation came from");
+    expect(text).toContain("The batch executes the operation again, up to its result. Read its result");
     expect(text).toContain("Say in a sentence or two what changed");
-    expect(text).toContain("When what was asked needs an operator that feeds this one to change as well");
-    expect(text).toContain("then say which other operator changed and why");
-    expect(text).toContain("Never change an operator that comes after this one, or one that does not lead to it.");
+    expect(text).toContain("When what was asked needs an operation that feeds this one to change as well");
+    expect(text).toContain("then say which other operation changed and why");
+    expect(text).toContain("Never change an operation that comes after this one, or one that does not lead to it.");
   });
 
   test("ship in the service's image: its Dockerfile copies the directory they are in, and nothing leaves them out", () => {

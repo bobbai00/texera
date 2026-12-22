@@ -22,14 +22,8 @@
 // compiler would refuse. Problems are named by the setting or the port they are of.
 
 import type { OperationNode, Validation, WorkflowContent } from "../../types/workflow";
-import { isExecuted, makerOf, readsInto } from "./workflow-graph";
-import {
-  fileSetting,
-  parameterPort,
-  settingPort,
-  versionParametersOf,
-  type VersionParameter,
-} from "./operation-ports";
+import { isExecuted, makerOf, readFrom, readsInto } from "./workflow-graph";
+import { fileSetting, parameterPort, settingPort, versionParametersOf, type VersionParameter } from "./operation-ports";
 import {
   formatCompactSchemaForError,
   formatValidationErrors,
@@ -44,10 +38,7 @@ export const holdsValue = (value: unknown): boolean => value !== undefined && va
  * The settings and the parameters of an operation that hold a value where a version is read into them instead, each
  * by its port, with why.
  */
-export function heldValues(
-  settings: Record<string, unknown>,
-  readSettings: readonly string[]
-): Record<string, string> {
+export function heldValues(settings: Record<string, unknown>, readSettings: readonly string[]): Record<string, string> {
   const held: Record<string, string> = {};
   for (const key of readSettings.filter(key => holdsValue(settings[key]))) {
     held[key] =
@@ -105,6 +96,20 @@ export function invalidSettings(
 }
 
 /**
+ * Why a data port reads nothing that an execution gives: nothing is read into it, or only the results of disabled
+ * operations, which an execution leaves out. The agent cannot enable an operation; the person can.
+ */
+function nothingRead(content: WorkflowContent, operationId: string, port: string): string {
+  // Called only where no read into the port is executed, so whatever makes what it reads is disabled.
+  const disabled = readFrom(content, operationId, port);
+  if (disabled.length === 0) return "reads no result. Read the result it is to take into it.";
+  return (
+    `reads only results of disabled operations, which an execution leaves out: ${disabled.join(", ")}. Read ` +
+    `another result into it, or ask the person to enable ${disabled.length === 1 ? "it" : "them"}.`
+  );
+}
+
+/**
  * The ports of an operation that read less or more than they take, each with why.
  *
  * @param neededSettings the settings of its type that a version is read into and that the type requires
@@ -124,7 +129,7 @@ function portProblems(
     }).length;
   for (const port of operation.inputPorts) {
     const reads = count(port.portID);
-    if (reads === 0) problems[port.portID] = "reads no result. Read the result it is to take into it.";
+    if (reads === 0) problems[port.portID] = nothingRead(content, operation.id, port.portID);
     else if (port.disallowMultiInputs === true && reads > 1) {
       problems[port.portID] = `takes one result, and reads ${reads}.`;
     }

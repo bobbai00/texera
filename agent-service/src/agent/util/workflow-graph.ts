@@ -43,9 +43,9 @@ export function makerOf(content: WorkflowContent, resourceId: string): string | 
   return content.results.find(result => result.id === resourceId)?.operation;
 }
 
-/** The operations whose results an operation reads, each once, in the order of its reads. */
-export function readFrom(content: WorkflowContent, operationId: string): string[] {
-  const makers = readsInto(content, operationId).flatMap(read => makerOf(content, read.resource) ?? []);
+/** The operations whose results an operation reads, each once, in the order of its reads: into one port, where named. */
+export function readFrom(content: WorkflowContent, operationId: string, port?: string): string[] {
+  const makers = readsInto(content, operationId, port).flatMap(read => makerOf(content, read.resource) ?? []);
   return [...new Set(makers)];
 }
 

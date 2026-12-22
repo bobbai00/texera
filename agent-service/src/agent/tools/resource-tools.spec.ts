@@ -18,7 +18,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
-import { WorkflowState } from "../workflow-state";
+import { z } from "zod";
 import {
   createResourceTools,
   TOOL_NAME_DESCRIBE_RESOURCE,
@@ -30,41 +30,49 @@ import { isErrorResult, type RichToolResult } from "./tools-utility";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
-/** The team's two models and one dataset, as the File Service answers about them. */
+/** The names of the model Onset-risk's two versions, vno 1 and vno 2. */
+const FIRST = "v1 - Fitted on the cohort, version 1";
+const NEWEST = "v2 - Refit on more women";
+
+/**
+ * The team's two models and no dataset, as the File Service answers about them. Onset-risk has two versions, and
+ * Readmission-risk none yet. A version's files are given by the path the File Service names each by, which is made of
+ * the model's owner and name and the version's name: the tools ask by it, and never give it to the agent.
+ */
 function fileService() {
-  const versionName = "v1 - Fitted on the cohort, version 1";
-  const version = `/model/alice@example.com/Onset-risk/${versionName}`;
-  /** The files of the version, each by the path a workflow names it by. */
+  const onsetRisk = {
+    model: {
+      mid: 1,
+      name: "Onset-risk",
+      description: "Who develops diabetes within five years",
+      framework: "sklearn",
+      format: "joblib",
+    },
+    ownerEmail: "alice@example.com",
+  };
+  const readmissionRisk = {
+    model: { mid: 2, name: "Readmission-risk", description: "Who comes back to hospital" },
+    ownerEmail: "alice@example.com",
+  };
+  const pathOf = (version: string, file: string) => `/model/alice@example.com/Onset-risk/${version}/${file}`;
   const files: Record<string, string | Uint8Array> = {
-    [`${version}/README.md`]: "# Onset risk\nFor adult women.",
-    [`${version}/contract.json`]: '{"inputs":[{"attributeName":"Glucose"}]}',
-    [`${version}/model.joblib`]: new Uint8Array([0x80, 0x00, 0x01]),
+    [pathOf(NEWEST, "README.md")]: "# Onset risk\nFor adult women.",
+    [pathOf(NEWEST, "contract.json")]: '{"inputs":[{"attributeName":"Glucose"}]}',
+    [pathOf(NEWEST, "model.joblib")]: new Uint8Array([0x80, 0x00, 0x01]),
+    [pathOf(FIRST, "README.md")]: "# Onset risk\nFirst fit.",
   };
   const routes: Record<string, () => Response> = {
-    "/api/model/list": () =>
+    "/api/model/list": () => json([onsetRisk, readmissionRisk]),
+    "/api/model/1": () => json(onsetRisk),
+    "/api/model/2": () => json(readmissionRisk),
+    "/api/model/3": () => new Response("You do not have access to this model.", { status: 403 }),
+    "/api/model/1/version/list": () =>
       json([
-        {
-          model: {
-            mid: 1,
-            name: "Onset-risk",
-            description: "Who develops diabetes within five years",
-            framework: "sklearn",
-            format: "joblib",
-          },
-          ownerEmail: "alice@example.com",
-        },
-        {
-          model: {
-            mid: 2,
-            name: "Readmission-risk",
-            description: "Who comes back to hospital",
-          },
-          ownerEmail: "alice@example.com",
-        },
+        { mvid: 11, vno: 1, name: FIRST, creationTime: 5 },
+        { mvid: 12, vno: 2, name: NEWEST, creationTime: 9 },
       ]),
-    "/api/model/1/version/list": () => json([{ mvid: 11, name: versionName, creationTime: 5 }]),
     "/api/model/2/version/list": () => json([]),
-    "/api/model/1/version/11/rootFileNodes": () =>
+    "/api/model/1/version/12/rootFileNodes": () =>
       json({
         fileNodes: [
           { name: "model.joblib", type: "file", size: 3505 },
@@ -74,7 +82,7 @@ function fileService() {
       }),
     "/api/dataset/list": () => json([]),
   };
-  /** What was asked: a path, and for a file the file with it. */
+  /** What was asked: a path, and for a file the path the File Service names it by. */
   const asked: string[] = [];
   spyOn(globalThis, "fetch").mockImplementation((async (url: URL | string) => {
     const requested = new URL(String(url));
@@ -91,8 +99,8 @@ function fileService() {
     }
     if (path === "/api/model/download") return new Response(files[file ?? ""]);
     return routes[path]?.() ?? new Response("no such route", { status: 404 });
-  }) as any);
-  return { asked, versionName };
+  }) as unknown as typeof fetch);
+  return { asked, pathOf };
 }
 
 let token: string | undefined;
@@ -104,10 +112,9 @@ const tools = createResourceTools({
     opened.push(resourceId);
   },
 });
+type Execute = (input: Record<string, unknown>, options: object) => Promise<RichToolResult | string>;
 const run = (name: string, input: Record<string, unknown>) =>
-  (tools as unknown as Record<string, { execute: (input: any, options: any) => Promise<RichToolResult | string> }>)[
-    name
-  ].execute(input, {});
+  (tools as unknown as Record<string, { execute: Execute }>)[name].execute(input, {});
 
 beforeEach(() => {
   token = "tok-123";
@@ -139,29 +146,43 @@ describe("the tools that find datasets and models", () => {
     expect((tools[TOOL_NAME_KEEP_DATASET] as { toModelOutput?: unknown }).toModelOutput).toBeDefined();
     expect((tools[TOOL_NAME_READ_FILE] as { toModelOutput?: unknown }).toModelOutput).toBeUndefined();
   });
+
+  test("name a version by its resource's rid and its vno, and read a file by its name in the version", () => {
+    const readFile = tools[TOOL_NAME_READ_FILE] as unknown as { description: string; inputSchema: z.AnyZodObject };
+
+    expect(Object.keys(readFile.inputSchema.shape)).toEqual(["kind", "rid", "vno", "file", "maxBytes"]);
+    expect(readFile.description).toContain("the resource by its rid, the version by its vno, and the file by its name");
+    // None teaches the path the File Service names a file by, which a workflow never holds.
+    for (const each of Object.values(tools) as unknown as { description: string }[]) {
+      expect(each.description).not.toMatch(/\/(dataset|model)\//);
+    }
+  });
 });
 
 describe("list_resources", () => {
-  test("lists every model with its description and its newest version's path, as text and as what a chat draws", async () => {
-    const { versionName } = fileService();
+  test("lists every model with its rid, its description and its newest version's vno, as text and as what a chat draws", async () => {
+    fileService();
 
     const result = (await run(TOOL_NAME_LIST_RESOURCES, { kind: "model" })) as RichToolResult;
 
     expect(result.text).toStartWith("2 models:");
-    // Each with its id, which is what sharing it or listing its versions names it by.
-    expect(result.text).toContain("- Onset-risk [sklearn, joblib] (id 1, owner: alice@example.com)");
-    expect(result.text).toContain(`newest version: /model/alice@example.com/Onset-risk/${versionName}`);
+    // Each with its rid, which is what a workflow reads it by, and what sharing it or listing its versions names it by.
+    expect(result.text).toContain("- Onset-risk [sklearn, joblib] (rid 1, owner: alice@example.com)");
+    expect(result.text).toContain(`newest version: vno 2 "${NEWEST}"`);
     expect(result.text).toContain(
-      "- Readmission-risk (id 2, owner: alice@example.com)\n  Who comes back to hospital\n  no version yet\n  link: /models/2"
+      "- Readmission-risk (rid 2, owner: alice@example.com)\n  Who comes back to hospital\n  no version yet\n  link: /models/2"
     );
     // Each with its link too, which is how an answer recommends it: the chat draws a card where one stands alone.
-    expect(result.text).toContain(`/Onset-risk/${versionName}\n  link: /models/1`);
+    expect(result.text).toContain(`vno 2 "${NEWEST}"\n  link: /models/1`);
+    // A version is named by its vno, and never by a path.
+    expect(result.text).not.toContain("/model/alice@example.com");
     // Listing opens none of them.
     expect(opened).toEqual([]);
     expect(result.resources).toEqual([
-      expect.objectContaining({ kind: "model", id: 1, name: "Onset-risk", version: versionName }),
+      expect.objectContaining({ kind: "model", id: 1, name: "Onset-risk", version: NEWEST, vno: 2 }),
       expect.objectContaining({ kind: "model", id: 2, name: "Readmission-risk" }),
     ]);
+    expect(result.resources).not.toContainEqual(expect.objectContaining({ path: expect.anything() }));
   });
 
   test("keeps those a query's words are in, and says how many there are in all", async () => {
@@ -203,15 +224,16 @@ describe("list_resources", () => {
 });
 
 describe("describe_resource", () => {
-  test("gives a model's versions, the files of its newest version, and what its README and contract say", async () => {
-    const { versionName } = fileService();
+  test("gives a model's versions by their vno, the files of its newest version, and what its README and contract say", async () => {
+    fileService();
 
     const result = (await run(TOOL_NAME_DESCRIBE_RESOURCE, { kind: "model", name: "onset-risk" })) as RichToolResult;
 
-    expect(result.text).toContain(`Versions, newest first: "${versionName}"`);
-    expect(result.text).toContain("- model.joblib (3.4 KB)");
+    expect(result.text).toContain(`Versions, newest first: vno 2 "${NEWEST}", vno 1 "${FIRST}"`);
+    expect(result.text).toContain(`Files of vno 2 "${NEWEST}":\n- model.joblib (3.4 KB)`);
     expect(result.text).toContain("README.md:\n# Onset risk\nFor adult women.");
     expect(result.text).toContain('contract.json:\n{"inputs":[{"attributeName":"Glucose"}]}');
+    expect(result.text).not.toContain("/model/alice@example.com");
     expect(result.resources).toEqual([expect.objectContaining({ name: "Onset-risk" })]);
     // The model was opened: whoever keeps what a chat read is told which, by its id.
     expect(opened).toEqual([1]);
@@ -241,51 +263,58 @@ describe("describe_resource", () => {
 });
 
 describe("read_file", () => {
-  test("reads the start of a file by its path, by a link the File Service gives to that path", async () => {
-    const { asked, versionName } = fileService();
-    const file = `/model/alice@example.com/Onset-risk/${versionName}/README.md`;
+  test("reads the start of a file by the model's rid, the version's vno and the file's name, by a link the File Service gives", async () => {
+    const { asked, pathOf } = fileService();
 
-    const result = await run(TOOL_NAME_READ_FILE, { path: file });
+    const result = await run(TOOL_NAME_READ_FILE, { kind: "model", rid: 1, vno: 2, file: "README.md" });
 
     expect(result).toBe("README.md (29 bytes):\n# Onset risk\nFor adult women.");
+    // The File Service is asked for the file by the path it names it by, made from the version the vno names.
+    const file = pathOf(NEWEST, "README.md");
     expect(asked.slice(-2)).toEqual([`/api/model/presign-download ${file}`, `/api/model/download ${file}`]);
     // The model the file is of was opened.
     expect(opened).toEqual([1]);
   });
 
-  test("reads a file by the name its model has, whatever case the path gives the name in", async () => {
-    const { asked, versionName } = fileService();
+  test("reads a file of a version that is not the newest, by that version's vno", async () => {
+    const { asked, pathOf } = fileService();
 
-    const result = await run(TOOL_NAME_READ_FILE, {
-      path: `/model/alice@example.com/onset-RISK/${versionName}/README.md`,
-    });
+    const result = await run(TOOL_NAME_READ_FILE, { kind: "model", rid: 1, vno: 1, file: "README.md" });
 
-    expect(result).toBe("README.md (29 bytes):\n# Onset risk\nFor adult women.");
-    expect(asked.at(-2)).toBe(
-      `/api/model/presign-download /model/alice@example.com/Onset-risk/${versionName}/README.md`
-    );
+    expect(result).toBe("README.md (23 bytes):\n# Onset risk\nFirst fit.");
+    expect(asked.at(-2)).toBe(`/api/model/presign-download ${pathOf(FIRST, "README.md")}`);
   });
 
   test("says only that a file is not text", async () => {
-    const { versionName } = fileService();
+    fileService();
 
-    expect(
-      await run(TOOL_NAME_READ_FILE, { path: `/model/alice@example.com/Onset-risk/${versionName}/model.joblib` })
-    ).toBe("model.joblib (3 bytes) is not text.");
+    expect(await run(TOOL_NAME_READ_FILE, { kind: "model", rid: 1, vno: 2, file: "model.joblib" })).toBe(
+      "model.joblib (3 bytes) is not text."
+    );
   });
 
-  test("refuses what is not a file's path, and a version the model does not have, naming those it has", async () => {
-    const { versionName } = fileService();
+  test("refuses a version the model does not have, naming those it has, and a file its version does not have", async () => {
+    fileService();
 
-    expect(await run(TOOL_NAME_READ_FILE, { path: "README.md" })).toStartWith(
-      '[ERROR] "README.md" is not a file\'s path'
+    expect(await run(TOOL_NAME_READ_FILE, { kind: "model", rid: 1, vno: 9, file: "README.md" })).toBe(
+      `[ERROR] Onset-risk has no version 9. Its versions are: vno 2 "${NEWEST}", vno 1 "${FIRST}".`
     );
-    expect(await run(TOOL_NAME_READ_FILE, { path: `/model/alice@example.com/Onset-risk/${versionName}` })).toStartWith(
-      "[ERROR]"
+    expect(await run(TOOL_NAME_READ_FILE, { kind: "model", rid: 2, vno: 1, file: "README.md" })).toBe(
+      "[ERROR] Readmission-risk has no version 1. Its versions are: none."
     );
-    expect(await run(TOOL_NAME_READ_FILE, { path: "/model/alice@example.com/Onset-risk/v9/README.md" })).toBe(
-      `[ERROR] Onset-risk has no version named "v9". Its versions are: "${versionName}".`
+    // The file is named as the agent named it, and the path the File Service was asked by is not given.
+    expect(await run(TOOL_NAME_READ_FILE, { kind: "model", rid: 1, vno: 1, file: "contract.json" })).toBe(
+      `[ERROR] Reading contract.json of Onset-risk "${FIRST}" failed (404): File not found`
     );
+  });
+
+  test("refuses a model the user may not read, and opens nothing", async () => {
+    fileService();
+
+    expect(await run(TOOL_NAME_READ_FILE, { kind: "model", rid: 3, vno: 1, file: "README.md" })).toBe(
+      "[ERROR] /model/3 failed (403): You do not have access to this model."
+    );
+    expect(opened).toEqual([]);
   });
 });
 
@@ -311,7 +340,7 @@ describe("keep_as_dataset", () => {
         ]);
       }
       if (path === "/api/dataset/9/version/list") {
-        return json([{ dvid: 1, name: version, creationTime: 1 }]);
+        return json([{ dvid: 1, vno: 1, name: version, creationTime: 1 }]);
       }
       if (path.startsWith("/api/dataset/update/")) {
         changes.push({ path, body: JSON.parse(init.body as string) });
@@ -319,80 +348,34 @@ describe("keep_as_dataset", () => {
         return new Response(null, { status: 200 });
       }
       return new Response("no such route", { status: 404 });
-    }) as any);
+    }) as unknown as typeof fetch);
     return changes;
   }
 
-  /** A workflow whose first scan reads the attached file, and whose second reads another dataset. */
-  function readingIt() {
-    const state = new WorkflowState();
-    const scanOf = (id: string, fileName: string) => ({
-      operatorID: id,
-      operatorType: "CSVFileScan",
-      operatorVersion: "1",
-      operatorProperties: { fileName },
-      inputPorts: [],
-      outputPorts: [{ portID: "output-0" }],
-      showAdvanced: false,
-    });
-    state.addOperator(scanOf("op1", `/dataset/alice@example.com/${attached}/${version}/screening_cohort.csv`));
-    state.addOperator(scanOf("op2", "/dataset/alice@example.com/Other/v1/other.csv"));
-    return state;
-  }
-
-  test("gives the dataset the name and the description, and has the workflow read it by its new name", async () => {
+  test("gives the dataset the name and the description, and says the rid and the vno a workflow reads it by", async () => {
     const changes = attachedFile();
-    const workflowState = readingIt();
-    const keep = createResourceTools({ token: () => "tok-123", workflowState })[TOOL_NAME_KEEP_DATASET] as unknown as {
-      execute: (input: unknown, options: unknown) => Promise<RichToolResult | string>;
-    };
 
-    const result = (await keep.execute(
-      { name: attached, newName: "Screening-cohort", description: "154 women screened at a clinic" },
-      {}
-    )) as RichToolResult;
+    const result = (await run(TOOL_NAME_KEEP_DATASET, {
+      name: attached,
+      newName: "Screening-cohort",
+      description: "154 women screened at a clinic",
+    })) as RichToolResult;
 
     expect(changes).toEqual([
       { path: "/api/dataset/update/name", body: { did: 9, name: "Screening-cohort" } },
       { path: "/api/dataset/update/description", body: { did: 9, description: "154 women screened at a clinic" } },
     ]);
-    const kept = `/dataset/alice@example.com/Screening-cohort/${version}`;
-    expect(result.text).toBe(
-      `Kept as the dataset Screening-cohort, newest version: ${kept}. 1 operator reads it by its new name.`
-    );
+    // A workflow reads the dataset by its rid and its version's vno, which the new name leaves as they are.
+    expect(result.text).toBe(`Kept as the dataset Screening-cohort (rid 9), newest version: vno 1 "${version}".`);
     expect(result.resources).toEqual([
-      expect.objectContaining({ name: "Screening-cohort", description: "154 women screened at a clinic", path: kept }),
+      expect.objectContaining({
+        id: 9,
+        name: "Screening-cohort",
+        description: "154 women screened at a clinic",
+        version,
+        vno: 1,
+      }),
     ]);
-    expect(workflowState.getOperator("op1")?.operatorProperties.fileName).toBe(`${kept}/screening_cohort.csv`);
-    expect(workflowState.getOperator("op2")?.operatorProperties.fileName).toBe(
-      "/dataset/alice@example.com/Other/v1/other.csv"
-    );
-  });
-
-  test("makes the workflow's change where the workflow is kept, and says so when it is refused there", async () => {
-    attachedFile();
-    const keepWith = (commitChange: () => Promise<void>) =>
-      (
-        createResourceTools({ token: () => "tok-123", workflowState: readingIt(), commitChange })[
-          TOOL_NAME_KEEP_DATASET
-        ] as unknown as { execute: (input: unknown, options: unknown) => Promise<RichToolResult> }
-      ).execute({ name: attached, newName: "Screening-cohort", description: "x" }, {});
-    let committed = 0;
-
-    const made = await keepWith(async () => void committed++);
-    const refused = await keepWith(async () => {
-      throw new Error("This user may only look at the workflow.");
-    });
-
-    expect(committed).toBe(1);
-    expect(made.text).toEndWith("1 operator reads it by its new name.");
-    // The dataset has its new name whatever becomes of the workflow, and the result says what did not follow.
-    expect(refused.text).toBe(
-      `Kept as the dataset Screening-cohort, newest version: /dataset/alice@example.com/Screening-cohort/${version}. ` +
-        "The workflow was not changed: This user may only look at the workflow. 1 operator of it still reads the " +
-        "dataset by its old name."
-    );
-    expect(refused.resources).toHaveLength(1);
   });
 
   test("refuses a name a dataset cannot have, and changes nothing", async () => {

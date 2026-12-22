@@ -18,31 +18,12 @@
  */
 
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
-import { compileWorkflowAsync } from "./compile-api";
-import type { WorkflowContent as SentWorkflow } from "./v1/gen";
+import { CompileRefused, compileWorkflowAsync } from "./compile-api";
+import { WorkflowFatalErrorType, type WorkflowFatalError } from "../types/execution";
+import { operation, workflowOf } from "../testing/workflow.fixture";
 
-const workflow: SentWorkflow = {
-  versions: [],
-  externalResources: [],
-  results: [
-    { id: "opX:output-0", operation: "opX", port: "output-0", kept: false, position: { x: 0, y: 0 } },
-    { id: "opX:output-1", operation: "opX", port: "output-1", kept: false, position: { x: 0, y: 0 } },
-  ],
-  operations: [
-    {
-      id: "opX",
-      operatorType: "Split",
-      operatorVersion: "1",
-      settings: {},
-      inputPorts: [],
-      outputPorts: [{ portID: "output-0" }, { portID: "output-1" }],
-      position: { x: 0, y: 0 },
-    },
-  ],
-  reads: [],
-  notes: [],
-  settings: { dataTransferBatchSize: 400 },
-};
+/** An operation that makes two results, opX:output-0 and opX:output-1, and reads nothing. */
+const workflow = workflowOf({ operations: [operation("opX", "TestSplit", { inputs: 0 })] });
 const columns = [{ attributeName: "a", attributeType: "string" as const }];
 const answered = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
 
@@ -51,15 +32,16 @@ describe("compileWorkflowAsync", () => {
     mock.restore();
   });
 
-  test("POSTs the workflow to the compile endpoint, and reads the columns of each result onto its port", async () => {
+  test("POSTs the workflow to the compile endpoint, and gives the columns of each result by the result's id", async () => {
     const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(
       answered({ resultSchemas: { "opX:output-1": columns, "opX:output-0": null }, operatorErrors: {} })
     );
 
     const result = await compileWorkflowAsync(workflow);
 
+    // A result whose columns are not known is null.
     expect(result).toEqual({
-      operatorOutputSchemas: { opX: { "0_false": undefined, "1_false": columns } },
+      resultSchemas: { "opX:output-1": columns, "opX:output-0": null },
       operatorErrors: {},
     });
     expect(fetchSpy).toHaveBeenCalledTimes(1);
@@ -99,9 +81,46 @@ describe("compileWorkflowAsync", () => {
 
     expect(await compileWorkflowAsync(workflow)).toBeNull();
     expect(await compileWorkflowAsync(workflow, "user-jwt")).toEqual({
-      operatorOutputSchemas: { opX: { "0_false": columns } },
+      resultSchemas: { "opX:output-0": columns },
       operatorErrors: {},
     });
+  });
+
+  test("gives the errors of the operations that have one, and nothing where the answer leaves a part out", async () => {
+    const error: WorkflowFatalError = {
+      type: { name: WorkflowFatalErrorType.COMPILATION_ERROR },
+      timestamp: { seconds: 0, nanos: 0 },
+      message: "No column age",
+      details: "",
+      operatorId: "opX",
+      workerId: "",
+    };
+    spyOn(globalThis, "fetch").mockResolvedValue(answered({ operatorErrors: { opX: error } }));
+
+    expect(await compileWorkflowAsync(workflow)).toEqual({ resultSchemas: {}, operatorErrors: { opX: error } });
+  });
+
+  test("refuses a workflow the service refused, with what it said, as one that holds a path in a setting", async () => {
+    const said =
+      "Operation opX holds a value for its setting fileName: a version is read into setting:fileName instead.";
+    spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ code: 400, message: said }), { status: 400 })
+    );
+
+    const refusal = await compileWorkflowAsync(workflow).catch(failure => failure);
+
+    expect(refusal).toBeInstanceOf(CompileRefused);
+    expect((refusal as CompileRefused).message).toBe(said);
+  });
+
+  test("refuses with the service's words where they are not its {code, message}, and says so where it said nothing", async () => {
+    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response("The workflow reads a cycle.", { status: 400 })
+    );
+    await expect(compileWorkflowAsync(workflow)).rejects.toThrow("The workflow reads a cycle.");
+
+    fetchSpy.mockResolvedValueOnce(new Response("", { status: 400 }));
+    await expect(compileWorkflowAsync(workflow)).rejects.toThrow("The workflow was refused.");
   });
 
   test("returns null on a non-ok response", async () => {

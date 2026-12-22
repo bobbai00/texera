@@ -319,16 +319,22 @@ describe("executeAndFormat - what is executed", () => {
   });
 
   test("leaves out a disabled operation, and what the result comes from only through it", async () => {
-    // scan → off → after, with off disabled: the result of after does not come from the scan in an execution.
+    // scan → off → after, with off disabled, and more → after: in an execution, after reads only what more makes, and
+    // its result does not come from the scan.
     const content = workflowOf({
-      operations: [operation("scan", "TestScan"), operation("off", "TestOp", { disabled: true }), operation("after")],
-      reads: [read("scan:output-0", "off"), read("off:output-0", "after")],
+      operations: [
+        operation("scan", "TestScan"),
+        operation("off", "TestOp", { disabled: true }),
+        operation("more", "TestScan"),
+        operation("after"),
+      ],
+      reads: [read("scan:output-0", "off"), read("off:output-0", "after"), read("more:output-0", "after")],
     });
     unitAnswers(unitAnswer({}));
 
     await executeUpTo(stateOf(content), "after:output-0");
 
-    expect(waitBody().targetOperatorIds).toEqual(["after"]);
+    expect(waitBody().targetOperatorIds).toEqual(["more", "after"]);
   });
 });
 
@@ -372,6 +378,20 @@ describe("executeAndFormat - what stops an execution before it is created", () =
 
     expect(await refusedUpTo(content, "keep:output-0")).toBe(
       "[ERROR] Operation keep (Keep 2024):\n  - input-0: reads no result. Read the result it is to take into it."
+    );
+  });
+
+  test("a data port that reads only what disabled operations make, which an execution leaves out", async () => {
+    // scan → off → after, with off disabled: after would read nothing in an execution.
+    const content = workflowOf({
+      operations: [operation("scan", "TestScan"), operation("off", "TestOp", { disabled: true }), operation("after")],
+      reads: [read("scan:output-0", "off"), read("off:output-0", "after")],
+    });
+
+    expect(await refusedUpTo(content, "after:output-0")).toBe(
+      "[ERROR] Operation after:\n" +
+        "  - input-0: reads only results of disabled operations, which an execution leaves out: off. Read another " +
+        "result into it, or ask the person to enable it."
     );
   });
 

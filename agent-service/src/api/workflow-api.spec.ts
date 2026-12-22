@@ -18,15 +18,13 @@
  */
 
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
-import { createWorkflow, persistWorkflow, retrieveWorkflow, type Workflow } from "./workflow-api";
-import type { WorkflowContent } from "../types/workflow";
+import { createWorkflow, emptyWorkflow, persistWorkflow, retrieveWorkflow, type Workflow } from "./workflow-api";
+import { pipeline } from "../testing/workflow.fixture";
 
 const TOKEN = "tok-123";
 
-const content = {
-  operators: [{ operatorID: "opX", operatorType: "CSVFileScan" }],
-  links: [],
-} as unknown as WorkflowContent;
+/** A workflow of three operations, each reading the one before: op1 → op2 → op3. */
+const content = pipeline();
 
 /** The backend stores `content` as a JSON string, so responses echo it back in that form. */
 function storedWorkflow(overrides: Partial<Workflow> = {}): Record<string, unknown> {
@@ -136,6 +134,21 @@ describe("retrieveWorkflow", () => {
     const loaded = await retrieveWorkflow(TOKEN, 5);
 
     expect(loaded.content).toEqual(content);
+  });
+
+  test("reads a workflow saved empty as the empty workflow, and fills in the parts a saved one leaves out", async () => {
+    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ wid: 5, name: "flow", content: "" }))
+    );
+    expect((await retrieveWorkflow(TOKEN, 5)).content).toEqual(emptyWorkflow());
+
+    // A hand-made workflow with its operations and results only, and a batch size of its own.
+    const { operations, results } = content;
+    const handMade = { operations, results, settings: { dataTransferBatchSize: 100 } };
+    fetchSpy.mockResolvedValue(
+      new Response(JSON.stringify({ wid: 5, name: "flow", content: JSON.stringify(handMade) }))
+    );
+    expect((await retrieveWorkflow(TOKEN, 5)).content).toEqual({ ...emptyWorkflow(), ...handMade });
   });
 
   test("reports the status and the server's message when the workflow is missing", async () => {

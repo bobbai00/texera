@@ -22,6 +22,7 @@ import { env } from "../config/env";
 import {
   createComputingUnit,
   engineMemoryOf,
+  getResource,
   listComputingUnits,
   listFiles,
   listResources,
@@ -42,7 +43,7 @@ function backend(routes: Record<string, (init: RequestInit) => Response>) {
     asked.push({ path: pathname, init });
     const route = routes[pathname];
     return route ? route(init) : new Response("no such route", { status: 404 });
-  }) as any);
+  }) as unknown as typeof fetch);
   return asked;
 }
 
@@ -51,7 +52,7 @@ afterEach(() => {
 });
 
 describe("listResources", () => {
-  test("lists the user's models through the gateway, each with its newest version and that version's path", async () => {
+  test("lists the user's models through the gateway, each with its newest version by its vno and its name", async () => {
     const asked = backend({
       "/api/model/list": () =>
         json([
@@ -72,8 +73,8 @@ describe("listResources", () => {
         ]),
       "/api/model/26/version/list": () =>
         json([
-          { mvid: 1, name: "v1 - first", creationTime: 10 },
-          { mvid: 2, name: "v2 - refit, on more", creationTime: 20 },
+          { mvid: 1, vno: 1, name: "v1 - first", creationTime: 10 },
+          { mvid: 2, vno: 2, name: "v2 - refit, on more", creationTime: 20 },
         ]),
       "/api/model/27/version/list": () => json([]),
     });
@@ -88,7 +89,7 @@ describe("listResources", () => {
         framework: "sklearn",
         format: "joblib",
         version: "v2 - refit, on more",
-        path: "/model/alice@example.com/Onset-risk/v2 - refit, on more",
+        vno: 2,
       },
       { kind: "model", id: 27, name: "Empty", ownerEmail: "bob@example.com" },
     ]);
@@ -106,19 +107,48 @@ describe("listResources", () => {
   });
 });
 
+describe("getResource", () => {
+  test("gives one dataset by its rid, as the user may read it, with its newest version", async () => {
+    const asked = backend({
+      "/api/dataset/5": () =>
+        json({ dataset: { did: 5, name: "Penguins", description: "Three islands" }, ownerEmail: "alice@example.com" }),
+      "/api/dataset/5/version/list": () => json([{ dvid: 8, vno: 1, name: "v1", creationTime: 1 }]),
+    });
+
+    expect(await getResource(TOKEN, "dataset", 5)).toEqual({
+      kind: "dataset",
+      id: 5,
+      name: "Penguins",
+      ownerEmail: "alice@example.com",
+      description: "Three islands",
+      version: "v1",
+      vno: 1,
+    });
+    expect(asked[0].init.headers).toMatchObject({ Authorization: `Bearer ${TOKEN}` });
+  });
+
+  test("fails with the service's answer for one the user may not read", async () => {
+    backend({ "/api/model/9": () => new Response("You do not have access to this model.", { status: 403 }) });
+
+    await expect(getResource(TOKEN, "model", 9)).rejects.toThrow(
+      "/model/9 failed (403): You do not have access to this model."
+    );
+  });
+});
+
 describe("listVersions", () => {
-  test("gives a dataset's versions newest first, each with the name a path reads its files by", async () => {
+  test("gives a dataset's versions newest first, each with its vno, which a workflow reads it by, and its name", async () => {
     backend({
       "/api/dataset/5/version/list": () =>
         json([
-          { dvid: 1, name: "v1", creationTime: 1 },
-          { dvid: 2, name: "v2", creationTime: 2 },
+          { dvid: 1, vno: 1, name: "v1", creationTime: 1 },
+          { dvid: 2, vno: 2, name: "v2", creationTime: 2 },
         ]),
     });
 
     expect(await listVersions(TOKEN, "dataset", 5)).toEqual([
-      { id: 2, name: "v2", createdAt: 2 },
-      { id: 1, name: "v1", createdAt: 1 },
+      { id: 2, vno: 2, name: "v2", createdAt: 2 },
+      { id: 1, vno: 1, name: "v1", createdAt: 1 },
     ]);
   });
 });
@@ -152,6 +182,9 @@ describe("listFiles", () => {
 
 describe("readFileStart", () => {
   const gateway = new URL(env.TEXERA_GATEWAY_ENDPOINT).origin;
+  const penguins = { kind: "dataset" as const, name: "Penguins", ownerEmail: "alice@example.com" };
+  const onsetRisk = { kind: "model" as const, name: "Onset-risk", ownerEmail: "alice@example.com" };
+  /** The path the File Service names the file by: its owner's email, the dataset's name, the version's and the file's. */
   const biscoe = "/dataset/alice@example.com/Penguins/v2 - by island/by island/biscoe.csv";
 
   /**
@@ -166,7 +199,7 @@ describe("readFileStart", () => {
       if (requested.pathname.endsWith("/presign-download")) return json({ presignedUrl: link });
       if (requested.pathname.endsWith("/download")) return download(init);
       return new Response("no such route", { status: 404 });
-    }) as any);
+    }) as unknown as typeof fetch);
     return asked;
   }
 
@@ -175,11 +208,12 @@ describe("readFileStart", () => {
       () => new Response("a,b\n1,2\n", { status: 206, headers: { "content-range": "bytes 0-7/8000" } })
     );
 
-    const start = await readFileStart(TOKEN, "dataset", biscoe, 8);
+    const start = await readFileStart(TOKEN, penguins, "v2 - by island", "by island/biscoe.csv", 8);
 
     expect(start).toEqual({ text: "a,b\n1,2\n", size: 8000, truncated: true, binary: false });
     expect(asked).toHaveLength(2);
-    // The link is asked for through the gateway, with the user's token and the file's path as a workflow names it.
+    // The link is asked for through the gateway, with the user's token and the path the File Service gives the file
+    // by, made of the dataset's owner and name, the version's name and the file's path in the version.
     const [link, download] = asked;
     expect(link.url.origin + link.url.pathname).toBe(`${gateway}/api/dataset/presign-download`);
     expect(link.init.headers).toEqual({ Authorization: `Bearer ${TOKEN}` });
@@ -192,12 +226,12 @@ describe("readFileStart", () => {
   });
 
   test("names a file whose name has a plus or a percent sign as it is, which one encoding would not", async () => {
-    const odd = "/dataset/alice@example.com/Penguins/v1/100% a+b.csv";
     const asked = fileService(() => new Response("a\n", { status: 206, headers: { "content-range": "bytes 0-1/2" } }));
 
-    await readFileStart(TOKEN, "dataset", odd, 100);
+    await readFileStart(TOKEN, penguins, "v1", "100% a+b.csv", 100);
 
     // What the service reads after decoding twice: the request's parameter, and then the path in it.
+    const odd = "/dataset/alice@example.com/Penguins/v1/100% a+b.csv";
     const once = asked[0].url.searchParams.get("filePath")!;
     expect(once).not.toBe(odd);
     expect(decodeURIComponent(once)).toBe(odd);
@@ -209,16 +243,19 @@ describe("readFileStart", () => {
       "/api/model/download?token=m0d3l"
     );
 
-    await readFileStart(TOKEN, "model", "/model/alice@example.com/Onset-risk/v1/README.md", 4000);
+    await readFileStart(TOKEN, onsetRisk, "v1", "README.md", 4000);
 
     expect(asked.map(each => each.url.pathname)).toEqual(["/api/model/presign-download", "/api/model/download"]);
+    expect(decodeURIComponent(asked[0].url.searchParams.get("filePath")!)).toBe(
+      "/model/alice@example.com/Onset-risk/v1/README.md"
+    );
   });
 
   test("gives a file shorter than the range whole", async () => {
     // The part there is of the range asked for, as the File Service answers it.
     fileService(() => new Response("# Notes\n", { status: 206, headers: { "content-range": "bytes 0-7/8" } }));
 
-    expect(await readFileStart(TOKEN, "model", "/model/alice@example.com/Onset-risk/v1/README.md", 4000)).toEqual({
+    expect(await readFileStart(TOKEN, onsetRisk, "v1", "README.md", 4000)).toEqual({
       text: "# Notes\n",
       size: 8,
       truncated: false,
@@ -229,7 +266,7 @@ describe("readFileStart", () => {
   test("reads a file answered without a range as the whole of it", async () => {
     fileService(() => new Response("# Notes\n", { status: 200 }));
 
-    expect(await readFileStart(TOKEN, "model", "/model/alice@example.com/Onset-risk/v1/README.md", 4000)).toEqual({
+    expect(await readFileStart(TOKEN, onsetRisk, "v1", "README.md", 4000)).toEqual({
       text: "# Notes\n",
       size: 8,
       truncated: false,
@@ -246,7 +283,7 @@ describe("readFileStart", () => {
         })
     );
 
-    expect(await readFileStart(TOKEN, "dataset", "/dataset/alice@example.com/Penguins/v1/empty.csv", 100)).toEqual({
+    expect(await readFileStart(TOKEN, penguins, "v1", "empty.csv", 100)).toEqual({
       text: "",
       size: 0,
       truncated: false,
@@ -263,7 +300,7 @@ describe("readFileStart", () => {
         })
     );
 
-    expect(await readFileStart(TOKEN, "model", "/model/alice@example.com/Onset-risk/v1/model.joblib", 4)).toEqual({
+    expect(await readFileStart(TOKEN, onsetRisk, "v1", "model.joblib", 4)).toEqual({
       text: "",
       size: 3505,
       truncated: true,
@@ -272,17 +309,19 @@ describe("readFileStart", () => {
   });
 
   test("fails for a file the user is given no link to, as one of a dataset they may not read, and asks no further", async () => {
-    const secret = "/dataset/bob@example.com/Payroll/v1/secret.csv";
+    const payroll = { kind: "dataset" as const, name: "Payroll", ownerEmail: "bob@example.com" };
     const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(
       new Response('{"code":403,"message":"You do not have access to this dataset."}', { status: 403 })
     );
 
-    const failure = await readFileStart(TOKEN, "dataset", secret, 100).catch(error => error);
+    const failure = await readFileStart(TOKEN, payroll, "v1", "secret.csv", 100).catch(error => error);
 
     expect(failure).toBeInstanceOf(ServiceError);
     expect((failure as ServiceError).status).toBe(403);
+    // The file is named by the dataset, the version and the file, as whoever asked named it: the agent is told no
+    // path, which it could write into a workflow.
     expect((failure as ServiceError).message).toBe(
-      `Reading ${secret} failed (403): {"code":403,"message":"You do not have access to this dataset."}`
+      'Reading secret.csv of Payroll "v1" failed (403): {"code":403,"message":"You do not have access to this dataset."}'
     );
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
@@ -290,7 +329,15 @@ describe("readFileStart", () => {
   test("fails when the link no longer reads the file, as when its version was deleted meanwhile", async () => {
     fileService(() => new Response('{"code":404,"message":"The file is no longer there."}', { status: 404 }));
 
-    expect(readFileStart(TOKEN, "dataset", biscoe, 100)).rejects.toThrow(`Reading ${biscoe} failed (404)`);
+    const failure = await readFileStart(TOKEN, penguins, "v2 - by island", "by island/biscoe.csv", 100).catch(
+      error => error
+    );
+
+    expect((failure as ServiceError).message).toBe(
+      'Reading by island/biscoe.csv of Penguins "v2 - by island" failed (404): ' +
+        '{"code":404,"message":"The file is no longer there."}'
+    );
+    expect((failure as ServiceError).message).not.toContain(biscoe);
   });
 });
 

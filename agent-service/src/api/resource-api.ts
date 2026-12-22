@@ -207,6 +207,8 @@ export interface FileStart {
  * @param resource the dataset or the model, as listResources or getResource gives it
  * @param version the version's name
  * @param file the file's path in the version, such as "islands/biscoe.csv"
+ * @throws ServiceError naming the file by the resource, the version and the file, and never by the path the File
+ *   Service is asked with: what the agent is told holds no path for it to write into a workflow
  */
 export async function readFileStart(
   token: string,
@@ -217,6 +219,7 @@ export async function readFileStart(
 ): Promise<FileStart> {
   const { kind } = resource;
   const path = `${versionPath(kind, resource.ownerEmail, resource.name, version)}/${file}`;
+  const reading = `Reading ${file} of ${resource.name} "${version}"`;
   // The path is encoded twice: the service decodes it once more than a request's parameters are.
   const filePath = encodeURIComponent(encodeURIComponent(path));
   const linked = await fetch(
@@ -225,14 +228,14 @@ export async function readFileStart(
       headers: { Authorization: `Bearer ${token}` },
     }
   );
-  if (!linked.ok) throw new ServiceError(linked.status, `Reading ${path}`, await linked.text().catch(() => ""));
+  if (!linked.ok) throw new ServiceError(linked.status, reading, await linked.text().catch(() => ""));
   const { presignedUrl } = (await linked.json()) as { presignedUrl: string };
   const response = await fetch(new URL(presignedUrl, env.TEXERA_GATEWAY_ENDPOINT), {
     headers: { Range: `bytes=0-${maxBytes - 1}` },
   });
   // An empty file has no first byte for a range to name, which the service answers as a range it cannot satisfy.
   if (response.status === 416) return { text: "", size: 0, truncated: false, binary: false };
-  if (!response.ok) throw new ServiceError(response.status, `Reading ${path}`, await response.text().catch(() => ""));
+  if (!response.ok) throw new ServiceError(response.status, reading, await response.text().catch(() => ""));
   const bytes = new Uint8Array(await response.arrayBuffer());
   // "bytes 0-199/739" names the whole size; an answer without a range is the whole file.
   const whole = Number(/\/(\d+)$/.exec(response.headers.get("content-range") ?? "")?.[1]);
