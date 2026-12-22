@@ -20,13 +20,15 @@
 import { GitCompareArrowsIcon } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { typing, undoing } from "@/components/canvas/keys";
+import { editingNotice } from "@/components/canvas/presence";
 import { ErrorAlert } from "@/components/feedback/error-alert";
 import { FloatingArea } from "@/components/floating/floating-area";
 import { FloatingPanel } from "@/components/floating/floating-panel";
 import { useFloatingPanel } from "@/components/floating/use-floating-panel";
 import { PagePending } from "@/components/layout/page";
 import type { OperatorProgress, OperatorResults } from "@/lib/execution/client";
-import type { ExecutionUpTo, GraphOpening, Refusal } from "@/lib/resource-graph/canvas";
+import type { ExecutionUpTo, GraphOpening, Keeping, Refusal } from "@/lib/resource-graph/canvas";
+import type { ResultResource } from "@/lib/resource-graph/graph";
 import { codeLanguage } from "@/lib/workflow/code";
 import type { PortSchemas } from "@/lib/workflow/compilation";
 import { heldByOthers } from "@/lib/workflow/holds";
@@ -281,6 +283,22 @@ export function WorkflowEditor({
     onPasted: setRevealed,
     onRefused: refuse,
   });
+  // Whether a result is kept is changed from its card, though not that of an operation someone else holds. Others move
+  // their pointers all the time: the switches change only when who holds what does.
+  const holdersKey = JSON.stringify([...held].map(([operationId, { name }]) => [operationId, name]));
+  const holders = useMemo(() => new Map(JSON.parse(holdersKey) as [string, string][]), [holdersKey]);
+  const keeping = useCallback(
+    (result: ResultResource): Keeping => {
+      const holder = holders.get(result.operation);
+      return {
+        ...(holder !== undefined && { problem: editingNotice([{ name: holder }]) }),
+        keep: kept => {
+          if (holder === undefined) document.keep(result.id, kept);
+        },
+      };
+    },
+    [holders, document]
+  );
   const changes = useGraphChanges({
     document,
     content,
@@ -558,6 +576,7 @@ export function WorkflowEditor({
       // A card open only to read, as one of an operation someone else holds, removes nothing.
       ...(!cardToRead && { onRemove: (operationId: string) => changes.editing.onDelete([operationId]) }),
       onRemoveResource: (id: string) => document.remove([id]),
+      keeping,
     }),
   };
 

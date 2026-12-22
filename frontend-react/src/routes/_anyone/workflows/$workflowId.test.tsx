@@ -2098,7 +2098,8 @@ describe("the user's last execution, while no unit shows one", () => {
     results: { limit: { columns: penguins.columns, rows: penguins.rows.filter(row => row.mass > 3600) } },
   };
   /** The tiles on the canvas that open a kept result. */
-  const keptTiles = () => within(canvas()).queryAllByRole("button", { name: /^Result of/ });
+  // Every result of a workflow the user may change opens, to be kept: those whose rows were kept say so.
+  const keptTiles = () => within(canvas()).queryAllByRole("button", { name: /^Result of .*, kept:/ });
 
   it("is shown as it was recorded when the workflow is opened once its unit has let go of it", async () => {
     const { wid } = addPenguinWorkflow();
@@ -2558,7 +2559,8 @@ class ProcessTupleOperator(UDFOperatorV2):
 
 describe("what an execution kept, and the versions a workflow reads", () => {
   /** The tiles on the canvas that open what an execution kept. */
-  const keptTiles = () => within(canvas()).queryAllByRole("button", { name: /^Result of/ });
+  // Every result of a workflow the user may change opens, to be kept: those whose rows were kept say so.
+  const keptTiles = () => within(canvas()).queryAllByRole("button", { name: /^Result of .*, kept:/ });
 
   it("keeps showing the result an earlier execution kept while its operation is as it was, as an earlier one's", async () => {
     const { wid } = addPenguinWorkflow();

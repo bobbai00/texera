@@ -25,7 +25,7 @@ import type { CSSProperties } from "react";
 import type { CommentNodeType } from "@/components/canvas/comment-node";
 import { earlierWords, type OperatorProgress, type OperatorResults, resultOf } from "@/lib/execution/client";
 import type { GraphOpening } from "@/lib/resource-graph/canvas";
-import type { Operation, ResourceGraph, ResourceNode } from "@/lib/resource-graph/graph";
+import type { Operation, ResourceGraph, ResourceNode, ResultResource } from "@/lib/resource-graph/graph";
 import { joinedResult } from "@/lib/resource-graph/layout";
 import type { ResultStatus } from "@/lib/resource-graph/states";
 import type { Marks } from "@/lib/workflow/diff";
@@ -88,8 +88,12 @@ const markedLines = {
   removed: { stroke: "var(--destructive)", strokeDasharray: "4 4" },
 } as const;
 
-/** Whether a result shows what is kept of it: whichever output of its operation it is. */
-export const resultOpens = (status: ResultStatus | undefined) => status?.state === "kept";
+/**
+ * Whether a result's card opens: to show what is kept of it, whichever output of its operation it is; to show the
+ * versions of a result the workflow keeps; or, where whether it is kept can be changed (`keepable`), to keep it.
+ */
+export const resultOpens = (result: ResultResource, status: ResultStatus | undefined, keepable: boolean) =>
+  status?.state === "kept" || result.kept || keepable;
 
 /** Who else is at each node, by its id: whoever selected it, and whoever edits the operation. */
 export function presenceOf(collaborators: Collaborator[]): Record<string, Collaborator[]> {
@@ -108,13 +112,14 @@ export function stillThere(
   graph: ResourceGraph,
   statuses: Record<string, ResultStatus>,
   resultsOpen: boolean,
-  operationsOpen: boolean
+  operationsOpen: boolean,
+  keepable: boolean
 ): boolean {
   if (opened.kind === "operation") {
     return operationsOpen && graph.operations.some(operation => operation.id === opened.id);
   }
   const node = graph.resources.find(each => each.id === opened.id);
-  return resultsOpen && node?.kind === "result" && resultOpens(statuses[node.id]);
+  return resultsOpen && node?.kind === "result" && resultOpens(node, statuses[node.id], keepable);
 }
 
 /** Each operation that makes exactly one result and that result, both ways: the two move as one. */
@@ -171,7 +176,6 @@ export function nodesOf({ graph, places, statuses, results, schemas, marks, edit
         // Of several outputs, each says which it is: by the name its operation gives it, or by its place.
         ...(operation.makes.length > 1 && { port: resource.portName || `Output ${resource.port + 1}` }),
         ...(earlier && { earlier }),
-        opens: resultOpens(status),
         mark,
       },
     });

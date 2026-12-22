@@ -512,6 +512,45 @@ export const ResultOpens: Story = {
   },
 };
 
+/** What keeping a result from its card asks of the page, by the result's id. */
+const kept = fn();
+
+/**
+ * On a workflow the user may change, every result opens, to be kept: one made and not kept too, whose card holds only
+ * the switch. The switch of a result whose operation someone else is editing says so, and keeps nothing.
+ */
+export const KeptFromItsCard: Story = {
+  args: {
+    ...Chain.args,
+    keeping: result => ({
+      ...(result.operation === "limit" && { problem: "Grace is editing" }),
+      keep: value => {
+        if (result.operation !== "limit") kept(result.id, value);
+      },
+    }),
+  },
+  play: async ({ canvasElement }) => {
+    const flow = await drawnCanvas(canvasElement);
+    const tile = tileOf(flow, "Heavier ones");
+    await expect(tile.tagName).toBe("BUTTON");
+    await userEvent.click(tile);
+
+    const card = await within(canvasElement).findByRole("region", { name: "Result of Heavier ones" });
+    const keep = within(card).getByRole("checkbox", { name: "Keep" });
+    await expect(keep).not.toBeChecked();
+    await userEvent.click(keep);
+    await expect(kept).toHaveBeenCalledWith("filter:output-0", true);
+
+    await userEvent.click(tileOf(flow, "First five"));
+    const held = await within(canvasElement).findByRole("region", { name: "Result of First five" });
+    const heldKeep = within(held).getByRole("checkbox", { name: "Keep" });
+    await expect(heldKeep).toHaveAttribute("aria-disabled", "true");
+    await expect(heldKeep.parentElement).toHaveAttribute("title", "Grace is editing");
+    await userEvent.click(heldKeep);
+    await expect(kept).toHaveBeenCalledTimes(1);
+  },
+};
+
 /**
  * An operation opens how it makes what it makes: its operator, and its settings to read, in a card under its mark.
  * Opening another closes it.

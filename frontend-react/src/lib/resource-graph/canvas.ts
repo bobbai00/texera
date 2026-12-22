@@ -38,6 +38,14 @@ export interface ExecutionUpTo {
   start: () => void;
 }
 
+/** Keeping a result, from its card, on a workflow the user may change: why it cannot be changed now, or how. */
+export interface Keeping {
+  /** Why whether the result is kept cannot be changed now: someone else is editing its operation. */
+  problem?: string;
+  /** Keeps the result, so that each execution that computes it makes a version of it, or ceases to keep it. */
+  keep: (kept: boolean) => void;
+}
+
 /** Where the canvas's menu was opened: the place on the canvas, and whether it was on what is selected. */
 export interface CanvasTarget {
   at: Point;

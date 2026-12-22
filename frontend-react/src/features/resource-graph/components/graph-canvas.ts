@@ -19,7 +19,8 @@
 
 import { createContext, type ReactNode } from "react";
 import type { Size } from "@/components/floating/geometry";
-import type { ExecutionUpTo, GraphOpening } from "@/lib/resource-graph/canvas";
+import type { ExecutionUpTo, GraphOpening, Keeping } from "@/lib/resource-graph/canvas";
+import type { ResultResource } from "@/lib/resource-graph/graph";
 import type { Reader } from "@/lib/sign-in";
 import type { OperationNode } from "@/lib/workflow/model";
 import type { Collaborator } from "@/lib/workflow/room";
@@ -35,6 +36,8 @@ export interface NodeActions {
   onRemove?: (operationId: string) => void;
   /** Executing the workflow up to a result, by the operation that makes it and, for any but its first, its port. */
   executeUpTo?: (operationId: string, port?: string) => ExecutionUpTo;
+  /** Keeping a result from its card, or ceasing to. */
+  keeping?: (result: ResultResource) => Keeping;
 }
 
 /** What every node of a resource graph needs of the canvas, rather than of what it draws. */
@@ -47,8 +50,8 @@ export interface GraphCanvas extends NodeActions {
   /** Opens a card, or, without one, closes the one that is open. */
   onOpen: (opened: GraphOpening | undefined) => void;
   /**
-   * What the card of a kept result holds, by the operation that makes it and the index of its output: without it, a
-   * result does not open.
+   * What the card of a result holds, by the operation that makes it and the index of its output: without it, a result
+   * does not open.
    */
   result?: (operationId: string, port: number) => ReactNode;
   /** What the card of an operation holds under its name: its settings, to read or to change. */

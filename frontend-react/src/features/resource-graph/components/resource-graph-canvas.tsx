@@ -186,6 +186,7 @@ function Canvas({
   onAddFrom,
   onRemove,
   executeUpTo,
+  keeping,
   insets,
 }: ResourceGraphCanvasProps & { insets: Insets }) {
   const theme = useSyncExternalStore(subscribeToTheme, currentTheme);
@@ -219,8 +220,10 @@ function Canvas({
   const addFrom = useCallback((id: string) => page.current.onAddFrom?.(id), []);
   const remove = useCallback((operationId: string) => page.current.onRemove?.(operationId), []);
 
-  // A card closes once what it shows is gone: an operation someone removed, a result the execution shown did not keep.
-  const there = asked !== undefined && stillThere(asked, graph, statuses, result !== undefined, settings !== undefined);
+  // A card closes once what it shows is gone: an operation someone removed, or a result that opens no more.
+  const there =
+    asked !== undefined &&
+    stillThere(asked, graph, statuses, result !== undefined, settings !== undefined, keeping !== undefined);
   const opened = there ? asked : undefined;
   useEffect(() => {
     if (asked !== undefined && !there) open(undefined);
@@ -358,6 +361,7 @@ function Canvas({
       ...(adds && { onAddFrom: addFrom }),
       ...(removes && { onRemove: remove }),
       executeUpTo,
+      keeping,
       editable,
     }),
     [
@@ -374,6 +378,7 @@ function Canvas({
       removes,
       remove,
       executeUpTo,
+      keeping,
       editable,
     ]
   );

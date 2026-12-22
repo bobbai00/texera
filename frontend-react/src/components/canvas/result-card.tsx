@@ -78,6 +78,8 @@ export interface ResultCardProps {
   amount: string;
   /** Whether the result is rows or a visualization: the card is as large as the viewer left one of its kind. */
   kind: OperatorResult["kind"];
+  /** What its header holds before its close button, as a switch that keeps the result. */
+  actions?: ReactNode;
   onClose: () => void;
   /** What the result shows: its rows, or its visualization. */
   children: ReactNode;
@@ -92,7 +94,7 @@ export interface ResultCardProps {
  * dragged. It takes the keyboard when it opens, and Escape in it closes it. What is scrolled, dragged, pressed or
  * typed in it is its own, not the canvas's.
  */
-export function ResultCard({ title, amount, kind, onClose, children }: ResultCardProps) {
+export function ResultCard({ title, amount, kind, actions, onClose, children }: ResultCardProps) {
   const [size, setSize] = useStoredState(`texera.workflowCanvas.resultCard.${kind}`, kept =>
     resultCardSizeOf(kept, ownSizes[kind])
   );
@@ -164,6 +166,7 @@ export function ResultCard({ title, amount, kind, onClose, children }: ResultCar
           {title}
         </h3>
         <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{amount}</span>
+        {actions}
         <Button
           variant="ghost"
           size="icon-sm"

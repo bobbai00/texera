@@ -24,12 +24,14 @@
 import { Handle, type Node, type NodeProps, Position } from "@xyflow/react";
 import { cn } from "cn";
 import { PlayIcon, PlusIcon } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useContext, useRef } from "react";
+import { type KeyboardEvent, type ReactNode, useContext, useId, useRef } from "react";
 import { ResultCard } from "@/components/canvas/result-card";
 import { UnderNode } from "@/components/canvas/under-node";
 import { useResultVersionWords } from "@/components/canvas/use-result-version-words";
 import { useVersionWords } from "@/components/canvas/use-version-words";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import type { Keeping } from "@/lib/resource-graph/canvas";
 import type {
   ExternalResource,
   Operation,
@@ -39,6 +41,7 @@ import type {
 } from "@/lib/resource-graph/graph";
 import type { ResultStatus } from "@/lib/resource-graph/states";
 import type { Mark } from "@/lib/workflow/diff";
+import { resultOpens } from "../graph-elements";
 import { resultWords } from "../result-words";
 import { GraphCanvasContext } from "./graph-canvas";
 import { OperationCard } from "./operation-card";
@@ -210,33 +213,63 @@ export interface TileNodeData extends Record<string, unknown> {
   port?: string;
   /** What an earlier execution that kept it says of it, for a result kept by one. */
   earlier?: string;
-  /** Whether what is kept of it can be shown. */
-  opens: boolean;
   /** How a version shown changed it. */
   mark?: Mark;
 }
 
 export type TileNodeType = Node<TileNodeData, "tile">;
 
+/** What keeping a result does, as its switch says when the pointer rests on it. */
+const keepTitle = "Keep the result: each execution that computes it anew adds a version of it";
+
+/**
+ * The switch on a result's card that keeps the result, or ceases to: one that cannot be changed now stays where the
+ * keyboard goes, and says why to whoever comes to it.
+ */
+function KeepSwitch({ kept, keeping }: { kept: boolean; keeping: Keeping }) {
+  const id = useId();
+  const { problem } = keeping;
+  return (
+    <span
+      title={problem ?? keepTitle}
+      className="flex shrink-0 items-center gap-1.5 text-xs">
+      <Checkbox
+        id={id}
+        checked={kept}
+        aria-disabled={problem !== undefined}
+        className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+        onCheckedChange={checked => keeping.keep(checked === true)}
+      />
+      <label
+        htmlFor={id}
+        className="peer-aria-disabled:opacity-50">
+        Keep
+      </label>
+    </span>
+  );
+}
+
 /**
  * A result, whose line from the operation that makes it ends on its left edge and whose lines to what reads it leave
- * its right one. A kept result opens what is kept of it in a card under it (`ResultCard`), one result or operation at a
- * time; closing the card gives the keyboard back to the tile. On a page that changes the graph, an operation that reads
- * it is added from its right edge, and the workflow is executed up to it from its top.
+ * its right one. It opens a card under it (`ResultCard`), one result or operation at a time, that shows what is kept of
+ * it and the versions of a result the workflow keeps, and, where it can be changed, keeps it (`resultOpens`); closing
+ * the card gives the keyboard back to the tile. On a page that changes the graph, an operation that reads it is added
+ * from its right edge, and the workflow is executed up to it from its top.
  */
 export function TileNode({
   id,
-  data: { result, status, name, port, earlier, opens, mark },
+  data: { result, status, name, port, earlier, mark },
   selected,
   positionAbsoluteX,
   positionAbsoluteY,
   width = 0,
   height = 0,
 }: NodeProps<TileNodeType>) {
-  const { front, cardRoom, opened, onOpen, result: shows, executeUpTo } = useContext(GraphCanvasContext);
+  const { front, cardRoom, opened, onOpen, result: shows, executeUpTo, keeping } = useContext(GraphCanvasContext);
   const tile = useRef<HTMLButtonElement>(null);
   const upTo = executeUpTo?.(result.operation, result.portID);
-  const openable = opens && shows !== undefined;
+  const keeps = keeping?.(result);
+  const openable = shows !== undefined && resultOpens(result, status, keeps !== undefined);
   const open = openable && opened?.kind === "result" && opened.id === id;
 
   function close() {
@@ -296,6 +329,14 @@ export function TileNode({
             title={called}
             amount={resultWords(status).headline}
             kind={status.visualization ? "visualization" : "table"}
+            actions={
+              keeps && (
+                <KeepSwitch
+                  kept={result.kept}
+                  keeping={keeps}
+                />
+              )
+            }
             onClose={close}>
             {shows?.(result.operation, result.port)}
           </ResultCard>
