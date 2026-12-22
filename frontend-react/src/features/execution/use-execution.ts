@@ -64,7 +64,7 @@ export const underWayOnUnit = ({ state, followedAtDashboard }: ExecutionSnapshot
  * Why nothing can be executed now, whatever the workflow holds, if anything keeps it from being: the first of the
  * reasons, in one order, what the user must do coming before what passes by itself. There is no unit to execute on;
  * the deployment keeps each execution's results in a warehouse and the user has none, so the service would refuse
- * it; the connection to the unit is not open yet; or the unit is busy with an execution.
+ * it; the unit has not yet told the socket all it holds; or the unit is busy with an execution.
  */
 export function unitProblem({
   client,
@@ -73,7 +73,9 @@ export function unitProblem({
 }: Pick<Execution, "client" | "snapshot" | "warehouseMissing">): string | undefined {
   if (!client) return "Start a computing unit to execute.";
   if (warehouseMissing) return "This deployment keeps each execution's results in a warehouse: create one first.";
-  if (!snapshot.connected) return "Connecting to the computing unit…";
+  // Until the unit has told the socket all it holds, a start would be taken over by the execution it tells of then:
+  // one it held before would be shown in place of the one asked for, and the service's answer to the start ignored.
+  if (!snapshot.connected || !snapshot.settled) return "Connecting to the computing unit…";
   if (underWayOnUnit(snapshot)) return "An execution is under way.";
   return undefined;
 }

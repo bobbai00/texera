@@ -64,7 +64,7 @@ function renderControls(
     chooseWarehouse: () => {},
     warehouseMissing,
     client,
-    snapshot: { ...client.snapshot(), connected: true, ...snapshot },
+    snapshot: { ...client.snapshot(), connected: true, settled: true, ...snapshot },
   };
   const rendered = renderWithProviders(
     <ExecutionControls

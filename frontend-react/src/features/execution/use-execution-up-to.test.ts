@@ -81,7 +81,7 @@ function executionUpTo({ snapshot = {}, client: withClient, warehouseMissing = f
     chooseWarehouse: () => {},
     warehouseMissing,
     client: withClient === false ? undefined : client,
-    snapshot: { ...client.snapshot(), connected: true, ...snapshot },
+    snapshot: { ...client.snapshot(), connected: true, settled: true, ...snapshot },
   };
   const { result } = renderHook(() => useExecutionUpTo(execution, setup.content ?? content, setup.problems ?? {}));
   return { upTo: result.current, start };
@@ -101,6 +101,7 @@ describe("useExecutionUpTo", () => {
   it.each<[string, Setup, string]>([
     ["there is no unit to execute on", { client: false }, "Start a computing unit to execute."],
     ["the unit cannot be reached yet", { snapshot: { connected: false } }, "Connecting to the computing unit…"],
+    ["the unit has not yet told all it holds", { snapshot: { settled: false } }, "Connecting to the computing unit…"],
     ["an execution is under way on the unit", { snapshot: { state: "Running" } }, "An execution is under way."],
     [
       "the deployment requires a warehouse the user does not have",
