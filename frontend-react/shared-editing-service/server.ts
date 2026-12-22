@@ -106,6 +106,11 @@ export function createSharedEditingServer(
    * would, writes over whatever was saved another way since, as the agent saves.
    */
   const savedUpTo = new WeakMap<Document, string>();
+  /**
+   * Who last changed each room, in whose name it is saved: whoever else asks for the save, as leaving does, also one
+   * who only looks at the workflow, or the agent once it has read the room.
+   */
+  const lastWriter = new WeakMap<Document, Member>();
   // Letting go saves the room first; a room whose save fails is kept again (onStoreDocument).
   const letGo = async (room: string) => {
     const keeping = kept.get(room);
@@ -159,13 +164,20 @@ export function createSharedEditingServer(
       return Promise.resolve();
     },
 
+    onChange({ document, context }) {
+      // The room's own changes, its filling and what it takes back, are nobody's.
+      if (context.token) lastWriter.set(document, context);
+      return Promise.resolve();
+    },
+
     async onStoreDocument({ document, documentName, lastContext, instance }) {
+      const writer = lastWriter.get(document) ?? lastContext;
       const tell = (notice: SaveNotice) => document.broadcastStateless(JSON.stringify(notice));
       // What is saved is the room as it is now; whatever changes while the backend saves it is for the next save.
       const upTo = progressOf(document);
       if (savedUpTo.get(document) === upTo) return;
       try {
-        await backend.save(workflowOf(documentName), readContent(document), lastContext.token);
+        await backend.save(workflowOf(documentName), readContent(document), writer.token);
         savedUpTo.set(document, upTo);
         tell({ saved: true, upTo });
       } catch (error) {
@@ -173,7 +185,7 @@ export function createSharedEditingServer(
         // What could not be saved is kept, and saved again each time it has stayed its while, unless the backend
         // refused it for good: a deleted workflow, or one that the person who changed it may no longer change.
         if (roomStaysMs > 0 && !(error instanceof BackendError && error.final)) {
-          keep(instance, documentName, lastContext);
+          keep(instance, documentName, writer);
           if (document.connections.size === 0) letGoLater(document);
         }
         throw error;

@@ -30,7 +30,7 @@ import {
 import { WorkflowRoom } from "@/lib/workflow/room";
 import { admin, newcomer, reader, type TestUser } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
-import { askRoom, openRooms } from "@/testing/mock-api/shared-editing";
+import { askRoom, openRooms, startSharedEditing } from "@/testing/mock-api/shared-editing";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { signedInUserFor, signInAs } from "@/testing/sign-in";
 import { operation, piece, read, readFile, version, workflowContent } from "@/testing/workflow";
@@ -240,6 +240,24 @@ describe("the rooms' API, for someone outside the room", () => {
     });
     expect(savedContent(wid)).toEqual(saved);
     expect((await askRoom({ method: "GET", path: `/rooms/${wid}` })).status).toBe(401);
+  });
+
+  it("saves what an editor changed in their name, though someone who only looks reads the room before it is saved", async () => {
+    startSharedEditing({ saveDelayMs: 5000 });
+    const { wid } = addWorkflow(db, {
+      name: "Heavy penguins",
+      content: saved,
+      grants: [{ uid: reader.uid, privilege: "READ" }],
+    });
+    const ada = await open(admin, wid);
+    const scanName = (content: WorkflowContent) => content.operations.find(each => each.id === "scan")?.name;
+    ada.document.patchOperation("scan", { name: "Read the penguins" });
+
+    // The reader reads the room once it holds Ada's change, long before the room would save it.
+    await vi.waitFor(async () => expect(scanName(contentOf(await readRoom(reader, wid)))).toBe("Read the penguins"));
+
+    await vi.waitFor(() => expect(scanName(savedContent(wid))).toBe("Read the penguins"));
+    expect(ada.room.state().saveProblem).toBeUndefined();
   });
 
   it("turns away someone a public workflow is not shared with, as the room does", async () => {
