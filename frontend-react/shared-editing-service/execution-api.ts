@@ -31,8 +31,9 @@
 // user whose token the request carries, whoever handed it over.
 //
 // The work is this service's because it holds the workflow as it stands, saved or not: what is executed is what the
-// room holds, made into a plan as the app's own Run makes it. The Dashboard Service creates the execution, records
-// how it goes and says where it stands, and the result service reads what it kept: no computing unit is asked here.
+// room holds, sent as an execution from the canvas sends it, and the compiler makes its plan. The Dashboard Service
+// creates the execution, records how it goes and says where it stands, and the result service reads what it kept: no
+// computing unit is asked here.
 //
 // An execution takes as long as its workflow does, and a request does not. So a request waits a short while for the
 // execution to end, and answers with the execution as it stands by then. Nothing is told to whoever asked afterwards:
