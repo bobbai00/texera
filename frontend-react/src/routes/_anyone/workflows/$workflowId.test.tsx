@@ -2672,6 +2672,27 @@ describe("putting resources on a workflow, and adding operations that read them"
     expect(within(contents()).getByRole("button", { name: "Remove this version" })).toBeVisible();
   });
 
+  it("offers the files of the version it names by number, where another version has the same name", async () => {
+    const nhanes = addDataset(db, {
+      name: "NHANES",
+      versions: [
+        { name: "cleaned", files: { "exam.csv": "seqn,age\n1,40" } },
+        { name: "cleaned", files: { "labs.csv": "seqn,a1c\n1,6.1" } },
+      ],
+    });
+    const { wid } = addWorkflow(db, {
+      name: "Heavy penguins",
+      content: { ...emptyContent, versions: [version("nhanes", nhanes.did, 1)] },
+    });
+    const { user } = await openEditor(wid);
+
+    await user.click(await within(canvas()).findByRole("button", { name: "Add an operation that reads this version" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add an operation" });
+
+    expect(await within(dialog).findByRole("button", { name: "exam.csv" })).toHaveAttribute("aria-current", "true");
+    expect(within(dialog).queryByRole("button", { name: "labs.csv" })).not.toBeInTheDocument();
+  });
+
   it("adds an operation that reads a result, and executes the workflow up to what it reads", async () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);

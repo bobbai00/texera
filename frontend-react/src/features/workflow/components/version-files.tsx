@@ -42,15 +42,16 @@ export interface VersionFilesProps {
 }
 
 /**
- * The files of a version on a workflow, to choose the one that an operation reads. The catalog says which version the
- * ids name, and the version's files are found by its name among the resource's versions.
+ * The files of a version on a workflow, to choose the one that an operation reads. The catalog says which kind of
+ * resource the ids name, and the version is found by its number among the resource's versions, as a rename of either
+ * leaves its ids as they are.
  */
 export function VersionFiles({ version, chosen, onChoose }: VersionFilesProps) {
   const named = useQuery(versionNodeQuery(version, "user"));
   const kind = named.data?.kind ?? "dataset";
   const resource = { kind, id: version.rid };
   const versions = useQuery({ ...versionListQuery(resource), enabled: named.data !== undefined });
-  const versionId = versions.data?.find(each => each.name === named.data?.version)?.id;
+  const versionId = versions.data?.find(each => each.vno === version.vno)?.id;
   const files = useQuery({ ...fileTreeQuery(resource, versionId ?? 0), enabled: versionId !== undefined });
   // Every path in a version starts with the version's own folder, which a read leaves out: the compiler finds the
   // folder from the version's ids.
