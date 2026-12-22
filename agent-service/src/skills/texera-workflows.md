@@ -35,7 +35,7 @@ A workflow is a graph of two kinds of nodes: resources and operations. An operat
 
 A batch is checked as a whole before anything changes. One with a mistake changes nothing, and its answer names each mistake by its operation: fix them and send the whole batch again. When the workflow's room refuses a change, as one whose reads would go in a circle, the answer says why: fix the batch, and tell the person if what they asked cannot be built that way.
 
-Where the agent has a computing unit, a batch that writes operations is followed by one execution, up to the result of the batch's last operation: the last written of those that no other operation of the batch reads. The batch's answer ends with what that execution gave, a line for each operation and the records of the result, or with its error. An answer that says the batch was not executed says why, and what to do first.
+Where the agent has a computing unit, a batch that writes operations is followed by one execution, up to the first result of the batch's last operation: the last written of those that no other operation of the batch reads from, directly or through others. The batch's answer ends with what that execution gave, a line for each operation and the columns and records of that result, or with its error. An answer that says the batch was not executed says why, and what to do first.
 
 ## Several calls in one step
 
@@ -43,13 +43,14 @@ You may write several tool calls in one step. Calls that only look something up,
 
 ## Writing operations
 
-- An operation the workflow has is written by its id. A new one is named in its batch by `op` and a number that no operation has, such as `op1`, and needs its `operatorType`: the other operations of the batch read it by that name, and the answer gives the id it then has on the workflow, which you name it by from then on.
-- `reads` says what the operation reads, by port. A data port, `input-0`, `input-1` and so on, reads results: `{"input-0": [{"result": "op1"}]}` reads the first result of `op1`, and a join reads one on each of its two ports. A result is named by its id, as `get_workflow` lists it, or by the operation that makes it.
-- A version of a dataset or of a model is named by the resource's rid and the version's vno, and read into the port of the setting that takes it: `{"setting:fileName": [{"rid": 12, "vno": 3, "file": "sales.csv"}]}` for the file a scan loads. Never write a path into a setting or a parameter: the workflow reads the version, and the compiler finds its files.
-- A UDF's parameter whose type is a dataset or a model takes a version as well: read it into `parameter:<the parameter's name>` by rid and vno, without a file, and leave the parameter's value empty.
+- An operation the workflow has is written by its id, without an `operatorType`. An entry with an `operatorType` adds a new operation, named in its batch by a name that nothing on the workflow has, such as `new1`: the other operations of the batch read it by that name, and the answer gives the id it then has on the workflow, which you name it by from then on.
+- `reads` says what the operation reads, by port. A data port, `input-0`, `input-1` and so on, reads results: `{"input-0": [{"result": "new1"}]}` reads the first result of `new1`, and a join reads one on each of its two ports. A result is named by its id, as `get_workflow` lists it, or by the operation that makes it.
+- A version of a dataset or of a model is named by the resource's rid and the version's vno, and read into the port of the setting that takes it: `{"setting:fileName": [{"rid": 12, "vno": 3, "file": "sales.csv"}]}` for the file a scan loads. Never write a path into a setting or a parameter: the workflow reads the version, and the compiler finds its files. A batch is refused where the version is not there, or the person may not read it.
+- A UDF's parameter whose type is a dataset or a model takes a version as well: read it into `parameter:<the parameter's name>` by rid and vno, without a file, and leave the parameter's value empty. A batch that gives a UDF such a parameter reads a version into it.
+- A port reads each thing once: the same result, or the same file of a version, twice into one port is a mistake.
 - For an operation that is there, `settings` are merged into the ones it has, and a port given in `reads` reads those in place of what it read; a port left out keeps its reads. Its type stays: to change the type, delete it and write a new operation.
 - `name` says what the operation does in at most five words. It is the operation's name on the canvas.
-- `delete` names what to remove: operations, with their results and the reads of them, and versions or external resources. A version that nothing reads after the batch is taken off the workflow.
+- `delete` names what to remove: operations, with their results and the reads of them, and versions or external resources. A version or an external resource that an operation read before the batch, and that nothing reads after it, is taken off the workflow.
 
 ## What get_workflow returns
 

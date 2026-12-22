@@ -26,7 +26,7 @@ import type { ExecutionOutcome } from "./workflow-execution-tools";
 import { WorkflowState } from "../workflow-state";
 import { ChangeRefused } from "../../api/room-api";
 import type { Point, WorkflowContent } from "../../types/workflow";
-import { pipeline, testMetadata } from "../../testing/workflow.fixture";
+import { anyVersion, pipeline, testMetadata } from "../../testing/workflow.fixture";
 
 // What edit_workflow does with a batch once it is checked (workflow-edit-tools.ts): it asks the person, where they
 // approve what the agent changes; it puts what the batch adds on the canvas; it makes the change where the workflow
@@ -34,7 +34,7 @@ import { pipeline, testMetadata } from "../../testing/workflow.fixture";
 // description and its input say to the model. The batch itself is checked and made as workflow-edit-batch.spec.ts
 // and workflow-edit-reads.spec.ts say.
 const metadataStore = testMetadata();
-const context: ToolContext = { metadataStore };
+const context: ToolContext = { metadataStore, version: anyVersion };
 
 /** What the tool answers: a mistake's words, or the change's words with the operations it wrote. */
 type Answer = string | RichToolResult;
@@ -90,7 +90,7 @@ describe("edit_workflow: a batch the person is asked about first", () => {
   function asking(approves: boolean) {
     const asked: [string, string[]][] = [];
     const toolContext: ToolContext = {
-      metadataStore,
+      ...context,
       approve: async (question, details) => {
         asked.push([question, details]);
         return approves;
@@ -111,7 +111,7 @@ describe("edit_workflow: a batch the person is asked about first", () => {
 
     expect(textOf(answer)).toStartWith("Changed the workflow:");
     expect(asked).toEqual([["Make 2 changes to the workflow?", ["Add Keep 2024 (TestOp)", "Delete TestScan"]]]);
-    expect(state.getOperations().map(each => each.id)).toEqual(["op2", "op3", ...writtenBy(answer)]);
+    expect(state.getWorkflowContent().operations.map(each => each.id)).toEqual(["op2", "op3", ...writtenBy(answer)]);
   });
 
   test("asks to add operations when the batch only adds", async () => {
@@ -187,7 +187,7 @@ describe("edit_workflow: where the nodes are put", () => {
           { id: "op5", operatorType: "TestOp", reads: { "input-0": [{ result: "op4" }] } },
         ],
       },
-      { metadataStore, placeOnlyNew: true }
+      { ...context, placeOnlyNew: true }
     );
 
     const [four, five] = writtenBy(answer);
@@ -258,7 +258,7 @@ describe("edit_workflow: executing what a batch wrote", () => {
       if (outcome instanceof Error) throw outcome;
       return outcome;
     };
-    return { calls, context: { metadataStore, executeWritten } satisfies ToolContext };
+    return { calls, context: { ...context, executeWritten } satisfies ToolContext };
   }
 
   test("executes once for the whole batch, with the ids its operations have on the workflow and the call's stop signal", async () => {
@@ -308,7 +308,7 @@ describe("edit_workflow: executing what a batch wrote", () => {
       execution: { id: 32 },
     });
     expect(isErrorResult(answer)).toBe(false);
-    expect(state.getOperations().map(each => each.id)).toEqual(writtenBy(answer));
+    expect(state.getWorkflowContent().operations.map(each => each.id)).toEqual(writtenBy(answer));
   });
 
   test("an execution that is stopped is said after the change, which stands", async () => {
@@ -320,12 +320,12 @@ describe("edit_workflow: executing what a batch wrote", () => {
 
     expect(textOf(answer)).toBe(`${madeBy(answer)}\n\n[ERROR] Execution did not finish: The operation was aborted.`);
     expect(isErrorResult(answer)).toBe(false);
-    expect(state.getOperations()).toHaveLength(2);
+    expect(state.getWorkflowContent().operations).toHaveLength(2);
   });
 
   test("its description says that a batch is executed only where it is", () => {
     const { context: executing } = executingContext({ text: EXECUTED });
-    const note = "The workflow is then executed once, up to the result of the batch's last operation";
+    const note = "The workflow is then executed once, up to the first result of the batch's last operation";
 
     expect(createEditWorkflowTool(new WorkflowState(), executing).description).toContain(note);
     expect(createEditWorkflowTool(new WorkflowState(), context).description).not.toContain(note);
@@ -347,7 +347,7 @@ describe("edit_workflow: making a batch where the workflow is kept", () => {
     const before = state.getWorkflowContent();
     let version = 6;
     const committing: ToolContext = {
-      metadataStore,
+      ...context,
       commitChange: async operationIds => {
         did.push(`commit ${operationIds.join(",")}`);
         if (refusal === undefined) return { id: 12, version: ++version };
@@ -439,7 +439,7 @@ describe("edit_workflow: making a batch where the workflow is kept", () => {
     const state = new WorkflowState();
     const { did, context: committing } = committingContext(state);
 
-    await edit(state, { operations: [{ id: "first", operatorType: "TestOp" }] }, committing);
+    await edit(state, { operations: [{ id: "first", operatorType: "Pivot" }] }, committing);
     await edit(state, { operations: [{ id: "ghost", name: "x" }] }, committing);
     await edit(state, { delete: ["ghost"] }, committing);
 
@@ -447,7 +447,7 @@ describe("edit_workflow: making a batch where the workflow is kept", () => {
   });
 
   test("answers with its words and what it wrote where a change is saved as no version", async () => {
-    const unsaved: ToolContext = { metadataStore, commitChange: async () => undefined };
+    const unsaved: ToolContext = { ...context, commitChange: async () => undefined };
 
     const answer = await edit(new WorkflowState(), ONE, unsaved);
 
@@ -461,7 +461,7 @@ describe("edit_workflow: making a batch where the workflow is kept", () => {
 
 describe("the tool that changes a workflow", () => {
   const withCode: ToolContext = {
-    metadataStore,
+    ...context,
     externalResource: async () => {
       throw new Error("Not looked up here.");
     },

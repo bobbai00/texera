@@ -23,9 +23,11 @@
 //   setting:fileName              a setting that names a file of a version, as a scan's file: one version and the file
 //   setting:datasetVersionPath    a setting that names a whole version, as a file lister's: one version
 //   parameter:<name>              a UDF's parameter that takes a version of a dataset or of a model: one version
-//   code                          the code the operation does the work of: a file of an external resource, for each
+//   code                          the code the operation does the work of, which any operation may read: files of
+//                                 external resources, one read for each file
 // A setting or a parameter that a version is read into holds no value of its own: the compiler fills it from the read,
-// and refuses one that holds a path.
+// and refuses one that holds a path. A port reads each thing once: the same resource, with the same file and symbol,
+// is never read into it twice.
 
 import type { OperationNode } from "../../types/workflow";
 
@@ -45,10 +47,10 @@ export const parameterPort = (name: string) => `${parameterPrefix}${name}`;
 /** The setting that names the file of a version that a scan reads. */
 export const fileSetting = "fileName";
 /** The setting that names the version a file lister lists. */
-export const versionSetting = "datasetVersionPath";
+const versionSetting = "datasetVersionPath";
 
 /** The setting of a UDF that holds its parameters, each by its name (udf-parameters.ts in the app). */
-export const udfParametersProperty = "uiParameters";
+const udfParametersProperty = "uiParameters";
 
 /** A port of an operation that reads go into. */
 export interface OperationPort {
@@ -59,8 +61,6 @@ export interface OperationPort {
   takesOne: boolean;
   /** Whether a read into it names a file of what it reads: of a version for a scan's file, or of the code's source. */
   readsFile: boolean;
-  /** What the operator type calls a data port, where it names it. */
-  displayName?: string;
 }
 
 /** A UDF's parameter that takes a version of a dataset or of a model, with the value it holds. */
@@ -104,7 +104,6 @@ export function portsOf(operation: OperationNode, readSettings: readonly string[
       kind: "data" as const,
       takesOne: port.disallowMultiInputs === true,
       readsFile: false,
-      ...(port.displayName && { displayName: port.displayName }),
     })),
     ...readSettings.map(key => ({
       id: settingPort(key),

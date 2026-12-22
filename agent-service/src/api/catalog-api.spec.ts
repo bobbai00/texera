@@ -17,13 +17,13 @@
  * under the License.
  */
 
-// An external resource, as the agent reads one at the catalog: asked over HTTP of a stand-in for the catalog that
-// follows the catalog's rules, through the real generated client.
+// An external resource, and a version of a dataset or a model, as the agent reads them at the catalog: asked over HTTP
+// of a stand-in for the catalog that follows the catalog's rules, through the real generated client.
 
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { env } from "../config/env";
 import { StubCatalog, tokenOf } from "../testing/stub-catalog";
-import { readExternalResource } from "./external-resource-api";
+import { readExternalResource, readVersion } from "./catalog-api";
 
 const alice = tokenOf(3, "Alice");
 const bob = tokenOf(4, "Bob");
@@ -104,5 +104,67 @@ describe("readExternalResource", () => {
     } finally {
       env.TEXERA_GATEWAY_ENDPOINT = catalog.url;
     }
+  });
+});
+
+describe("readVersion", () => {
+  let catalog: StubCatalog;
+  const gateway = env.TEXERA_GATEWAY_ENDPOINT;
+
+  beforeAll(() => {
+    catalog = new StubCatalog();
+    env.TEXERA_GATEWAY_ENDPOINT = catalog.url;
+  });
+  afterAll(() => {
+    env.TEXERA_GATEWAY_ENDPOINT = gateway;
+    catalog.stop();
+  });
+  afterEach(() => {
+    catalog.requests.length = 0;
+    catalog.failing = () => undefined;
+  });
+
+  test("reads a version of a dataset the person may read, in their name, by the resource's kind", async () => {
+    const rid = catalog.addVersioned(alice, { kind: "dataset", name: "fruit", versions: 3 });
+    catalog.share(rid, bob, "READ");
+
+    expect(await readVersion(bob, rid, 3)).toMatchObject({ rid, vno: 3 });
+    expect(catalog.requests).toEqual([
+      { method: "GET", path: `/resources/${rid}`, by: "Bob", body: undefined },
+      { method: "GET", path: `/datasets/${rid}/versions/3`, by: "Bob", body: undefined },
+    ]);
+  });
+
+  test("reads a version of a model by the models' path", async () => {
+    const rid = catalog.addVersioned(alice, { kind: "model", name: "onset-risk", versions: 1 });
+
+    expect(await readVersion(alice, rid, 1)).toMatchObject({ rid, vno: 1 });
+    expect(catalog.requests.at(-1)?.path).toBe(`/models/${rid}/versions/1`);
+  });
+
+  test("refuses, in the catalog's words, a version that is not there and one of a resource the person may not read", async () => {
+    const rid = catalog.addVersioned(alice, { kind: "dataset", name: "fruit", versions: 3 });
+
+    await expect(readVersion(alice, rid, 4)).rejects.toThrow("The dataset fruit has no version 4.");
+    await expect(readVersion(bob, rid, 3)).rejects.toThrow(`No resource ${rid}.`);
+    await expect(readVersion(alice, 999, 1)).rejects.toThrow("No resource 999.");
+  });
+
+  test("refuses a resource of another kind than a dataset or a model, asking for no version of it", async () => {
+    const tools = catalog.addExternalResource(alice, {
+      name: "tools",
+      url: "https://github.com/a/tools",
+      revision: commit,
+    });
+
+    await expect(readVersion(alice, tools, 1)).rejects.toThrow(`Resource ${tools} is not a dataset or a model.`);
+    expect(catalog.requests.map(request => request.path)).toEqual([`/resources/${tools}`]);
+  });
+
+  test("says what failed when the catalog fails", async () => {
+    const rid = catalog.addVersioned(alice, { kind: "dataset", name: "fruit", versions: 1 });
+    catalog.failing = request => (request.path.includes("/versions/") ? 503 : undefined);
+
+    await expect(readVersion(alice, rid, 1)).rejects.toThrow("The catalog answered 503.");
   });
 });

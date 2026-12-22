@@ -27,7 +27,7 @@ import { z } from "zod";
 import { tool } from "ai";
 import type { WorkflowState } from "../workflow-state";
 import { autoLayoutWorkflow, placeNodes } from "../util/auto-layout";
-import type { ExternalResource } from "../../api/v1/gen";
+import type { ExternalResource, Version } from "../../api/v1/gen";
 import { ChangeRefused } from "../../api/room-api";
 import { TOOL_NAME_GET_OPERATOR_SCHEMA, TOOL_NAME_LIST_OPERATOR_TYPES } from "./operator-tools";
 import { createErrorResult, wordsForModel, type RichToolResult } from "./tools-utility";
@@ -65,6 +65,11 @@ export interface ToolContext {
    * @returns what the change was saved as, where the workflow is saved as it is changed
    */
   commitChange?: (operationIds: string[]) => Promise<SavedWorkflow | undefined>;
+  /**
+   * Version `vno` of the dataset or the model `rid`, as the person the agent works for may read it: a batch reads only
+   * a version they may read. It throws, in words, when there is none they may read.
+   */
+  version: (rid: number, vno: number) => Promise<Version>;
   /**
    * The external resource `rid`, as the person the agent works for may read it: what an operation's code is read
    * from. It throws, in words, when there is none they may read. Without it no code is read into an operation.
@@ -108,7 +113,7 @@ const writtenRead = z.object({
     .string()
     .optional()
     .describe(
-      "For setting:fileName: the file of the version, as describe_resource lists the version's files. For code: " +
+      "For setting:fileName: the file of the version, as describe_resource lists that version's files. For code: " +
         "the file of the external resource's code, such as src/fit.py."
     ),
   symbol: z.string().optional().describe("For code: the function or class in that file whose work the operation does."),
@@ -117,10 +122,11 @@ const writtenRead = z.object({
 const readsWords = (code: boolean) =>
   "What the operation reads, by port. A port given here reads these in place of what it read, and an empty list " +
   "reads nothing there; a port left out keeps its reads. A data port, `input-0`, `input-1` and so on, reads " +
-  'results: {"input-0": [{"result": "op1"}]}. `setting:fileName` reads the file of a dataset\'s or a model\'s ' +
+  'results: {"input-0": [{"result": "new1"}]}. `setting:fileName` reads the file of a dataset\'s or a model\'s ' +
   'version that the operation loads: {"setting:fileName": [{"rid": 12, "vno": 3, "file": "sales.csv"}]}. ' +
   '`setting:datasetVersionPath` reads a whole version: [{"rid": 12, "vno": 3}]. `parameter:<name>` reads a version ' +
-  'into a UDF\'s parameter that takes one: [{"rid": 7, "vno": 1}].' +
+  'into a UDF\'s parameter that takes one: [{"rid": 7, "vno": 1}]; a batch that gives a UDF such a parameter reads ' +
+  "a version into it. A port reads each thing once." +
   (code
     ? ' `code` reads the files of an external resource\'s code whose work the operation does: [{"rid": 40, "file": ' +
       '"src/fit.py", "symbol": "fit"}].'
@@ -131,16 +137,16 @@ const writtenOperation = (code: boolean) =>
     id: z
       .string()
       .describe(
-        "The operation's id. One the workflow has changes that operation. A new operation is named in this batch by " +
-          "`op` and a number that no operation has, such as op1: other operations of the batch read it by that name, " +
-          "and the answer gives the id it then has on the workflow."
+        "The operation's id. An operation the workflow has is written by its id, without operatorType. A new " +
+          "operation is named in this batch by a name that nothing on the workflow has, such as new1: other " +
+          "operations of the batch read it by that name, and the answer gives the id it then has on the workflow."
       ),
     operatorType: z
       .string()
       .optional()
       .describe(
-        `Its operator type, as ${TOOL_NAME_LIST_OPERATOR_TYPES} names it, such as CSVFileScan. Needed for a new ` +
-          "operation. One that is there keeps its type."
+        `Its operator type, as ${TOOL_NAME_LIST_OPERATOR_TYPES} names it, such as CSVFileScan: an entry with one ` +
+          "adds a new operation. Leave it out to change an operation the workflow has, which keeps its type."
       ),
     name: z
       .string()
@@ -175,19 +181,20 @@ export function createEditWorkflowTool(workflowState: WorkflowState, context: To
       "Examples:\n" +
       "1. Build a pipeline:\n" +
       '   { "operations": [\n' +
-      '     { "id": "op1", "operatorType": "CSVFileScan", "name": "Load fruit sales", ' +
+      '     { "id": "new1", "operatorType": "CSVFileScan", "name": "Load fruit sales", ' +
       '"reads": { "setting:fileName": [{ "rid": 12, "vno": 3, "file": "sales.csv" }] } },\n' +
-      '     { "id": "op2", "operatorType": "Filter", "name": "Keep 2024", ' +
-      '"reads": { "input-0": [{ "result": "op1" }] }, "settings": { "predicates": [...] } } ] }\n' +
+      '     { "id": "new2", "operatorType": "Filter", "name": "Keep 2024", ' +
+      '"reads": { "input-0": [{ "result": "new1" }] }, "settings": { "predicates": [...] } } ] }\n' +
       "2. Change one operation and delete another:\n" +
       '   { "operations": [{ "id": "Filter-operator-…", "settings": { "predicates": [...] } }], ' +
       '"delete": ["Aggregate-operator-…"] }\n\n' +
-      "An operation's results go with it, and so do the reads of them. A version or an external resource that " +
-      "nothing reads after the batch is taken off the workflow." +
+      "An operation's results go with it, and so do the reads of them. A version or an external resource that an " +
+      "operation read before the batch, and that nothing reads after it, is taken off the workflow." +
       (context.executeWritten
-        ? "\n\nThe workflow is then executed once, up to the result of the batch's last operation, one that no other " +
-          "operation of the batch reads. The answer ends with what that execution gave: each operation's rows and " +
-          "columns and the records of the last one, or the error."
+        ? "\n\nThe workflow is then executed once, up to the first result of the batch's last operation, one that no " +
+          "other operation of the batch reads from, directly or through others. The answer ends with what that " +
+          "execution gave: the rows of each operation it executed, and the columns and records of that result, or " +
+          "the error."
         : ""),
     inputSchema: z.object({
       operations: z

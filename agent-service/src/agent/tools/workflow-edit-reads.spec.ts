@@ -25,6 +25,7 @@ import { WorkflowState } from "../workflow-state";
 import type { ExternalResource } from "../../api/v1/gen";
 import type { WorkflowContent } from "../../types/workflow";
 import {
+  anyVersion,
   externalResource,
   operation,
   read,
@@ -40,7 +41,7 @@ import {
 // results is in workflow-edit-batch.spec.ts.
 
 const metadataStore = testMetadata();
-const context: ToolContext = { metadataStore };
+const context: ToolContext = { metadataStore, version: anyVersion };
 
 /** What the tool answers: a mistake's words, or the change's words with the operations it wrote. */
 type Answer = string | RichToolResult;
@@ -264,7 +265,9 @@ describe("edit_workflow: reading versions", () => {
     const answer = await edit(state, { operations: [{ id: "scan", settings: { fileName: "", title: "sales" } }] });
 
     expect(textOf(answer)).toBe("Changed the workflow:\n- scan (TestFileScan): changed");
-    expect(state.getOperation("scan")?.settings).toEqual({ title: "sales" });
+    expect(state.getWorkflowContent().operations.find(each => each.id === "scan")?.settings).toEqual({
+      title: "sales",
+    });
     expect(readsOf(state.getWorkflowContent())).toEqual(["v1→scan:setting:fileName", "scan:output-0→keep:input-0"]);
   });
 
@@ -291,6 +294,127 @@ describe("edit_workflow: reading versions", () => {
     ]);
   });
 
+  test("asks the person who approves a batch about the version it takes off, beside the operation it changes", async () => {
+    const state = stateOf(scanned());
+    const asked: [string, string[]][] = [];
+    const approving: ToolContext = {
+      ...context,
+      approve: async (question, details) => {
+        asked.push([question, details]);
+        return true;
+      },
+    };
+
+    await edit(
+      state,
+      { operations: [{ id: "scan", reads: { "setting:fileName": [{ rid: 12, vno: 4, file: "sales.csv" }] } }] },
+      approving
+    );
+
+    expect(asked).toEqual([
+      [
+        "Make 2 changes to the workflow?",
+        ["Change Load sales (TestFileScan)", "Take off version 3 of resource 12, which nothing reads now"],
+      ],
+    ]);
+  });
+
+  test("refuses a version that is not there, or that the person may not read, in the catalog's words, asking once for each", async () => {
+    const state = stateOf(scanned());
+    const before = state.getWorkflowContent();
+    const looked: string[] = [];
+    const catalog: ToolContext = {
+      ...context,
+      version: async (rid, vno) => {
+        looked.push(`${rid}/${vno}`);
+        if (vno === 4) throw new Error("The dataset sales has no version 4.");
+        return anyVersion(rid, vno);
+      },
+    };
+
+    const answer = await edit(
+      state,
+      {
+        operations: [
+          { id: "scan", reads: { "setting:fileName": [{ rid: 12, vno: 4, file: "sales.csv" }] } },
+          {
+            id: "regions",
+            operatorType: "TestFileScan",
+            reads: { "setting:fileName": [{ rid: 12, vno: 4, file: "regions.csv" }] },
+          },
+          {
+            id: "older",
+            operatorType: "TestFileScan",
+            reads: { "setting:fileName": [{ rid: 12, vno: 2, file: "sales.csv" }] },
+          },
+        ],
+      },
+      catalog
+    );
+
+    const unread =
+      "reads version 4 of resource 12, which cannot be read: The dataset sales has no version 4. describe_resource " +
+      "lists the versions of a dataset or a model.";
+    expect(textOf(answer)).toBe(
+      "[ERROR] Nothing was changed: the batch has 2 mistakes.\n" +
+        `- scan: ${unread}\n- regions: ${unread}\n` +
+        "Fix them and send the whole batch again."
+    );
+    expect(looked).toEqual(["12/4", "12/2"]);
+    expect(state.getWorkflowContent()).toEqual(before);
+  });
+
+  test("refuses the same thing read twice into one port, however the batch names it", async () => {
+    const state = stateOf(scanned());
+
+    const answer = await edit(state, {
+      operations: [
+        { id: "both", operatorType: "TestOp", reads: { "input-0": [{ result: "scan" }, { result: "scan:output-0" }] } },
+      ],
+    });
+
+    expect(textOf(answer)).toBe(
+      "[ERROR] Nothing was changed: the batch has 1 mistake.\n" +
+        '- both: reads {"result":"scan:output-0"} into input-0 twice. Give each read once.\n' +
+        "Fix it and send the whole batch again."
+    );
+  });
+
+  test("refuses a parameter that takes a version which the batch gives a UDF without reading one, and leaves one it had alone", async () => {
+    const content = scanned();
+    content.operations.push(
+      operation("udf", "TestUDF", { settings: { uiParameters: [parameter("cohort", "dataset")] } })
+    );
+    const state = stateOf(content);
+
+    const answer = await edit(state, {
+      operations: [
+        { id: "udf", name: "Fit the risk" },
+        {
+          id: "fit",
+          operatorType: "TestUDF",
+          settings: { uiParameters: [parameter("cohort", "dataset")] },
+          reads: { "input-0": [{ result: "scan" }] },
+        },
+        {
+          id: "score",
+          operatorType: "TestUDF",
+          settings: { uiParameters: [parameter("cohort", "dataset"), parameter("risk", "model")] },
+          reads: { "input-0": [{ result: "scan" }], "parameter:cohort": [{ rid: 12, vno: 3 }] },
+        },
+      ],
+    });
+
+    expect(textOf(answer)).toBe(
+      "[ERROR] Nothing was changed: the batch has 2 mistakes.\n" +
+        "- fit: reads the version of a dataset that its parameter cohort takes into parameter:cohort: give " +
+        '{"parameter:cohort": [{"rid": …, "vno": …}]} in its reads.\n' +
+        "- score: reads the version of a model that its parameter risk takes into parameter:risk: give " +
+        '{"parameter:risk": [{"rid": …, "vno": …}]} in its reads.\n' +
+        "Fix them and send the whole batch again."
+    );
+  });
+
   test("keeps a version on the workflow while another operation reads it", async () => {
     const content = scanned();
     content.operations.push(operation("regions", "TestFileScan"));
@@ -314,7 +438,7 @@ describe("edit_workflow: reading versions", () => {
     const state = stateOf(scanned());
     const asked: [string, string[]][] = [];
     const approving: ToolContext = {
-      metadataStore,
+      ...context,
       approve: async (question, details) => {
         asked.push([question, details]);
         return true;
@@ -410,7 +534,7 @@ describe("edit_workflow: reading code", () => {
   function lineageContext(state: WorkflowState) {
     const did: string[] = [];
     const lineage: ToolContext = {
-      metadataStore,
+      ...context,
       externalResource: async rid => {
         did.push(`look up ${rid}`);
         if (rid === brainglobe.rid) return brainglobe;
@@ -545,7 +669,9 @@ describe("edit_workflow: reading code", () => {
 
     const kept = await edit(state, { operations: [{ id: "count", settings: { title: "both sides" } }] }, lineage);
     expect(textOf(kept)).toBe("Changed the workflow:\n- count (TestScan): changed\n\nExecuted.");
-    expect(state.getOperation("count")?.settings).toEqual({ title: "both sides" });
+    expect(state.getWorkflowContent().operations.find(each => each.id === "count")?.settings).toEqual({
+      title: "both sides",
+    });
 
     const cleared = await edit(state, { operations: [{ id: "count", reads: { code: [] } }] }, lineage);
     expect(textOf(cleared)).toBe(
@@ -620,7 +746,7 @@ describe("edit_workflow: reading code", () => {
     const state = stateOf(counting());
     const asked: string[][] = [];
     const approving: ToolContext = {
-      metadataStore,
+      ...context,
       approve: async (_question, details) => {
         asked.push(details);
         return true;

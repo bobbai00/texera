@@ -20,14 +20,16 @@
 // The reads that a batch of edit_workflow gives an operation, into one of its ports, as they go on the workflow: a
 // result into a data port; a version of a dataset or of a model into a setting or a parameter, named by its rid and
 // its vno, with the file read of it where the setting names a file; and a file of an external resource's code into the
-// code port. A version or an external resource that the workflow does not have yet is put on it. No path is written
-// anywhere: the compiler finds each version's files from its rid and vno.
+// code port. A version is read only where the person may read it, and an external resource likewise; one that the
+// workflow does not have yet is put on it. No path is written anywhere: the compiler finds each version's files from
+// its rid and vno. A port reads the same thing once.
 
-import type { ExternalResource } from "../../api/v1/gen";
+import type { ExternalResource, Version } from "../../api/v1/gen";
 import type { OperationNode, Read, WorkflowContent } from "../../types/workflow";
 import type { OperationPort } from "../util/operation-ports";
 import { newNodeId } from "../util/workflow-ids";
 import { resultsOf } from "../util/workflow-graph";
+import { TOOL_NAME_DESCRIBE_RESOURCE } from "./resource-tools";
 
 /** One read into a port, as the model writes it. */
 export interface WrittenRead {
@@ -47,10 +49,14 @@ export interface ReadScope {
   batch: ReadonlyMap<string, OperationNode>;
   /** What the batch deletes, by its ids: operations with their results, versions and external resources. */
   deleted: ReadonlySet<string>;
+  /** Version `vno` of the dataset or the model `rid`, as the person may read it. It throws, in words, when there is none they may read. */
+  version: (rid: number, vno: number) => Promise<Version>;
   /** The external resource `rid`, as the person may read it. It throws, in words, when there is none they may read. */
   externalResource?: (rid: number) => Promise<ExternalResource>;
   /** The external resources read so far, each asked for once however many reads name it. */
   looked: Map<number, ExternalResource>;
+  /** The versions read so far, by `<rid>/<vno>`, each asked for once: why one cannot be read, or nothing. */
+  lookedVersions: Map<string, string | undefined>;
   /** The nodes the batch put on the workflow so far, by their ids. */
   added: string[];
 }
@@ -97,8 +103,21 @@ function resultOf(scope: ReadScope, reader: OperationNode, port: OperationPort, 
   return found.operation === reader.id ? { mistake: "cannot read its own result." } : { resource: found.id };
 }
 
+/** Why the person may not read version `vno` of `rid`, in the catalog's words; nothing when they may. */
+async function unreadable(scope: ReadScope, rid: number, vno: number): Promise<string | undefined> {
+  const key = `${rid}/${vno}`;
+  if (!scope.lookedVersions.has(key)) {
+    const why = await scope.version(rid, vno).then(
+      () => undefined,
+      (error: unknown) => (error instanceof Error ? error.message : String(error))
+    );
+    scope.lookedVersions.set(key, why);
+  }
+  return scope.lookedVersions.get(key);
+}
+
 /** A version of a dataset or of a model, by its rid and its vno: the workflow's node of it, or a new one. */
-function versionOf(scope: ReadScope, port: OperationPort, read: WrittenRead): Found {
+async function versionOf(scope: ReadScope, port: OperationPort, read: WrittenRead): Promise<Found> {
   const { rid, vno, file } = read;
   const wanted = port.readsFile ? "its rid and vno, and the file" : "its rid and vno";
   if (rid === undefined || vno === undefined || given(read, "result", "symbol", "outputPort").length > 0) {
@@ -113,6 +132,14 @@ function versionOf(scope: ReadScope, port: OperationPort, read: WrittenRead): Fo
   }
   if (!port.readsFile && file !== undefined) {
     return { mistake: `${port.id} reads a version as a whole, not a file of it: leave file out.` };
+  }
+  const why = await unreadable(scope, rid, vno);
+  if (why !== undefined) {
+    return {
+      mistake:
+        `reads version ${vno} of resource ${rid}, which cannot be read: ${why} ${TOOL_NAME_DESCRIBE_RESOURCE} lists ` +
+        "the versions of a dataset or a model.",
+    };
   }
   let version = scope.content.versions.find(each => each.rid === rid && each.vno === vno);
   if (!version) {
@@ -167,7 +194,7 @@ async function codeOf(scope: ReadScope, port: OperationPort, read: WrittenRead):
 
 /**
  * The reads of one port of an operation, as the batch gives them, ready to go on the workflow in place of those it
- * has; or why they cannot.
+ * has; or why they cannot. Two reads of the same resource, with the same file and symbol, are one read given twice.
  */
 export async function readsFor(
   scope: ReadScope,
@@ -179,14 +206,18 @@ export async function readsFor(
     return { mistake: `${port.id} takes one read, and this batch gives it ${written.length}.` };
   }
   const reads: Read[] = [];
+  const seen = new Set<string>();
   for (const read of written) {
     const found =
       port.kind === "data"
         ? resultOf(scope, reader, port, read)
         : port.kind === "code"
           ? await codeOf(scope, port, read)
-          : versionOf(scope, port, read);
+          : await versionOf(scope, port, read);
     if ("mistake" in found) return found;
+    const same = [found.resource, found.file ?? "", found.symbol ?? ""].join("\n");
+    if (seen.has(same)) return { mistake: `reads ${JSON.stringify(read)} into ${port.id} twice. Give each read once.` };
+    seen.add(same);
     reads.push({ id: newNodeId("read"), operation: reader.id, port: port.id, ...found });
   }
   return { reads };

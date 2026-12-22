@@ -22,6 +22,7 @@
 // whose id is its own and the port's, and reads results, versions and code into its ports.
 
 import type { OperatorJsonSchema, OperatorMetadata, OperatorSchema } from "../api/backend-api";
+import type { Version } from "../api/v1/gen";
 import { emptyWorkflow } from "../api/workflow-api";
 import { WorkflowSystemMetadata } from "../agent/util/workflow-system-metadata";
 import type {
@@ -155,6 +156,11 @@ export function read(
 }
 
 /** A version of a dataset or of a model on the workflow, by its ids. */
+/** The catalog as a batch asks it for a version: every version is there, and the person may read it. */
+export async function anyVersion(rid: number, vno: number): Promise<Version> {
+  return { rid, vno, creationTime: "2026-12-21T00:00:00Z" };
+}
+
 export function version(id: string, rid: number, vno: number): VersionNode {
   return { id, rid, vno, position: { x: 0, y: 0 } };
 }

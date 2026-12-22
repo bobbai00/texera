@@ -22,7 +22,7 @@
 // is found by its operation and its port.
 
 /** The id of a new operation of a type, by which the engine's messages then name its operator. */
-export function newOperatorId(operatorType: string): string {
+export function newOperationId(operatorType: string): string {
   return `${operatorType}-operator-${crypto.randomUUID()}`;
 }
 

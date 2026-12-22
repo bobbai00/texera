@@ -98,7 +98,7 @@ import type { Logger } from "pino";
 import { createErrorResult, isErrorResult } from "./tools/tools-utility";
 import { changeRoom, readRoom, roomsInUse, tellPresence } from "../api/room-api";
 import { listComputingUnits, warehouseFor } from "../api/resource-api";
-import { readExternalResource } from "../api/external-resource-api";
+import { readExternalResource, readVersion } from "../api/catalog-api";
 import { createWorkflow, newestVersion } from "../api/workflow-api";
 import type { WorkflowContent } from "../types/workflow";
 import type { AgentMode, Approval, Reference } from "../types/chat";
@@ -589,6 +589,8 @@ export class TexeraAgent {
           }
         : undefined,
       commitChange: operationIds => this.commitChange(operationIds),
+      // A batch reads a version that whoever the agent works for then may read.
+      version: (rid, vno) => readVersion(this.delegateConfig?.userToken ?? this.userToken, rid, vno),
       // An operation of a chat's workflow may read the code of an external resource it does the work of, such as a
       // repository added in the chat: the resource is looked up in the name of whoever the agent works for then. In
       // a chat the person may be asked before a batch is made.

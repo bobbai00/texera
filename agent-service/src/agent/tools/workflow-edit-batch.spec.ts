@@ -24,6 +24,7 @@ import { isErrorResult, toolResultText, type RichToolResult } from "./tools-util
 import { WorkflowState } from "../workflow-state";
 import type { WorkflowContent } from "../../types/workflow";
 import {
+  anyVersion,
   operation,
   pipeline,
   read,
@@ -50,7 +51,7 @@ metadataStore.loadFromMetadata({
   ],
   groups: [],
 });
-const context: ToolContext = { metadataStore };
+const context: ToolContext = { metadataStore, version: anyVersion };
 
 /** What the tool answers: a mistake's words, or the change's words with the operations it wrote. */
 type Answer = string | RichToolResult;
@@ -165,7 +166,7 @@ describe("edit_workflow: a batch", () => {
       text: "Changed the workflow:\n- op3 (TestOp): changed\n  input-0 reads op1:output-0",
       operations: ["op3"],
     });
-    expect(state.getOperation("op3")).toMatchObject({
+    expect(state.getWorkflowContent().operations.find(each => each.id === "op3")).toMatchObject({
       operatorType: "TestOp",
       name: "Count twice",
       settings: { title: "kept", count: 5 },
@@ -229,7 +230,7 @@ describe("edit_workflow: a batch", () => {
           { id: "op5", operatorType: "TestOp", reads: { "input-0": [{ result: "op4" }] } },
         ],
       },
-      { metadataStore, placeOnlyNew: true }
+      { ...context, placeOnlyNew: true }
     );
     subscription.unsubscribe();
 
@@ -257,7 +258,7 @@ describe("edit_workflow: a batch with a mistake", () => {
         { id: "op4", operatorType: "TestOp" },
         { id: "op1", operatorType: "TestOp" },
         { id: "op2", settings: { count: "many" } },
-        { id: "first", operatorType: "TestOp" },
+        { id: "op2:output-0", operatorType: "TestOp" },
         { id: "op5" },
         { id: "op6", operatorType: "Pivot" },
         { id: "op7", operatorType: "TestOp", settings: { title: 7 } },
@@ -283,11 +284,12 @@ describe("edit_workflow: a batch with a mistake", () => {
       "- ghost: cannot be deleted: the workflow has nothing of this id.",
       "- op1:output-0: is a result, which goes with the operation that makes it: delete op1 to remove it.",
       "- op4: is written twice in this batch. Write each operation once.",
-      "- op1: is a TestScan, and an operation keeps its type. Delete it and write a new operation instead.",
+      "- op1: is an operation of the workflow, and an entry with an operatorType adds a new one. Leave out " +
+        "operatorType to change it, or name the new operation by a name that nothing on the workflow has, such as new1.",
       "- op2: is both written and deleted in this batch. Write a replacement as a new operation.",
-      '- first: is no operation of the workflow, and a new operation is named in its batch by "op" and a number ' +
-        "that no operation has, such as op1.",
-      "- op5: is not in the workflow, and a new operation needs an operatorType.",
+      "- op2:output-0: is the id of something on the workflow. Name a new operation by a name that nothing on the " +
+        "workflow has, such as new1.",
+      "- op5: is no operation of the workflow, and a new operation needs its operatorType.",
       '- op6: unknown operator type "Pivot". list_operator_types names the types that exist.',
       "- op3:output-0: is a resource of the workflow, and a batch writes operations.",
       '- op7: invalid settings for "TestOp": title: must be string. Expected: required: [], properties: {}.',
@@ -316,7 +318,7 @@ describe("edit_workflow: a batch with a mistake", () => {
       '[ERROR] Nothing was changed: the batch has 1 mistake.\n- op2: invalid settings for "TestOp": count: must be number.'
     );
     expect(textOf(answer)).toEndWith("Fix it and send the whole batch again.");
-    expect(state.getOperation("op2")?.settings).toEqual({ title: "kept" });
+    expect(state.getWorkflowContent().operations.find(each => each.id === "op2")?.settings).toEqual({ title: "kept" });
   });
 
   test("refuses a batch that writes and deletes nothing", async () => {

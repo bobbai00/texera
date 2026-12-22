@@ -1719,6 +1719,7 @@ describe("an agent that reads the code of an external resource into an operation
   test("keeps the code it read in its own copy where there are no rooms: saved with the workflow, and read back with it", async () => {
     settings.SHARED_EDITING_ENDPOINT = undefined;
     const state = services();
+    const spots = catalog.addVersioned(alice.token, { kind: "dataset", name: "spots", versions: 2 });
     const building = {
       tool: "edit_workflow",
       input: {
@@ -1727,7 +1728,7 @@ describe("an agent that reads the code of an external resource into an operation
             id: "op1",
             operatorType: "CSVFileScan",
             name: "Spots",
-            reads: { "setting:fileName": [{ rid: 3, vno: 2, file: "spots.csv" }] },
+            reads: { "setting:fileName": [{ rid: spots, vno: 2, file: "spots.csv" }] },
           },
           counter(utils),
         ],

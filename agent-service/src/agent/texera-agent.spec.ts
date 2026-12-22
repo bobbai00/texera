@@ -124,8 +124,8 @@ const operationIn = (content: WorkflowContent, id: string): OperationNode =>
 const operationIdsOf = (agent: TexeraAgent): string[] =>
   agent
     .getWorkflowState()
-    .getOperations()
-    .map(each => each.id);
+    .getWorkflowContent()
+    .operations.map(each => each.id);
 
 /** Where the agent finds the deployment's operator types: the process's one store of them. */
 const metadataSlot = WorkflowSystemMetadata as unknown as { instance: WorkflowSystemMetadata | null };
@@ -1075,7 +1075,12 @@ describe("sendMessage", () => {
     holding(agent, scans("op1"));
     compileOk();
     await agent.sendMessage("del");
-    expect(agent.getWorkflowState().getOperation("op1")).toBeDefined();
+    expect(
+      agent
+        .getWorkflowState()
+        .getWorkflowContent()
+        .operations.find(each => each.id === "op1")
+    ).toBeDefined();
   });
 
   /**
@@ -1321,8 +1326,8 @@ describe("sendMessage", () => {
       expect(
         agent
           .getWorkflowState()
-          .getOperations()
-          .map(o => o.operatorType)
+          .getWorkflowContent()
+          .operations.map(o => o.operatorType)
       ).toEqual(["Split"]);
     });
 
@@ -1348,7 +1353,7 @@ describe("sendMessage", () => {
       expect(String(added.toolResults?.[0]?.output)).toContain(
         '- op1: unknown operator type "Pivot". list_operator_types names the types that exist.'
       );
-      expect(agent.getWorkflowState().getOperations()).toEqual([]);
+      expect(agent.getWorkflowState().getWorkflowContent().operations).toEqual([]);
     });
 
     test("a lookup of more than 20 types is refused with a hint to ask again", async () => {
@@ -1519,7 +1524,12 @@ describe("sendMessage", () => {
         "Changed the workflow:\n- op1 (CSVFileScan): changed",
         "Changed the workflow:\n- op1 (CSVFileScan): changed",
       ]);
-      expect(agent.getWorkflowState().getOperation("op1")).toMatchObject({
+      expect(
+        agent
+          .getWorkflowState()
+          .getWorkflowContent()
+          .operations.find(each => each.id === "op1")
+      ).toMatchObject({
         name: "Load sales",
         settings: { title: "fruit" },
       });
@@ -1566,7 +1576,7 @@ describe("sendMessage", () => {
       compilingSlowly();
 
       await agent.sendMessage("write it");
-      expect(agent.getWorkflowState().getOperations()).toEqual([]);
+      expect(agent.getWorkflowState().getWorkflowContent().operations).toEqual([]);
       const res = await agent.sendMessage("again");
 
       // The call of the next turn had its turn at once: the one that was cut off holds no place.
@@ -1574,8 +1584,8 @@ describe("sendMessage", () => {
       expect(
         agent
           .getWorkflowState()
-          .getOperations()
-          .map(each => [each.operatorType, each.name])
+          .getWorkflowContent()
+          .operations.map(each => [each.operatorType, each.name])
       ).toEqual([["CSVFileScan", "x"]]);
     });
   });
@@ -2161,6 +2171,11 @@ describe("delegate mode", () => {
     executed = { created: [], waited: [] };
     answering((url, init) => {
       if (url.includes("/api/compile")) return compiled();
+      // The catalog, asked for each version a batch reads: every dataset is there, with every version.
+      const resource = /\/api\/v1\/resources\/(\d+)$/.exec(url);
+      if (resource) return Response.json({ rid: Number(resource[1]), kind: "dataset", name: "sales" });
+      const version = /\/api\/v1\/datasets\/(\d+)\/versions\/(\d+)$/.exec(url);
+      if (version) return Response.json({ rid: Number(version[1]), vno: Number(version[2]), creationTime: "" });
       if (url.includes("/api/workflow/persist")) return Response.json(wfBody(scans()));
       if (url.includes("/api/workflow/")) return Response.json(wfBody(seed));
       if (url.endsWith("/api/executions")) {
@@ -2353,7 +2368,12 @@ describe("delegate mode", () => {
         isError: false,
       },
     ]);
-    expect(agent.getWorkflowState().getOperation("op-1")?.name).toBe("renamed");
+    expect(
+      agent
+        .getWorkflowState()
+        .getWorkflowContent()
+        .operations.find(each => each.id === "op-1")?.name
+    ).toBe("renamed");
     expect(agent.getWorkflowResultState().get("op-1")).toBeUndefined();
   });
 
