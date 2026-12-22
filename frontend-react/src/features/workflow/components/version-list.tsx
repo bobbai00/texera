@@ -26,11 +26,11 @@ import { PagePending } from "@/components/layout/page";
 import { formatSpan, formatTimeOfDay } from "@/lib/format";
 import { diffContent, isUnchanged, summaryOf } from "@/lib/workflow/diff";
 import { emptyContent } from "@/lib/workflow/model";
-import { stretchesOf, type WorkflowHistory } from "@/lib/workflow/versions";
+import { stretchesOf, type WorkflowVersion } from "@/lib/workflow/versions";
 
 export interface VersionListProps {
-  /** The workflow's versions, once they are read. */
-  history: WorkflowHistory | undefined;
+  /** The workflow's versions, newest first, once they are read. */
+  versions: WorkflowVersion[] | undefined;
   error: Error | null;
   /** The version shown in place of the workflow, if one is. */
   shown?: number;
@@ -41,10 +41,9 @@ export interface VersionListProps {
 const stretchGapMs = 15 * 60_000;
 
 /** A workflow's versions in stretches of work, newest first, each saying what it changed from the one before it. */
-export function VersionList({ history, error, shown, onOpen }: VersionListProps) {
+export function VersionList({ versions, error, shown, onOpen }: VersionListProps) {
   const stretches = useMemo(() => {
-    if (!history) return [];
-    const { versions } = history;
+    if (!versions) return [];
     return stretchesOf(versions, stretchGapMs).map(stretch => ({
       ...stretch,
       summary: summaryOf(diffContent(stretch.before?.content ?? emptyContent, stretch.versions[0].content)),
@@ -56,10 +55,10 @@ export function VersionList({ history, error, shown, onOpen }: VersionListProps)
         return { version, summary: ["Created the workflow", ...(isUnchanged(diff) ? [] : summaryOf(diff))] };
       }),
     }));
-  }, [history]);
+  }, [versions]);
 
   if (error) return <ErrorAlert error={error} />;
-  if (!history) return <PagePending />;
+  if (!versions) return <PagePending />;
   if (stretches.length === 0) return <EmptyState title="No version yet" />;
 
   return (
@@ -97,7 +96,7 @@ export function VersionList({ history, error, shown, onOpen }: VersionListProps)
                       onClick={() => onOpen(version.id)}>
                       <span className="block text-sm text-muted-foreground tabular-nums">
                         {formatTimeOfDay(version.savedAt)}
-                        {version === history.versions[0] && " · the workflow as it is saved now"}
+                        {version === versions[0] && " · the workflow as it is saved now"}
                       </span>
                       <span className="block text-sm">{summary.join(" · ")}</span>
                     </button>

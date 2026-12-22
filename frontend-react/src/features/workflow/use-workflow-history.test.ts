@@ -40,13 +40,13 @@ const saves: [number, WorkflowContent][] = [
   [2000, second],
   [3000, third],
 ];
-const history = historyOf(recordsOf(saves));
+const versions = historyOf(recordsOf(saves));
 
 const ids = (nodes: { id: string }[]) => nodes.map(each => each.id).toSorted();
 
 describe("pastViewOf", () => {
   it("shows the workflow as a version saved it, with nothing marked, when no change is asked for", () => {
-    const view = pastViewOf(history, { version: 2 });
+    const view = pastViewOf(versions, { version: 2 });
 
     expect(view?.shown).toEqual(second);
     expect(isUnchanged(view!.diff)).toBe(true);
@@ -54,7 +54,7 @@ describe("pastViewOf", () => {
   });
 
   it("marks what changed since a version, with what was removed put back to be drawn as removed", () => {
-    const view = pastViewOf(history, { version: 3, since: 2 });
+    const view = pastViewOf(versions, { version: 3, since: 2 });
 
     expect(ids(view!.diff.added)).toEqual(["filter"]);
     expect(ids(view!.diff.removed)).toEqual(["limit"]);
@@ -71,16 +71,16 @@ describe("pastViewOf", () => {
     });
     expect(view?.marks).not.toHaveProperty("scan");
     // A step that saved more than once changed what all its saves changed.
-    expect(ids(pastViewOf(history, { version: 3, since: 1 })!.diff.added)).toEqual(["filter"]);
+    expect(ids(pastViewOf(versions, { version: 3, since: 1 })!.diff.added)).toEqual(["filter"]);
   });
 
   it("shows nothing in the workflow before its first version, and marks all of the first as added", () => {
-    expect(pastViewOf(history, { version: 0 })?.shown).toEqual(emptyContent);
-    expect(ids(pastViewOf(history, { version: 1, since: 0 })!.diff.added)).toEqual(["scan"]);
+    expect(pastViewOf(versions, { version: 0 })?.shown).toEqual(emptyContent);
+    expect(ids(pastViewOf(versions, { version: 1, since: 0 })!.diff.added)).toEqual(["scan"]);
   });
 
   it("shows nothing of a version the workflow's versions do not hold", () => {
-    expect(pastViewOf(history, { version: 9 })).toBeUndefined();
-    expect(pastViewOf(history, { version: 3, since: 9 })).toBeUndefined();
+    expect(pastViewOf(versions, { version: 9 })).toBeUndefined();
+    expect(pastViewOf(versions, { version: 3, since: 9 })).toBeUndefined();
   });
 });

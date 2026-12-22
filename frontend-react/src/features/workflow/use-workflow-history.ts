@@ -21,7 +21,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import { diffContent, marksOf, type Marks, shownWith, type WorkflowDiff } from "@/lib/workflow/diff";
 import { emptyContent, type WorkflowContent } from "@/lib/workflow/model";
-import type { WorkflowHistory, WorkflowVersion } from "@/lib/workflow/versions";
+import type { WorkflowVersion } from "@/lib/workflow/versions";
 import { workflowHistoryQuery } from "./api";
 
 /** What a version is shown against: the version before it, or the workflow as it is now. */
@@ -55,7 +55,8 @@ export interface PastWorkflow {
 }
 
 export interface WorkflowHistoryState {
-  history: WorkflowHistory | undefined;
+  /** The workflow's versions, newest first, once they are read. */
+  versions: WorkflowVersion[] | undefined;
   error: Error | null;
   /** The version asked for, once the versions are read. */
   view: VersionView | undefined;
@@ -92,32 +93,31 @@ export function useWorkflowHistory({
   saved,
 }: Options): WorkflowHistoryState {
   const queryClient = useQueryClient();
-  const { data: history, error } = useQuery({ ...workflowHistoryQuery(workflowId), enabled: active });
+  const { data: versions, error } = useQuery({ ...workflowHistoryQuery(workflowId), enabled: active });
   useEffect(() => {
     if (saved) void queryClient.invalidateQueries({ queryKey: workflowHistoryQuery(workflowId).queryKey });
   }, [saved, workflowId, queryClient]);
 
   const view = useMemo((): VersionView | undefined => {
-    const versions = history?.versions ?? [];
-    const index = versions.findIndex(each => each.id === versionId);
-    if (index < 0) return undefined;
+    const index = versions?.findIndex(each => each.id === versionId) ?? -1;
+    if (!versions || index < 0) return undefined;
     const version = versions[index];
     const older = versions.at(index + 1);
     const before = comparison === "now" ? content : (older?.content ?? emptyContent);
     const diff = diffContent(before, version.content);
     return { version, older, newer: versions.at(index - 1), diff, shown: shownWith(diff), marks: marksOf(diff) };
-  }, [history, versionId, comparison, content]);
+  }, [versions, versionId, comparison, content]);
 
-  const past = useMemo(() => (history && at ? pastViewOf(history, at) : undefined), [history, at]);
+  const past = useMemo(() => (versions && at ? pastViewOf(versions, at) : undefined), [versions, at]);
 
-  return { history, error, view, past };
+  return { versions, error, view, past };
 }
 
 /** The workflow as it was at a point, from its versions. None when they do not hold a version the point names. */
-export function pastViewOf(history: WorkflowHistory, at: PastWorkflow): PastView | undefined {
+export function pastViewOf(versions: WorkflowVersion[], at: PastWorkflow): PastView | undefined {
   // Before a workflow's first version there was nothing in it.
   const versioned = (number: number) =>
-    number === 0 ? emptyContent : history.versions.find(each => each.number === number)?.content;
+    number === 0 ? emptyContent : versions.find(each => each.number === number)?.content;
   const then = versioned(at.version);
   const before = at.since === undefined ? then : versioned(at.since);
   if (!then || !before) return undefined;

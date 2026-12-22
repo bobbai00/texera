@@ -42,11 +42,6 @@ export interface WorkflowVersion {
   content: WorkflowContent;
 }
 
-export interface WorkflowHistory {
-  /** Newest first: the first is the workflow as it was saved last. */
-  versions: WorkflowVersion[];
-}
-
 /** Saves close together that are read as one stretch of work. */
 export interface WorkStretch {
   /** Newest first. */
@@ -55,18 +50,19 @@ export interface WorkStretch {
   before?: WorkflowVersion;
 }
 
-/** Every version of a workflow, newest first, from the backend's versions. */
-export function historyOf(records: VersionRecord[]): WorkflowHistory {
-  return {
-    versions: records
-      .toSorted((a, b) => b.vId - a.vId)
-      .map(record => ({
-        id: record.vId,
-        number: record.vNo,
-        savedAt: record.creationTime,
-        content: parseContent(record.content),
-      })),
-  };
+/**
+ * Every version of a workflow, newest first, from the backend's versions: the first is the workflow as it was saved
+ * last.
+ */
+export function historyOf(records: VersionRecord[]): WorkflowVersion[] {
+  return records
+    .toSorted((a, b) => b.vId - a.vId)
+    .map(record => ({
+      id: record.vId,
+      number: record.vNo,
+      savedAt: record.creationTime,
+      content: parseContent(record.content),
+    }));
 }
 
 /** Versions, newest first, in stretches: each saved within `gapMs` of the one before it is in the same stretch. */

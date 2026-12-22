@@ -43,7 +43,7 @@ describe("historyOf", () => {
     ];
 
     // The backend lists them newest first; listed the other way round, they are read in the same order.
-    const { versions } = historyOf(recordsOf(saves).toReversed());
+    const versions = historyOf(recordsOf(saves).toReversed());
 
     expect(versions.map(version => [version.savedAt, version.content])).toEqual([
       [3000, third],
@@ -59,7 +59,7 @@ describe("historyOf", () => {
   });
 
   it("reads the versions a Texera backend lists, each the whole workflow that its save saved", () => {
-    const { versions } = historyOf(history.versions);
+    const versions = historyOf(history.versions);
 
     expect(versions.map(version => version.id)).toEqual([681, 680, 679, 678, 677, 676, 675]);
     expect(versions.map(version => version.number)).toEqual([7, 6, 5, 4, 3, 2, 1]);
@@ -74,7 +74,7 @@ describe("historyOf", () => {
   it("reads a version saved without some parts of a workflow as having none of them, and one saved empty as empty", () => {
     const saved = { operations: first.operations, results: first.results, settings: { executionMode: "MATERIALIZED" } };
 
-    const [version] = historyOf([{ vId: 9, vNo: 1, creationTime: 1000, content: JSON.stringify(saved) }]).versions;
+    const [version] = historyOf([{ vId: 9, vNo: 1, creationTime: 1000, content: JSON.stringify(saved) }]);
 
     expect(version.content).toEqual({
       ...emptyContent,
@@ -82,11 +82,11 @@ describe("historyOf", () => {
       results: first.results,
       settings: { ...emptyContent.settings, executionMode: "MATERIALIZED" },
     });
-    expect(historyOf([{ vId: 9, vNo: 1, creationTime: 1000, content: "" }]).versions[0].content).toEqual(emptyContent);
+    expect(historyOf([{ vId: 9, vNo: 1, creationTime: 1000, content: "" }])[0].content).toEqual(emptyContent);
   });
 
   it("has no versions when the backend lists none", () => {
-    expect(historyOf([])).toEqual({ versions: [] });
+    expect(historyOf([])).toEqual([]);
   });
 });
 

@@ -675,7 +675,7 @@ export function WorkflowEditor({
       case "versions":
         return (
           <VersionList
-            history={workflowHistory.history}
+            versions={workflowHistory.versions}
             error={workflowHistory.error}
             shown={version}
             onOpen={openVersion}
@@ -741,7 +741,7 @@ export function WorkflowEditor({
           onClose={() => openVersion(undefined)}
         />
       )}
-      {version !== undefined && !past && workflowHistory.history && !versionView && (
+      {version !== undefined && !past && workflowHistory.versions && !versionView && (
         <EditorNotice
           role="alert"
           actions={
