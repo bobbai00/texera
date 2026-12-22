@@ -33,7 +33,7 @@ old shape, the old code goes in the step that replaces it, the examples are rewr
 | Step | What it ends in | Status |
 |---|---|---|
 | 1 | Back to workflows: no session kind; the workflow page has the session page's pieces; no Angular app; a new database | built, December 20, 2026 |
-| 2 | The new workflow: two kinds of nodes in the contract, the room, saving, the compiler, the editor, the agent and the examples | being built: part (a) built, December 20, 2026; part (b): piece 1 built, piece 2 stopped part-way on December 21, 2026, its tests and the agent's specs not yet passing (`HANDOVER.md`, "Where Step 2 Stopped") |
+| 2 | The new workflow: two kinds of nodes in the contract, the room, saving, the compiler, the editor, the agent and the examples | being built: part (a) built, December 20, 2026; part (b) built, December 21, 2026 (`HANDOVER.md`, "Where Step 2 Stands"); part (c) not started |
 | 3 | A result is a resource: kept, versioned, read by other workflows, reused | not started |
 | 4 | An operation is a record: what each run read and made, how, and who asked | not started |
 | 5 | Agents through the contract: one definition for REST and MCP, approval on runs, an outside agent in a workflow | not started |
@@ -134,21 +134,22 @@ The engine's plan (`LogicalPlanPojo`, operators and links) stays as it is, insid
 | An operation | A logical operator with the same id, its settings, and the settings its setting ports' reads fill: a version's path and file into a scan's file, a version into a UDF parameter |
 | A result that an operation reads through a data port | A link from the maker's output port to the reader's input port |
 | A kept result | Its maker's output is viewed (`opsToViewResult`) |
-| A run up to one result | The plan up to the result's maker (`upstreamOf`), which views the target's result and those kept upstream of it |
+| A run up to one result | The plan of the result's maker and the operations it reads from (`WorkflowToPlan.upstreamOf`), which views the target's result and each of theirs that is kept |
 | A read of an external resource | Nothing: it says where code came from, and step 4 records it |
 | From step 3, a read of a kept result | A read of the stored result |
 
 The compiler is `WorkflowToPlan` in `common/workflow-compiler`; `WorkflowGraph` beside it reads the content as a graph,
 checks the rules and refuses a workflow that breaks one, naming the node or edge, and a cycle of reads anywhere in the
-workflow, whatever the target. A version is named by its ids, so a rename breaks no workflow and no owner's email is
-copied into one: the compiler finds the path its operators take (`/dataset/<owner's email>/<name>/<version>`) for
-whoever compiles (`VersionPathResolver`, `FileResolver.versionPathsFor`), and refuses a read of a version that does not
-exist or that the person may not read, naming the read. An operation's settings are read as the compiling service read
-an operator before: a setting the operator does not have is left out. The compiling service takes a workflow wherever it
-took a plan, and its compile for the editor (`POST /compile`) answers the columns of each result (`resultSchemas`), and
-why each operation that does not compile does not (`operatorErrors`). The engine, its scheduler and their tests do not
-move. The React app and the agent service stop building plans: `frontend-react/src/lib/workflow/plan.ts` and the agent
-service's plan building go in step 2.
+workflow, whatever the target. A run then makes operators only for the target's maker and what it reads, so an operation
+the run does not need, such as one that reads a version the person may not read, does not refuse it. A version is named
+by its ids, so a rename breaks no workflow and no owner's email is copied into one: the compiler finds the path its
+operators take (`/dataset/<owner's email>/<name>/<version>`) for whoever compiles (`VersionPathResolver`,
+`FileResolver.versionPathsFor`), and refuses a read of a version that does not exist or that the person may not read,
+naming the read. An operation's settings are read as the compiling service read an operator before: a setting the
+operator does not have is left out. The compiling service takes a workflow wherever it took a plan, and its compile for
+the editor (`POST /compile`, `WorkflowToPlan.forEditing`) answers the columns of each result (`resultSchemas`), and why
+each operation that does not compile does not (`operatorErrors`); the rest is compiled. The engine, its scheduler and
+their tests do not move. The React app and the agent service build no plans.
 
 ## How A Run Is Asked For
 
@@ -236,14 +237,23 @@ holds no resource nodes and goes with the old document.
 | The side panels run from the area's top to its bottom, and an open card stays behind them, clear of the chat; the graph first shows between them, whole where it can be read so and otherwise from its left end at the size it is read at | `frontend-react/src/components/floating/`, `src/lib/resource-graph/view.ts` |
 | `bin/single-node` serves the React app at `/alpha/`, as the chart does, and runs the shared editing service | `bin/single-node/docker-compose.yml`, `envoy.yaml` and `.env` |
 | Saved workflows on the new shape: a version is the whole workflow, a copy has new ids, lineage comes from the reads; the compiler refuses a path held in a setting | `WorkflowContents` and `WorkflowLineage` in `common/resource/`, `WorkflowVersionResource`, `WorkflowToPlan.heldValueProblem` |
-| Piece 2, its tests not yet passing: the new canvas as the only editor; a change that breaks a rule refused in the room, and shown; the agent's tools on the new shape; the examples and their loaders | `frontend-react/src/features/workflow/`, `src/lib/workflow/rules.ts`, `frontend-react/shared-editing-service/`, `agent-service/src/agent/tools/`, `bin/texera-2-0/examples/` |
+| The new canvas as the only editor: two people at once put on resources, add operations, draw a read into a port, remove anything, undo and redo; a version, a step of a chat and a public workflow are shown on it to read | `frontend-react/src/features/workflow/`, `src/features/resource-graph/` |
+| The rules checked where a change is made, as the compiler checks them: the room takes back the part of a change that breaks one and tells its maker why, and the canvas offers no read that a port cannot take or that would close a cycle | `frontend-react/src/lib/workflow/rules.ts` and `document.ts`, `src/lib/resource-graph/edit.ts`, `frontend-react/shared-editing-service/` |
+| A run compiles only what it needs, and the editor's compile names why each operation it cannot compile cannot | `WorkflowToPlan.make` and `forEditing` |
+| A version is never changed once written, and a save that only moves nodes, or holds them in another order, makes none | `WorkflowVersionResource`, `WorkflowContents.sameButPlaces` |
+| The agent's tools and prompts on the new shape, with today's names | `agent-service/src/agent/tools/`, `agent-service/src/agent/prompts.ts` |
+| The examples and their loaders on the new shape | `bin/texera-2-0/examples/` |
+
+Left to step 3: the engine's live updates of a result read only an operation's first output (`ExecutionResultService`),
+so the tile of an operation's second result shows the first one's rows. A result that is a resource of its own keeps
+them apart.
 
 ## What Is Removed
 
 | Step | What goes |
 |---|---|
 | 1 | The SESSION kind and all that serves it; the Angular app and what builds, starts and documents it; the stack's old database |
-| 2 | The old document (operators, links, `operatorPositions`, part B's `resources`); `lib/workflow/plan.ts` and the agent service's plan building; the operator canvas and the Operators/Resources switch; the old examples |
+| 2 | The old document (operators, links, `operatorPositions`, part B's `resources`); `lib/workflow/plan.ts` and the agent service's plan building; the operator canvas and the Operators/Resources switch; the old examples; a version's path written by the app (`ResourceChip`, `lib/resource-path.ts`); a version's importance and the newest version rewritten by a move; `fast-json-patch` and `zjsonpatch`; the route that told who owns each dataset a workflow reads; `LogicalPlanPojo.upstreamOf` |
 | 3 | A result's expiry after a day; "0 rows" on a reused result |
 
 ## Where This Comes From

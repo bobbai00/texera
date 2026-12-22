@@ -1502,26 +1502,25 @@ of nodes, resources and operations, and no backward compatibility.
       uploads of the Hugging Face operators, and the agents of the Angular agent panel (the React app has its chat);
    7. changing a paused operator's settings during an execution (`POST /api/executions/{eid}/updates` on the
       Dashboard, `POST /compile/update` on the compiling service): it still takes a plan, as no app sends it.
-6. The test stack at http://127.0.0.1:18080 (Compose project `texera-react`) runs this branch since December 20, 2026:
-   the images `t20/texera-*:session2`, built from it with `bin/texera-2-0/build-images.sh` (the Dashboard, the unit and
-   the compiling service last at part (a) of step 2, `ec59aeefb`; the others at step 1, `79d78035c`), the four services
-   Compose builds from it, and the React app from this worktree's `frontend-react/dist`, which the front serves through
-   a bind mount, so a new `corepack yarn build` there changes what it serves. At step 1 its database was made new from
-   this branch's DDL, and the diabetes and brain-imaging demos were loaded again: alice's project "Diabetes research"
-   (6) with its 15 workflows (34 to 48), bob's three (52 to 54), and each one's "Local unit" (55 and 56). Workflow 57,
-   "Undiagnosed diabetes risk in NHANES", in project 6, is the user's own, put back after the database was made new by
-   `.claude/drafts/workflow-graph/step-1/before-reset/restore.py` in this worktree, beside its saved content. The
-   end-to-end tests registered their people there (`e2e-reader`, `e2e-project-owner`, `e2e-project-member`) and keep one
-   computing unit named "End-to-end tests" (58); the units they ended stay listed as ended (59, 79 and 117). The checks
-   of part (a) of step 2 made, as alice, the workflow "TEST step 2a pictures" (167, a copy of 41) and, on workflow 41,
-   the executions "TEST run up to one result" (76, 92 and 95) and "TEST refused batch size" (93 and 96), with two left
-   untitled by the routes they went through: 94, through the contract, and 97, of the pictures, on 167. Part (a) changed
-   no table, so the database was kept. The catalog and the agent find the shared editing service by
-   `SHARED_EDITING_ENDPOINT` in `bin/single-node/.env`; before part (a), the catalog looked on its own container, and
-   executing a workflow through the contract (`POST /api/v1/workflows/{rid}/executions`) answered 502. Since part (b),
-   single-node's gateway serves the React app too (`react-frontend`, the same `dist` through a bind mount).
-   Before, it ran `t20/*:s3`, built on December 15 from `t20/catalog` at `a945f3180` in the main checkout, with the
-   app of that checkout. To put that back, from the main checkout's `frontend-react/`, with `ANTHROPIC_API_KEY` set:
+6. The test stack at http://127.0.0.1:18080 (Compose project `texera-react`) runs this branch: the images
+   `t20/texera-*:session2`, built from it with `bin/texera-2-0/build-images.sh` on December 21, 2026 at `cfe21565d`
+   (nothing outside `frontend-react/` has changed since), the four services Compose builds from it, and the React app
+   from this worktree's `frontend-react/dist`, which the front serves through a bind mount, so a new
+   `corepack yarn build` there changes what it serves. Single-node's gateway serves the same `dist` (`react-frontend`).
+   The catalog and the agent find the shared editing service by `SHARED_EDITING_ENDPOINT` in `bin/single-node/.env`. On
+   December 21, 2026 its database was made new from this branch's DDL (`yarn stack:down`, then `yarn stack:up`), as the
+   new shape of a workflow keeps nothing of the old, and the diabetes and brain-imaging demos were loaded again: alice's
+   project "Diabetes research" (6) with its 15 workflows (34 to 48), bob's three (52 to 54), and each one's "Local unit"
+   (bob's 55, alice's 56). Workflow 57, "Undiagnosed diabetes risk in NHANES", in project 6, is the user's own:
+   `.claude/drafts/workflow-graph/step-2/before-reset/workflow_57.py` in this worktree saved it before the reset
+   (`save`), turned its operators and links into operations, results and reads (`convert`), and put it back with the
+   same id (`load`), beside its saved content. That reset showed that the test stack did not start `react-frontend`,
+   which single-node's gateway routes to since `fe9cf65d3`: the gateway opened no port, and every API call answered 502
+   until the test stack named it among what the gateway waits for (`96dd1aaaa`). The agent's check on the stack made and
+   deleted workflow 58 and chat 59. For step 2's pictures, alice made workflow 60, "TEST public copy for pictures", from
+   41's content outside the project, and made it public.
+   Before step 1, it ran `t20/*:s3`, built on December 15 from `t20/catalog` at `a945f3180` in the main checkout, with
+   the app of that checkout. To put that back, from the main checkout's `frontend-react/`, with `ANTHROPIC_API_KEY` set:
 
    ```bash
    corepack yarn stack:down && IMAGE_REGISTRY=t20 IMAGE_TAG=s3 corepack yarn stack:up
@@ -1533,101 +1532,94 @@ of nodes, resources and operations, and no backward compatibility.
    python3 bin/texera-2-0/examples/diabetes/load.py --gw http://127.0.0.1:18080 && python3 bin/texera-2-0/examples/brain-imaging/load.py --gw http://127.0.0.1:18080
    ```
 
-### Where Step 2 Stopped
+### Where Step 2 Stands
 
-On December 21, 2026, piece 2 of part (b) of step 2 stopped part-way, when the session building it ran out of usage.
-Its work was committed as it stood and pushed to the fork (`origin`, branch `claude/session-prototype-87ef29`) at the
-user's word. The commits after `88a3fc8e1`, oldest first:
+On December 21, 2026, piece 2 of part (b) stopped part-way when the session building it ran out of usage; its work was
+committed as it stood and pushed to the fork (`origin`, branch `claude/session-prototype-87ef29`) at `8ae867f9a`, at the
+user's word. That noon the user had the session that reviewed it build the rest itself ("i want you to start working on
+it directly. not rely on that builder anymore").
 
-| Commit | What | State |
-|---|---|---|
-| `b8d40ade8` | The server: saved workflows, versions, copies and lineage on the new shape; the compiler refuses a path held in a setting | Its specs pass (see below). By a staging slip it also deletes the app's operator canvas and what served it |
-| `a05fb57e4` | The app: the new canvas is the only editor, on the room's new shape | Type-checks, lint and prettier clean; its tests are not all rewritten |
-| `31f59f287` | The app's tests, partly rewritten | Unit project: 1,342 of 1,431 pass, 89 fail in 14 files; 306 type errors in 15 test and story files |
-| `81c73df34` | The agent service's tools and prompts on the new shape, partly done | Its code type-checks; 20 type errors in 4 specs; `bun test`: 798 of 826 pass |
-| `809d58017` | The 18 example workflows, single-node's Iris example and their loaders on the new shape | Not yet loaded on a stack |
-| this one | This section, and the design note's Status | |
+Piece 2 asked for five things, and all are done: every file an operation reads comes through a read of a version node,
+and the compiler refuses a setting or UDF parameter that holds a path (`heldValueProblem`); the agent names a version by
+`rid` and `vno`, found with its tools; rules 4 and 5 hold in the room for the agent and for other people, and the canvas
+shows the room's refusal; the operator canvas, the Operators/Resources switch, `plan.ts`, the agent's `toWorkflow` and
+the old model are gone, and nothing converts the old shape; and the stack was made new, the demos loaded again, and the
+pictures taken. Its commits, oldest first; none after `8ae867f9a` is pushed:
 
-What piece 2 asks, from the moderator's brief:
+| Commit | What |
+|---|---|
+| `b8d40ade8` to `8ae867f9a` | Piece 2 as it stood when it stopped, pushed: the server on the new shape; the new canvas as the only editor; the app's and the agent's tests partly rewritten; the examples and their loaders on the new shape |
+| `80c101dee`, `d103c0c15` | A save that only moves nodes writes no version (`WorkflowVersionResource`), which reverses choice 4 of piece 2; `zjsonpatch` goes from amber |
+| `7e0087299`, `1616c3149` | The agent's specs on the new shape, and what they showed: a read error names the file, the resource and the version, never a path; an operation that reads only results of disabled operations is refused with why (`nothingRead`) |
+| `c22bd5457`, `6acf66380` | The workflow library's tests on the new shape, and what they showed: the room takes a change back in the origin it is given (`keepRules`); a cycle's problem is keyed by every operation on it; reads stand in input-port order; `executablePart` leaves out what reads only results of operations left out |
+| `2ce6bc6ee` | A guest sees which versions a public workflow reads (`publicVersionNode`, from the File Service's public reads) |
+| `0fe50e0b6` | What the route's tests showed in the editor: only the page selects, which ended "Maximum update depth exceeded"; keys from a list a card's field opens stay in the card; a card open only to read offers no Remove; an added operation's card gives its first field the keyboard; an operation is renamed in its card |
+| `20bad0143` | The agent panel reads `edit_workflow`'s `operations` and `delete`, and a reference names a version by `vno` |
+| `bd5dd2edb` | The route's tests (with the room's refusals of rule 5 from the agent and of rule 4 from another person) and the stories on the new shape |
+| `0dfc16c36` | Two saves are compared by the ids of their nodes and reads, so a workflow saved in another order, as a loaded example is, makes no version on its first move |
+| `5eb299318` | A result's play button executes up to that result, not to its operation's first |
+| `d49c65608`, `cb91632e8` | The app writes no path of a version: `ResourceChip` and `lib/resource-path.ts` go, a capsule is titled by the version's name, and the file chooser finds a version by its number |
+| `e61f6bfa1`, `5e809037e` | `WorkflowDocument.addPort` and `removePort`, which nothing called, and `fast-json-patch` go |
+| `18d4a9200`, `b771a4d85` | The README and AGENTS.md on the new canvas; two tests wait for the editor as its own tests do |
+| `ac3fa5444`, `d2dc9c8c9` | The compiler: a run makes operators only for the target's maker and what it reads, and the editor's compile names why each operation it cannot compile cannot (`WorkflowToPlan.forEditing`); `WorkflowGraph` keeps rules 2 and 4: a port is a version setting, the operation's own parameter that takes a version, or its code, and the same read twice into one port is refused |
+| `cc0cd54a5` | The route that told anyone who may read a workflow the owner of each dataset it reads goes (`/executions/{wid}/result/downloadability`): only the Angular app called it |
+| `35e604aad`, `a9fe4de4b` | A version carries no importance; `WorkflowContents.differBeyondPlaces` takes the app's name, `sameButPlaces`; the forms of `WorkflowLineage` that took JSON text, which only specs used, go; the catalog's executions spec makes a user's token once |
+| `91544e76a` to `cfe21565d` | The agent, from the review: its resource tools keep the File Service's words to themselves and describe any version; a count of an operation's rows leaves out the records of the same result; a refusal without words says that it named no rule; an execution says which result its records are of; a batch checks the versions it reads, names new operations `new1`, `new2`, and reads each thing once; the workflow state gives the workflow alone |
+| `8452c5c1e` | The app's rules are the compiler's, one function each: a port is what the compiler takes as one, the same read twice into a port and an operation in a shape the rules cannot read are refused, and a cycle is refused only where a new read closes it |
+| `56737fcbe` | The shared editing service saves a room in the name of whoever changed it last, not of someone who only looked at it through the rooms' API before the save |
+| `6198f908e`, `d0992f4f5` | Only the test backend compares two saves but for places; AGENTS.md and the execution API say an execution up to a result is planned by the compiler |
+| `96dd1aaaa` | The test stack starts the React app that its gateway routes to (`react-frontend`): without it the gateway opened no port, and every call to the API answered 502 |
+| `edbea8543` | The room takes back only the part of a change that breaks a rule, and keeps the rest (`keepRules`, `takenBack`); a note changes through `changeNote`, an entry someone else removed stays removed, the room answers a change it cannot read with 400, and a setting that no longer gives a port takes away the reads into it |
+| `bc0c6ec1a` | A version's popover asks for it by its ids (`versionedResourceQuery`, `publicVersionedResourceQuery`): for a guest as anyone may, and for whoever is signed in among what they may open, a private version shared with them too |
+| `a08c2266a`, `012e45cd3` | A UDF's card closes its form once a parameter is declared (a declared one was taken for a refusal), names and describes for the keyboard a parameter that takes a version, and reads what is kept safely (`keptParameters`); a workflow's versions are a plain list (`historyOf`) |
+| `064aa2541` | From a review of the canvas: a card on it keeps its keys and gives the keyboard back to what opened it (`under-node.tsx`); the canvas deletes what is selected itself; a read is a line the keyboard reaches, with a Remove button in its operation's card; a note opens from the keyboard; the rail offers no operators while a past step is shown; the canvas and the editor are split into smaller files (`use-canvas-selection.ts`, `use-canvas-view.ts`, `canvas-pointers.tsx`, `use-operation-settings.tsx`, `comments-panel.tsx`, `code-window.tsx` and others) |
+| `792fc973f` | The canvas has React Flow measure again the nodes whose handles it lost (`useHandlesMeasured`): in one load in four, no line was drawn and no read could be started until the page was loaded again |
 
-1. Every file an operation reads comes through a read of a version node. No setting or UDF parameter that names a file
-   or a version holds a path. The compiler refuses one that does, with a test; the examples and the agent never write
-   one.
-2. The agent names a version by `rid` and `vno`, found with its tools (the version list), never from a path; its
-   prompt and its tools' descriptions say so.
-3. Rule 5 (no cycle) and rule 4 (a port takes what is read into it) hold in the room: an edit from the agent or another
-   person that would break one is refused in the room with a message, and the canvas shows that message.
-4. Delete as it goes: the operator canvas, the Operators/Resources switch, `plan.ts`, the agent's `toWorkflow`, the old
-   model. Nothing converts the old shape: the database is new.
-5. At the end, rebuild the stack with a new database, reload the demos, and take pictures at 1600 and 1920 wide of
-   alice's diabetes workflow as it first opens, a join (one operation, two reads in, one result out), an edit refused
-   because it would close a cycle, and the public copy of a workflow on the new canvas. Then report: commits, what ran,
-   pictures, choices (with each new name and the codebase word it follows), what is not done, questions.
+Checked on December 21, 2026 at `792fc973f`: from `frontend-react/`, `corepack yarn tsc -b --force`, `lint` and `format`
+pass, and so do the unit tests (120 files, 1,579 tests) and the storybook tests (16 files, 58); from `agent-service/`,
+`bun run typecheck`, `bun test` (854) and `bun run format:check`; from `api/`, `bun run check-drift`. The Scala suites
+were run at the commits that changed them, the last of which is `d2dc9c8c9`: the compiler's (292), the compiling
+service's compile route (55), `Resource` (79), the catalog's (80, with `ExecutionsSpec` and the lineage specs run again
+after `a9fe4de4b`) and `FileResolverSpec` (62) pass; amber's `org.apache.texera.web.*` ran 2,044 tests with one failure,
+for want of Python, as when piece 2 stopped, and the translator verify specs need `python3.12`, which this host lacks.
+One full unit run ended with an error React Query raised after `src/components/layout/sidebar.test.tsx` had finished
+("window is not defined"), with every test passing; it did not come back when that file ran alone or in the full runs
+after, and the layout is unchanged since step 1.
 
-Built:
+The test stack runs this branch (item 6 above). The pictures piece 2 asked for are in
+`.claude/drafts/workflow-graph/step-2/pictures-2026-12-21/` in this worktree, not in git, at 1600 and 1920 pixels wide:
+alice's diabetes workflow (41) as it first opens, its join "Estimate eGFR", a read refused because it would close a
+cycle, and a public copy (60) as bob sees it. `piece2-shots.cjs` beside them took them.
 
-1. Points 1 and 4 in the server and the app: `WorkflowToPlan` refuses a held path (`heldValueProblem`, with cases in
-   `WorkflowToPlanSpec`); versions hold whole documents (`WorkflowVersionResource`), copies get new ids
-   (`WorkflowContents.withNewIds`), lineage comes from reads (`WorkflowLineage`, the catalog's `Lineages.scala`). The
-   operator canvas, the switch, `plan.ts` and the old model are gone from the app. Server specs on `b8d40ade8`:
-   `WorkflowCompiler` 295, `Resource` 79, `ResourceCatalogService` 80 and `FileResolverSpec` 62 pass; in
-   `WorkflowCompilingService` the three resource specs (26, 18, 11) pass, and so does `WorkflowCompilingServiceRunSpec`
-   (12), which needs a Postgres on localhost:5432; the six translator verify specs need `python3.12`, which this host
-   lacks; amber's `org.apache.texera.web.*` ran 2,044 tests with one failure for want of Python. The full amber suite
-   was not run to the end: it hung in `PlanTextIntegrationSpec`, on a Python UDF.
-2. Point 3: `WorkflowDocument.add` and `read` return the problem and change nothing; the room API answers 409; the shared
-   editing service takes back a rule-breaking change from any other origin (`keepRules`) and records the refusal; the
-   editor shows it over the canvas (`use-workflow-editing.ts`, `resource-graph-canvas.tsx`).
-3. Point 2 in the agent's prompt (`prompts.ts`) and its `edit_workflow` reads (`workflow-edit-reads.ts`).
-4. The examples: no setting holds a path, and the loaders fill each version node's `rid` and `vno` from the version list.
-
-Left, in this order:
-
-1. Finish the tests. App: `document.test.ts`, `diff.test.ts`, `clipboard.test.ts`, the workflow route's
-   `$workflowId.test.tsx` (with the room-refusal cases), the validation, compilation, resources, operator-schema and
-   summary tests, the failing `read-into.test.tsx`, `chat-list.test.tsx`, `api.test.ts` and `server.test.ts`, and the
-   editor, canvas, cards, put-resource, add-operation and versioned-resource-page stories. Agent: the specs that fail
-   (`read_file`, `readFileStart`, the shipped skills, `persistWorkflow`, `keep_as_dataset`, `compileWorkflowAsync` and
-   others). A test that shows a product bug is fixed in the product, not bent to it.
-2. Small product fixes: a refusal the room recorded before a page opened shows when it opens (`use-workflow-editing.ts`
-   should count only refusals after entry); the agent panel's `src/features/agent/turns.ts` still reads `edit_workflow`'s
-   old `input.operators`; a comment in `src/lib/workflow/operator-schema.ts` names `resultsMadeBy`; `formBinding` may
-   hold operation ids that `WorkflowContents.withNewIds` does not move.
-3. Two libraries nothing uses now: `fast-json-patch` 3.1.1 (`frontend-react/package.json`, with `yarn.lock`) and
-   `zjsonpatch` 0.4.16 (`amber/build.sbt`, `amber/LICENSE-binary-java`, after a dist build and the license check).
-4. Every check: from `frontend-react/`, `npx tsc --noEmit -p tsconfig.app.json`, `npx tsc --noEmit -p
-   tsconfig.service.json`, eslint and prettier on the changed files, `npx vitest run --project unit` and `--project
-   storybook`; from `agent-service/`, `bun run typecheck` and `bun test`; from `api/`, `bun run check-drift` and
-   `bun test`; the sbt specs above, with the build database's settings (on this host,
-   `.claude/drafts/workflow-graph/step-2/sbt-env.sh` in this worktree, not in git, which points sbt at the container
-   `session-prototype-build-pg` on 127.0.0.1:15441).
-5. The stack: build the images (`bin/texera-2-0/build-images.sh --only <list> t20/session2`: the Dashboard, the
-   compiling service, the unit, the catalog, the shared editing service, the agent and the front) and `corepack yarn
-   build` the app; then, from `frontend-react/` with `ANTHROPIC_API_KEY` set, `corepack yarn stack:down && IMAGE_REGISTRY=t20
-   IMAGE_TAG=session2 corepack yarn stack:up` makes its database new (`stack:down` removes the volumes). Reload both
-   demos with the two `load.py` commands of item 6 above, and list what the checks name TEST there. The new database
-   drops the user's own workflow 57, "Undiagnosed diabetes risk in NHANES", which step 1 put back with
-   `.claude/drafts/workflow-graph/step-1/before-reset/restore.py`: its saved content is in the old shape, which nothing
-   reads now, so it comes back only if someone redraws it in the new shape. Ask the user before making the database
-   new.
-6. The four pictures, into `.claude/drafts/workflow-graph/step-2/`: `piece2-shots.cjs` there (not in git) takes the out
-   folder, alice's diabetes workflow id, the join's name, the name of an operation after the join, and a public
-   workflow's id that bob may not edit.
-7. The design note's "What Step 2 Has Built" and Status, this section, and the report. Then part (c): the end-to-end
-   specs (with `frontend-react/e2e/support/backend.ts`) and the two-person diabetes script on the new canvas.
-
-Choices made in piece 2 that nobody has confirmed yet:
+Choices made in piece 2, as they stand:
 
 1. A read's port and file are asked for in a dialog; where one port can take it and no file is needed, it is drawn at
    once. A read that would close a cycle is refused before anything is asked.
 2. Delete skips operations someone else holds; reads stay anyone's to change.
 3. A version put on a workflow that has it already is shown, not put on twice.
-4. A save that only moves nodes is written into the newest version (the server and the mock API alike), so the newest
-   version is always the workflow as saved.
+4. Reversed on December 21: a version is never changed once written, and a save that only moves nodes, or holds them
+   in another order, makes none (`WorkflowContents.sameButPlaces`), as the record of an execution (step 4) names the
+   version that ran.
 5. A setting read from the canvas is hidden in the card and listed under "Reads"; a UDF parameter that takes a version
    says to read one from the canvas.
 6. The two look questions stay with the user: whether a plain load is drawn folded into its resource, and whether an
    operation is a round mark or a labelled pill.
+
+Limits found while finishing it, left as they are:
+
+1. The engine's live result updates read only an operation's first output (`ExecutionResultService`, "using the first
+   port for now"), so the tile of an operation's second result shows the first one's rows. Paging already takes a
+   port. Step 3, where a result becomes a resource, keeps them apart.
+2. The canvas offers no way to add a port to an operation, such as a UDF with more inputs or outputs: the React app
+   never did.
+3. A read is drawn only with the pointer: the keyboard reaches each line and removes it, but cannot draw a new one.
+4. A screen reader hears a read of a version as "a version", not by the version's name.
+5. When a card closes while the keyboard is in a list the card opened (a select or a menu, drawn outside the card), the
+   keyboard is not given back to what opened the card.
+
+Next, part (c): the end-to-end page object and specs on the new canvas, starting from
+`frontend-react/e2e/support/backend.ts` (a start of it is `.claude/drafts/workflow-graph/step-2/e2e-groundwork.patch` in
+this worktree, not in git), the README's lines on them, and the two-person diabetes run. Then steps 3 to 5.
 
 ## How To Run And Check
 
