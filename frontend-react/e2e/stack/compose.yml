@@ -104,6 +104,8 @@ services:
       - notebook-migration-service
       - jupyter
       - bio-mcp-service
+      # The gateway routes the site's address to it, and opens no port until it can find every service it routes to.
+      - react-frontend
   # Built from frontend-react/; it opens and saves workflows as each person, through the Dashboard Service.
   shared-editing-service:
     container_name: texera-react-shared-editing-service
