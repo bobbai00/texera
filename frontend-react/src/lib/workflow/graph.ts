@@ -20,7 +20,7 @@
 // How the operations of a workflow follow one another: an operation comes after every operation whose result it reads.
 // What is executed, in what order, and what closes a cycle are read from here.
 
-import type { WorkflowContent } from "./model";
+import type { OperationNode, Read, WorkflowContent } from "./model";
 
 type Graph = Pick<WorkflowContent, "operations" | "results" | "reads">;
 
@@ -71,26 +71,36 @@ export function cycleIn(graph: Graph): string[] | undefined {
 }
 
 /**
- * The workflow with each operation that cannot be executed disabled, as `problems` names them by id, and every
- * operation that reads a result of one, which cannot be executed either. The services leave a disabled operation out.
+ * The workflow with each operation an execution leaves out disabled, as the services leave a disabled operation out,
+ * and with it what it makes. Left out is an operation that is disabled, one that `problems` names by its id, and one
+ * that reads into one of its data ports only results of operations that are left out: the services could connect that
+ * port to nothing. A port that also reads a result of an operation that is executed keeps its operation in, as the
+ * agent has it.
  */
 export function executablePart<W extends Graph>(workflow: W, problems: Record<string, unknown>): W {
-  const out = new Set(workflow.operations.map(operation => operation.id).filter(id => id in problems));
-  const readers = readersOf(workflow);
-  const waiting = [...out];
-  for (let id = waiting.pop(); id !== undefined; id = waiting.pop()) {
-    for (const reader of readers.get(id) ?? []) {
-      if (out.has(reader)) continue;
-      out.add(reader);
-      waiting.push(reader);
-    }
-  }
-  if (out.size === 0) return workflow;
+  const out = new Set(
+    workflow.operations.filter(each => each.disabled === true || each.id in problems).map(each => each.id)
+  );
+  const makers = makersOf(workflow);
+  const madeByOneOut = (read: Read) => {
+    const maker = makers.get(read.resource);
+    return maker !== undefined && out.has(maker);
+  };
+  const readsOnlyWhatIsOut = ({ id, inputPorts }: OperationNode) =>
+    inputPorts.some(({ portID }) => {
+      const reads = workflow.reads.filter(read => read.operation === id && read.port === portID);
+      return reads.length > 0 && reads.every(madeByOneOut);
+    });
+  // Each operation left out can leave out those that read from it, and they theirs in turn.
+  let more: OperationNode[];
+  do {
+    more = workflow.operations.filter(each => !out.has(each.id) && readsOnlyWhatIsOut(each));
+    more.forEach(each => out.add(each.id));
+  } while (more.length > 0);
+  if (workflow.operations.every(each => each.disabled === true || !out.has(each.id))) return workflow;
   return {
     ...workflow,
-    operations: workflow.operations.map(operation =>
-      out.has(operation.id) ? { ...operation, disabled: true } : operation
-    ),
+    operations: workflow.operations.map(each => (out.has(each.id) ? { ...each, disabled: true } : each)),
   };
 }
 

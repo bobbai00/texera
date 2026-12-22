@@ -145,10 +145,10 @@ interface Above {
 
 /**
  * Which boxes stand over which where they share a column: the results each operation reads, in the order their
- * operators stand on the workflow's canvas from the top, and where two stand as high, in the order of its input ports;
- * then the versions it reads; and the results of one that makes several, in the order of its output ports. A pair that
- * would turn round the ones before it, by way of others, is left out: dagre leaves out of a column the boxes whose
- * pairs go round in a circle.
+ * operators stand on the workflow's canvas from the top, and where two stand as high, in the order of the input ports
+ * they are read into, and of the workflow where they are read into one; then the versions it reads; and the results of
+ * one that makes several, in the order of its output ports. A pair that would turn round the ones before it, by way of
+ * others, is left out: dagre leaves out of a column the boxes whose pairs go round in a circle.
  */
 function inReadingOrder(graph: ResourceGraph, boxOf: Map<string, string>, positions: Record<string, Point>): Above[] {
   const madeBy = new Map(graph.resources.flatMap(node => (node.kind === "result" ? [[node.id, node.operation]] : [])));
@@ -156,6 +156,11 @@ function inReadingOrder(graph: ResourceGraph, boxOf: Map<string, string>, positi
   const heightOf = (resource: string) => {
     const operation = madeBy.get(resource);
     return operation === undefined ? Infinity : (positions[operation]?.y ?? 0);
+  };
+  /** Where a port of an operation stands among its input ports: any port that reads no result after them all. */
+  const placeOf = ({ node }: Operation, port: string) => {
+    const place = node.inputPorts.findIndex(each => each.portID === port);
+    return place < 0 ? node.inputPorts.length : place;
   };
   const under = new Map<string, string[]>();
   /** Whether a box already stands over another, by way of the pairs kept so far. */
@@ -173,12 +178,15 @@ function inReadingOrder(graph: ResourceGraph, boxOf: Map<string, string>, positi
     }
   };
   for (const operation of graph.operations) {
+    // A sort keeps the order of those it finds alike: the workflow's.
     const read = operation.reads
-      .flatMap(({ resource }, index) => {
+      .flatMap(({ resource, port }) => {
         const box = boxOf.get(resource);
-        return box === undefined || box === operation.id ? [] : [{ box, height: heightOf(resource), index }];
+        return box === undefined || box === operation.id
+          ? []
+          : [{ box, height: heightOf(resource), place: placeOf(operation, port) }];
       })
-      .toSorted((a, b) => (a.height === b.height ? a.index - b.index : a.height < b.height ? -1 : 1));
+      .toSorted((a, b) => (a.height === b.height ? a.place - b.place : a.height < b.height ? -1 : 1));
     keepOrder(read.map(({ box }) => box));
     if (joinedResult(operation) === undefined) keepOrder(operation.makes);
   }

@@ -122,12 +122,15 @@ export function AddedResourceCard({ resource }: { resource: AddedResource }) {
   );
 }
 
-/** A picked dataset or model, as a chip: in the box where a message is written, or on a message that was sent. */
+/**
+ * A picked dataset or model, as a chip: in the box where a message is written, or on a message that was sent. Its
+ * title names the version too, where it has one.
+ */
 export function ResourceChip({ resource, onRemove }: { resource: ResourceReference; onRemove?: () => void }) {
   const { singular, icon: Icon } = resourceKinds[resource.kind];
   return (
     <span
-      title={resource.path ?? resource.name}
+      title={resource.version ? `${resource.name} · ${resource.version}` : resource.name}
       className={chipLook}>
       <Icon
         aria-hidden

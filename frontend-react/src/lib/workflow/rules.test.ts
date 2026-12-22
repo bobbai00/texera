@@ -89,7 +89,13 @@ function limitWith(inputPorts: string[], outputPorts: string[]): Partial<Workflo
   const ports = [...new Set(outputPorts)];
   return {
     operations: [limit],
-    results: ports.map(each => ({ id: `odd:${each}`, operation: "odd", port: each, kept: false, position: limit.position })),
+    results: ports.map(each => ({
+      id: `odd:${each}`,
+      operation: "odd",
+      port: each,
+      kept: false,
+      position: limit.position,
+    })),
   };
 }
 
@@ -122,7 +128,10 @@ describe("shapeProblems", () => {
     ["Something on the workflow has no id.", () => adding({ notes: [note("", { x: 0, y: 0 })] })],
     ["Two things on the workflow are penguins.", () => adding({ notes: [note("penguins", { x: 0, y: 0 })] })],
     ["Two things on the workflow are scan->filter:0.", () => adding({ reads: [read("scan", "filter")] })],
-    ["Limit has a port input-01, which is not named input-<place>.", () => adding(limitWith(["input-01"], ["output-0"]))],
+    [
+      "Limit has a port input-01, which is not named input-<place>.",
+      () => adding(limitWith(["input-01"], ["output-0"])),
+    ],
     ["Limit has a port out-0, which is not named output-<place>.", () => adding(limitWith(["input-0"], ["out-0"]))],
     ["Limit has two ports input-0.", () => adding(limitWith(["input-0", "input-0"], ["output-0"]))],
     ["Limit has two ports output-0.", () => adding(limitWith(["input-0"], ["output-0", "output-0"]))],
@@ -130,7 +139,9 @@ describe("shapeProblems", () => {
       "A result is made by an operation that is not on the workflow.",
       () =>
         adding({
-          results: [{ id: "gone:output-0", operation: "gone", port: "output-0", kept: false, position: { x: 0, y: 0 } }],
+          results: [
+            { id: "gone:output-0", operation: "gone", port: "output-0", kept: false, position: { x: 0, y: 0 } },
+          ],
         }),
     ],
     [
@@ -275,6 +286,36 @@ describe("changeProblem", () => {
     expect(changeProblem(saved, { ...saved, notes: [] })).toBeUndefined();
     expect(changeProblem(saved, { ...saved, reads: [...saved.reads, read("join", "filter")] })).toBe(
       "That would close a cycle: Filter → Hash Join → Filter."
+    );
+  });
+
+  it("refuses nothing for a rule broken before that reads otherwise after the change", () => {
+    const stray: Read = { id: "stray", resource: "elsewhere", operation: "filter", port: "input-0" };
+    const saved = adding({ reads: [stray, read("join", "filter")] });
+
+    // The operation the problems name is renamed.
+    const renamed = {
+      ...saved,
+      operations: saved.operations.map(each => (each.id === "filter" ? { ...each, name: "Heavy ones" } : each)),
+    };
+    expect(shapeProblems(renamed)).toEqual([
+      "Heavy ones reads something that is not on the workflow.",
+      "That would close a cycle: Heavy ones → Hash Join → Heavy ones.",
+    ]);
+    expect(changeProblem(saved, renamed)).toBeUndefined();
+
+    // The cycle is found from another of its operations.
+    const foundFromJoin = { ...saved, operations: saved.operations.toReversed() };
+    expect(cycleProblem(foundFromJoin)).toBe("That would close a cycle: Hash Join → Filter → Hash Join.");
+    expect(changeProblem(saved, foundFromJoin)).toBeUndefined();
+  });
+
+  it("refuses a read that breaks a rule anew, though another broke it before in the same words", () => {
+    const stray = (id: string): Read => ({ id, resource: "elsewhere", operation: "filter", port: "input-0" });
+    const saved = adding({ reads: [stray("a")] });
+
+    expect(changeProblem(saved, { ...saved, reads: [...saved.reads, stray("b")] })).toBe(
+      "Filter reads something that is not on the workflow."
     );
   });
 });

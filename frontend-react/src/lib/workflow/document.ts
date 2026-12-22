@@ -197,19 +197,20 @@ export function changesProblem(doc: Y.Doc, base: WorkflowContent, next: Workflow
   return problem;
 }
 
-/** What takes back a change that breaks a rule, so that it does not take back its own. */
+/** What takes back a change that breaks a rule, so that it does not take back its own, and says why. */
 const keeper = Symbol("keeper");
 
 /**
  * Keeps a document to the rules of the workflow's shape, as the room does for everyone in it: a change that breaks
  * one, whoever made it, is taken back at once, and the room says why (refusedChangeOf). Each person's canvas offers no
  * such change, but two changes made at once can break one together, as two reads that close a cycle between them.
+ * `by` is what a change that takes one back is made by, so that whoever keeps the document can tell it from anyone's.
  * Returns what stops it.
  */
-export function keepRules(doc: Y.Doc): () => void {
+export function keepRules(doc: Y.Doc, by: unknown = keeper): () => void {
   let kept = readContent(doc);
   const guard = (transaction: Y.Transaction) => {
-    if (transaction.origin === keeper) return;
+    if (transaction.origin === by) return;
     const now = readContent(doc);
     const problem = transaction.origin === filling ? undefined : changeProblem(kept, now);
     if (problem === undefined) {
@@ -218,9 +219,9 @@ export function keepRules(doc: Y.Doc): () => void {
     }
     const taken = kept;
     doc.transact(() => {
-      applyChanges(doc, now, taken, keeper);
+      applyChanges(doc, now, taken);
       refuse(doc, problem);
-    }, keeper);
+    }, by);
   };
   doc.on("afterTransaction", guard);
   return () => doc.off("afterTransaction", guard);
