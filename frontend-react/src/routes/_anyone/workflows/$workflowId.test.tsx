@@ -1534,8 +1534,9 @@ describe("an operation someone else is editing", () => {
     const leftOut = await leaveOut();
     expect(leftOut).toBeChecked();
     await user.click(leftOut);
-    await waitFor(() => expect(savedOperation(wid, "limit")).toMatchObject({ disabled: false }));
-    expect(savedOperation(wid, "scan")).toMatchObject({ disabled: false });
+    // An operation turned back on is kept as one that was never left out.
+    await waitFor(() => expect(savedOperation(wid, "limit")).not.toHaveProperty("disabled"));
+    expect(savedOperation(wid, "scan")).not.toHaveProperty("disabled");
 
     markOf("Limit").focus();
     const cut = readPiece(copyFromCanvas("cut"));
@@ -2374,15 +2375,16 @@ class ProcessTupleOperator(UDFOperatorV2):
     expect(reads).toHaveTextContent(/^Readsweightsresnet v3$/);
   });
 
-  it("names a read into a parameter that the code does not declare by the parameter", async () => {
+  it("takes away the read into a parameter once the card reads code that does not declare the parameter", async () => {
     const { wid } = addModelWorkflow("pass");
     await openEditor(wid);
 
     const card = await openCard("Python UDF");
 
-    const reads = within(card).getByRole("region", { name: "Reads" });
-    expect(await within(reads).findByText("resnet v3")).toBeVisible();
-    expect(reads).toHaveTextContent(/^Readsweightsresnet v3$/);
+    // The code declares no parameter, so the operation has none to read the version into: the read goes with it.
+    await waitFor(() => expect(savedContent(wid).reads.map(each => each.id)).not.toContain("resnet->udf:weights"));
+    expect(within(card).queryByRole("region", { name: "Reads" })).not.toBeInTheDocument();
+    expect(canvas().querySelector('.react-flow__edge[data-id="resnet->udf:weights"]')).toBeNull();
   });
 });
 

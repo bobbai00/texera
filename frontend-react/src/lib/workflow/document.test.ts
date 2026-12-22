@@ -35,13 +35,12 @@ import { freshPiece, pieceOf } from "./clipboard";
 import { codeProperty } from "./code";
 import {
   applyChanges,
-  changesProblem,
   isAt,
   keepRules,
   lineageOf,
   progressOf,
   readContent,
-  refusedChangeOf,
+  refusalOf,
   WorkflowDocument,
   writeContent,
 } from "./document";
@@ -50,6 +49,7 @@ import {
   defaultSettings,
   emptyContent,
   type NoteComment,
+  type OperationNode,
   placesOf,
   type Read,
   settingPort,
@@ -173,6 +173,17 @@ function roomOf(content: WorkflowContent): Y.Doc {
   keepRules(room);
   return room;
 }
+
+/** The last change a room refused, as every canvas in it reads it. */
+function refusedIn(room: Y.Doc) {
+  const canvas = new WorkflowDocument(room);
+  const refused = canvas.refused();
+  canvas.destroy();
+  return refused;
+}
+
+/** A note on the pipeline, below it, with its first comment. */
+const noteBy = (comment: NoteComment) => note("note", { x: 0, y: 300 }, comment);
 
 /** Someone who comes into a room: their canvas holds what the room holds. */
 function enter(room: Y.Doc): WorkflowDocument {
@@ -344,6 +355,17 @@ describe("WorkflowDocument", () => {
       expect(operationOf(document, "limit")).not.toHaveProperty("disabled");
     });
 
+    it("keeps no `disabled` of an operation turned on again, so that turning it off and on changes nothing", () => {
+      const document = pipeline();
+      const before = document.content();
+
+      document.patchOperation("limit", { disabled: true });
+      document.patchOperation("limit", { disabled: false });
+
+      expect(operationOf(document, "limit")).not.toHaveProperty("disabled");
+      expect(document.content()).toEqual(before);
+    });
+
     it("keeps a result when the workflow is executed, or stops keeping it, and changes nothing that is so already", () => {
       const document = pipeline();
       const kept = () => document.content().results.find(each => each.id === "limit:output-0")?.kept;
@@ -438,13 +460,23 @@ describe("WorkflowDocument", () => {
 
       expect(document.content()).toBe(before);
     });
+
+    it("refuses a piece whose operation is not in the shape the rules read, as one pasted from elsewhere may be", () => {
+      const document = pipeline();
+      const before = document.content();
+      const portless = { ...operation("Sort", "sort"), inputPorts: undefined } as unknown as OperationNode;
+
+      expect(document.add(piece([portless]))).toBe("Sort lists no input ports.");
+
+      expect(document.content()).toBe(before);
+    });
   });
 
   describe("notes", () => {
     it("starts a note at a place with its first comment, and adds replies after it", () => {
       const document = pipeline();
 
-      expect(document.addNote({ x: 0, y: 300 }, fromAda, "note")).toBe("note");
+      expect(document.add({ notes: [noteBy(fromAda)] })).toBeUndefined();
       document.addComment("note", fromGrace);
 
       expect(document.content().notes).toEqual([note("note", { x: 0, y: 300 }, fromAda, fromGrace)]);
@@ -452,7 +484,7 @@ describe("WorkflowDocument", () => {
 
     it("changes what a comment says, removes one, and removes a note with its last comment", () => {
       const document = pipeline();
-      document.addNote({ x: 0, y: 300 }, fromAda, "note");
+      document.add({ notes: [noteBy(fromAda)] });
       document.addComment("note", fromGrace);
       const comments = () => document.content().notes[0]?.comments;
 
@@ -468,7 +500,7 @@ describe("WorkflowDocument", () => {
 
     it("moves a note and removes it as it does any node", () => {
       const document = pipeline();
-      document.addNote({ x: 0, y: 300 }, fromAda, "note");
+      document.add({ notes: [noteBy(fromAda)] });
 
       document.move({ note: { x: 40, y: 400 } });
       expect(document.content().notes[0]?.position).toEqual({ x: 40, y: 400 });
@@ -488,6 +520,20 @@ describe("WorkflowDocument", () => {
 
       document.setSetting("limit", "offset", undefined);
       expect(operationOf(document, "limit")?.settings).toEqual({ ...limit.settings, limit: 25 });
+    });
+
+    it("takes the read into a parameter that no longer takes a version with it, as one step to undo", async () => {
+      const document = workshop();
+      document.read(readParameter("resnet", "udf", "weights"));
+      await apart();
+      const [weights] = udf.settings.uiParameters as { inputType?: string }[];
+      const weighted = document.content();
+
+      document.setSetting("udf", "uiParameters", [{ ...weights, inputType: undefined }]);
+      expect(ids(document.content().reads)).not.toContain("resnet->udf:weights");
+
+      document.undo();
+      expect(document.content()).toEqual(weighted);
     });
 
     it("keeps an operation's code as text to type into, and saves it as the setting it is", () => {
@@ -529,7 +575,7 @@ describe("WorkflowDocument", () => {
   describe("places", () => {
     it("moves nodes of every kind, and ignores the place of one that is not there", () => {
       const document = pipeline();
-      document.addNote({ x: 0, y: 300 }, fromAda, "note");
+      document.add({ notes: [noteBy(fromAda)] });
       const places = {
         scan: { x: 40, y: 40 },
         "scan:output-0": { x: 120, y: 40 },
@@ -620,7 +666,7 @@ describe("WorkflowDocument", () => {
 
     it("keeps both of two comments made in one note at the same moment", () => {
       const mine = pipeline();
-      mine.addNote({ x: 0, y: 300 }, fromAda, "note");
+      mine.add({ notes: [noteBy(fromAda)] });
       const theirs = copyOf(mine);
 
       // Neither has heard of the other's comment yet.
@@ -873,9 +919,42 @@ describe("applyChanges", () => {
     expect(mine.content().settings.dataTransferBatchSize).toBe(50);
     expect(isAt(mine.doc, before)).toBe(false);
   });
+
+  it("leaves removed what someone else removed meanwhile: a node, a read into it, and its place", () => {
+    const mine = pipeline();
+    const { base, next } = edited(mine.content(), copy => ({
+      ...copy,
+      operations: copy.operations.map(each =>
+        each.id === "limit" ? { ...each, name: "First ten", position: { x: 900, y: 0 } } : each
+      ),
+      reads: copy.reads.map(each => (each.id === "filter->limit:0" ? { ...each, port: "input-1" } : each)),
+    }));
+    // Meanwhile the limit goes, with the read of the filter's result into it.
+    mine.remove(["limit"]);
+
+    applyChanges(mine.doc, base, next);
+
+    expect(ids(mine.content().operations)).not.toContain("limit");
+    expect(ids(mine.content().reads)).not.toContain("filter->limit:0");
+    expect(mine.doc.getMap("positions").has("limit")).toBe(false);
+  });
+
+  it("changes a note's comments one by one, keeping one someone else added meanwhile", () => {
+    const mine = pipeline();
+    mine.add({ notes: [noteBy(fromAda)] });
+    const { base, next } = edited(mine.content(), copy => ({
+      ...copy,
+      notes: copy.notes.map(each => ({ ...each, comments: [{ ...fromAda, content: "Use mm" }] })),
+    }));
+    mine.addComment("note", fromGrace);
+
+    applyChanges(mine.doc, base, next);
+
+    expect(mine.content().notes[0]?.comments).toEqual([{ ...fromAda, content: "Use mm" }, fromGrace]);
+  });
 });
 
-describe("changesProblem", () => {
+describe("refusalOf", () => {
   it("says why the room would refuse changes, and changes nothing", () => {
     const mine = pipeline();
     const before = progressOf(mine.doc);
@@ -884,7 +963,7 @@ describe("changesProblem", () => {
       reads: [...copy.reads, read("limit", "filter")],
     }));
 
-    expect(changesProblem(mine.doc, base, next)).toBe("That would close a cycle: Filter → Limit → Filter.");
+    expect(refusalOf(mine.doc, base, next)).toBe("That would close a cycle: Filter → Limit → Filter.");
 
     expect(isAt(mine.doc, before)).toBe(true);
   });
@@ -896,7 +975,7 @@ describe("changesProblem", () => {
       operations: copy.operations.map(each => ({ ...each, name: `${each.name} again` })),
     }));
 
-    expect(changesProblem(mine.doc, base, next)).toBeUndefined();
+    expect(refusalOf(mine.doc, base, next)).toBeUndefined();
   });
 
   it("judges changes against the room as it is now, with what others changed since they were read", () => {
@@ -905,12 +984,12 @@ describe("changesProblem", () => {
       ...copy,
       reads: [...copy.reads, read("sample", "filter")],
     }));
-    expect(changesProblem(mine.doc, base, next)).toBeUndefined();
+    expect(refusalOf(mine.doc, base, next)).toBeUndefined();
 
     // Meanwhile, in the room: the sample reads the limit's result too, which closes a cycle with the change.
     mine.read(read("limit", "sample"));
 
-    expect(changesProblem(mine.doc, base, next)).toBe("That would close a cycle: Filter → Limit → Sample → Filter.");
+    expect(refusalOf(mine.doc, base, next)).toBe("That would close a cycle: Filter → Limit → Sample → Filter.");
   });
 });
 
@@ -926,8 +1005,8 @@ describe("keepRules", () => {
     applyChanges(room, base, next, "agent");
 
     expect(readContent(room)).toEqual(base);
-    expect(refusedChangeOf(room)?.message).toBe("That would close a cycle: Filter → Limit → Filter.");
-    expect(refusedChangeOf(room)?.at).toBeGreaterThanOrEqual(start);
+    expect(refusedIn(room)?.message).toBe("That would close a cycle: Filter → Limit → Filter.");
+    expect(refusedIn(room)?.at).toBeGreaterThanOrEqual(start);
   });
 
   it("takes back the change of two people that breaks a rule together, though each kept the rules alone", () => {
@@ -949,6 +1028,46 @@ describe("keepRules", () => {
     expect(ada.refused()).toEqual(grace.refused());
   });
 
+  it("takes back only the part of a change that breaks a rule, as of what someone changed while offline", () => {
+    const room = roomOf(pipelineContent());
+    const ada = enter(room);
+    const grace = enter(room);
+    const sort = operation("Sort", "sort");
+
+    // Ada renames the limit and adds a sort of the filter's result, while Grace removes the filter.
+    ada.patchOperation("limit", { name: "First ten" });
+    expect(ada.add(piece([sort], [read("filter", "sort")]))).toBeUndefined();
+    grace.remove(["filter"]);
+    sync(room, grace);
+    sync(room, ada);
+
+    const kept = readContent(room);
+    expect(kept.operations.find(each => each.id === "limit")?.name).toBe("First ten");
+    expect(ids(kept.operations)).toEqual(["limit", "scan", "sort"]);
+    expect(ids(kept.reads)).not.toContain("filter->sort:0");
+    expect(refusedIn(room)?.message).toBe("Sort reads something that is not on the workflow.");
+    expect(ada.content()).toEqual(kept);
+  });
+
+  it("takes back an operation that a client wrote in a shape the rules cannot read, with what it makes", () => {
+    const room = roomOf(pipelineContent());
+    const before = readContent(room);
+    const sort = operation("Sort", "sort");
+
+    // A client writes the document as it likes: here an operation with no settings, and the result it makes.
+    room.transact(() => {
+      room
+        .getMap<Y.Map<unknown>>("operations")
+        .set("sort", new Y.Map<unknown>(Object.entries({ ...sort, settings: null })));
+      room
+        .getMap<unknown>("results")
+        .set("sort:output-0", { id: "sort:output-0", operation: "sort", port: "output-0", kept: false });
+    }, "a client");
+
+    expect(readContent(room)).toEqual(before);
+    expect(refusedIn(room)?.message).toBe("Sort has no settings.");
+  });
+
   it("checks no filling, and takes back only what breaks a rule anew, as of a workflow saved broken", () => {
     const broken = { ...pipelineContent(), reads: [...pipelineContent().reads, read("limit", "filter")] };
     const room = new Y.Doc();
@@ -962,7 +1081,7 @@ describe("keepRules", () => {
     sync(room, person);
 
     expect(readContent(room).operations.find(each => each.id === "limit")?.name).toBe("First ten");
-    expect(refusedChangeOf(room)).toBeUndefined();
+    expect(refusedIn(room)).toBeUndefined();
   });
 
   it("makes its take-backs with the origin it is given, so that whoever keeps the room can tell them from anyone's", () => {
@@ -994,6 +1113,6 @@ describe("keepRules", () => {
     applyChanges(room, base, next);
 
     expect(readContent(room).reads).toContainEqual(read("limit", "filter"));
-    expect(refusedChangeOf(room)).toBeUndefined();
+    expect(refusedIn(room)).toBeUndefined();
   });
 });

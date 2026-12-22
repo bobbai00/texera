@@ -22,7 +22,7 @@
 // the Yjs types. The shared editing service fills the document from the saved workflow and saves what it holds
 // (readContent, writeContent); the app changes it (WorkflowDocument). A change that would break a rule of the
 // workflow's shape (rules.ts) is refused, wherever it comes from: here, before it is made, and in the room, where
-// a change that breaks one all the same, as two made at once can, is taken back (keepRules).
+// the part of a change that breaks one all the same, as two made at once can, is taken back (keepRules).
 //
 // How much of a change is kept when two people change the same thing at once:
 //   nodes, reads, places          one by one: adding, moving or removing one leaves the others
@@ -49,7 +49,8 @@ import {
   type WorkflowPiece,
   type WorkflowSettings,
 } from "./model";
-import { changeProblem } from "./rules";
+import { kindOfPort } from "./resources";
+import { type BrokenRule, brokenRules, changeProblem, newlyBroken } from "./rules";
 
 /** The parts of an operation that are changed as a whole. Its settings are changed with setSetting. */
 export type OperationPatch = Partial<Pick<OperationNode, "name" | "disabled" | "operatorVersion">>;
@@ -152,8 +153,9 @@ function emptyPieceOf(piece: Partial<WorkflowPiece>): WorkflowPiece {
  * Makes in a document the changes that turn one workflow into another, and only those, as one change: what anyone
  * else changed in the document since `base` was read stays, unless they changed the very same thing. This is how
  * someone who is not in the room changes the workflow, as an agent does: it reads what the room holds, changes its
- * own copy, and gives back what it started from with what it made of it. Code is retyped where it differs, and a node
- * someone else removed meanwhile stays removed. It checks no rule: changesProblem() says whether the room takes it.
+ * own copy, and gives back what it started from with what it made of it. Code is retyped where it differs, a note's
+ * comments are changed one by one, and what someone else removed meanwhile stays removed: a node, a read, a place, a
+ * comment. It checks no rule: refusalOf() says whether the room takes it.
  */
 export function applyChanges(doc: Y.Doc, base: WorkflowContent, next: WorkflowContent, by?: unknown): void {
   const parts = partsOf(doc);
@@ -173,20 +175,23 @@ export function applyChanges(doc: Y.Doc, base: WorkflowContent, next: WorkflowCo
       else if (shared) changeOperation(shared, was, operation);
     }
     const notesBefore = unplaced(base.notes);
-    const notesAfter = unplaced(next.notes);
-    for (const id of Object.keys(notesBefore)) if (!(id in notesAfter)) parts.notes.delete(id);
-    for (const [id, note] of Object.entries(notesAfter)) {
-      if (!sameValue(notesBefore[id], note)) parts.notes.set(id, sharedNote({ ...note, position: origin }));
+    for (const id of Object.keys(notesBefore)) if (!next.notes.some(note => note.id === id)) parts.notes.delete(id);
+    for (const [id, note] of Object.entries(unplaced(next.notes))) {
+      const was = notesBefore[id];
+      const shared = parts.notes.get(id);
+      if (!was) parts.notes.set(id, sharedNote({ ...note, position: origin }));
+      else if (shared) changeNote(shared, was, note);
     }
     changeEntries(parts.settings, { ...base.settings }, { ...next.settings });
   }, by);
 }
 
 /**
- * Why the changes that turn `base` into `next` would be refused in a document as it is now: the first rule of the
- * workflow's shape that they would break (rules.ts). None where they would not. The document is not changed.
+ * Why the room would refuse the changes that turn `base` into `next`, made in a document as it is now (applyChanges):
+ * the first rule of the workflow's shape that they would break (rules.ts). None where it would take them. Both are in
+ * the shape the rules read (formProblem). The document is not changed.
  */
-export function changesProblem(doc: Y.Doc, base: WorkflowContent, next: WorkflowContent): string | undefined {
+export function refusalOf(doc: Y.Doc, base: WorkflowContent, next: WorkflowContent): string | undefined {
   const trial = new Y.Doc();
   Y.applyUpdate(trial, Y.encodeStateAsUpdate(doc));
   applyChanges(trial, base, next);
@@ -199,30 +204,62 @@ export function changesProblem(doc: Y.Doc, base: WorkflowContent, next: Workflow
 const keeper = Symbol("keeper");
 
 /**
- * Keeps a document to the rules of the workflow's shape, as the room does for everyone in it: a change that breaks
- * one, whoever made it, is taken back at once, and the room says why (refusedChangeOf). Each person's canvas offers no
- * such change, but two changes made at once can break one together, as two reads that close a cycle between them.
+ * Keeps a document to the rules of the workflow's shape, as the room does for everyone in it: the part of a change
+ * that breaks one, whoever made it, is taken back at once (takenBack), and the room says why (WorkflowDocument.refused).
+ * Each person's canvas offers no such change, but two changes made at once can break one together, as two reads that
+ * close a cycle between them, and what someone changed while their connection was down comes back as one change.
  * `by` is what a change that takes one back is made by, so that whoever keeps the document can tell it from anyone's.
  * Returns what stops it.
  */
 export function keepRules(doc: Y.Doc, by: unknown = keeper): () => void {
-  let kept = readContent(doc);
+  // The workflow as it last kept the rules, and the rules it broke all the same, as a workflow saved so may.
+  let good = readContent(doc);
+  let goodBreaks = brokenRules(good);
   const guard = (transaction: Y.Transaction) => {
     if (transaction.origin === by) return;
     const now = readContent(doc);
-    const problem = transaction.origin === filling ? undefined : changeProblem(kept, now);
-    if (problem === undefined) {
-      kept = now;
-      return;
+    const nowBreaks = brokenRules(now);
+    const broken = transaction.origin === filling ? [] : newlyBroken(good, now, goodBreaks, nowBreaks);
+    if (broken.length > 0) {
+      doc.transact(() => {
+        applyChanges(doc, now, takenBack(good, now, broken));
+        refuse(doc, broken[0].words);
+      }, by);
     }
-    const taken = kept;
-    doc.transact(() => {
-      applyChanges(doc, now, taken);
-      refuse(doc, problem);
-    }, by);
+    good = broken.length > 0 ? readContent(doc) : now;
+    goodBreaks = broken.length > 0 ? brokenRules(good) : nowBreaks;
   };
   doc.on("afterTransaction", guard);
   return () => doc.off("afterTransaction", guard);
+}
+
+/**
+ * A workflow as it is now, with the part of its change since `before` that breaks rules taken back: each node and edge
+ * a broken rule names is made what it was before, with what cannot be without it, an operation's results and the reads
+ * of and into what is taken back. Everything else stays as it is now. Where that still breaks a rule anew, or a rule
+ * names nothing to take back, the whole workflow is made what it was.
+ */
+function takenBack(before: WorkflowContent, now: WorkflowContent, broken: BrokenRule[]): WorkflowContent {
+  if (broken.some(rule => rule.by.length === 0)) return before;
+  const ids = new Set(broken.flatMap(rule => rule.by));
+  for (const result of [...before.results, ...now.results]) if (ids.has(result.operation)) ids.add(result.id);
+  for (const read of [...before.reads, ...now.reads]) {
+    if (ids.has(read.operation) || ids.has(read.resource)) ids.add(read.id);
+  }
+  const part = <T extends { id: string }>(was: T[], is: T[]) => [
+    ...is.filter(node => !ids.has(node.id)),
+    ...was.filter(node => ids.has(node.id)),
+  ];
+  const taken: WorkflowContent = {
+    versions: part(before.versions, now.versions),
+    externalResources: part(before.externalResources, now.externalResources),
+    results: part(before.results, now.results),
+    operations: part(before.operations, now.operations),
+    reads: part(before.reads, now.reads),
+    notes: part(before.notes, now.notes),
+    settings: now.settings,
+  };
+  return newlyBroken(before, taken).length === 0 ? taken : before;
 }
 
 /** Says in a document that a change was refused, and why, for every canvas in the room to show. */
@@ -232,7 +269,7 @@ export function refuse(doc: Y.Doc, message: string): void {
 }
 
 /** The last change refused in a document, if any was. */
-export function refusedChangeOf(doc: Y.Doc): RefusedChange | undefined {
+function refusedChangeOf(doc: Y.Doc): RefusedChange | undefined {
   return doc.getMap<unknown>("room").get("refused") as RefusedChange | undefined;
 }
 
@@ -371,15 +408,6 @@ export class WorkflowDocument {
     });
   }
 
-  /** Starts a note at a place, with its first comment, and returns its id. */
-  addNote(position: Point, comment: NoteComment, id: string): string {
-    this.change(() => {
-      this.parts.notes.set(id, sharedNote({ id, comments: [comment], position }));
-      this.parts.positions.set(id, position);
-    });
-    return id;
-  }
-
   /** Adds a comment at the end of a note. */
   addComment(noteId: string, comment: NoteComment): void {
     const comments = this.commentsOf(noteId);
@@ -414,23 +442,39 @@ export class WorkflowDocument {
 
   /**
    * Sets one setting of an operation, or clears it. Someone else's change to another setting at the same moment
-   * stays. The code of an operation is not set here: it is typed into, through code().
+   * stays. A port the setting gave the operation goes with what is read into it, as when a parameter that took a
+   * version no longer does. The code of an operation is not set here: it is typed into, through code().
    */
   setSetting(operationId: string, key: string, value: unknown): void {
     const settings = this.settingsOf(operationId);
-    if (!settings || settings.get(key) instanceof Y.Text) return;
+    const operation = this.content().operations.find(each => each.id === operationId);
+    if (!settings || !operation || settings.get(key) instanceof Y.Text) return;
+    const changed = { ...operation, settings: { ...operation.settings, [key]: value } };
+    const gone = this.content().reads.filter(
+      read =>
+        read.operation === operationId &&
+        kindOfPort(operation, read.port) !== undefined &&
+        kindOfPort(changed, read.port) === undefined
+    );
     this.change(() => {
       if (value === undefined) settings.delete(key);
       else settings.set(key, value);
+      for (const read of gone) this.parts.reads.delete(read.id);
     });
   }
 
-  /** Changes an operation's name, or turns it on or off. */
+  /**
+   * Changes an operation's name, or turns it on or off. One that is on keeps no `disabled`, as a new one has none, so
+   * that turning it off and on again changes nothing.
+   */
   patchOperation(operationId: string, patch: OperationPatch): void {
     const operation = this.parts.operations.get(operationId);
     if (!operation) return;
     this.change(() => {
-      for (const [key, value] of Object.entries(patch)) {
+      for (const [key, value] of Object.entries({
+        ...patch,
+        ...(patch.disabled === false && { disabled: undefined }),
+      })) {
         if (value === undefined) operation.delete(key);
         else operation.set(key, value);
       }
@@ -519,24 +563,26 @@ export class WorkflowDocument {
 function sharedOperation(node: OperationNode): Y.Map<unknown> {
   const { settings, ...operation } = withoutPlace(node);
   const shared = new Y.Map<unknown>(Object.entries(operation));
-  const kept = new Y.Map<unknown>(Object.entries(settings));
+  const sharedSettings = new Y.Map<unknown>(Object.entries(settings));
   const code = settings[codeProperty];
-  if (codeLanguage(operation.operatorType) && typeof code === "string") kept.set(codeProperty, new Y.Text(code));
-  shared.set("settings", kept);
+  if (codeLanguage(operation.operatorType) && typeof code === "string") {
+    sharedSettings.set(codeProperty, new Y.Text(code));
+  }
+  shared.set("settings", sharedSettings);
   return shared;
 }
 
 /** Makes a shared operation what an operation is, changing only what differs. */
 function restoreOperation(shared: Y.Map<unknown>, node: OperationNode): void {
   const { settings, ...operation } = withoutPlace(node);
-  const kept = shared.get("settings") as Y.Map<unknown>;
+  const sharedSettings = shared.get("settings") as Y.Map<unknown>;
   for (const key of [...shared.keys()]) if (key !== "settings" && !(key in operation)) shared.delete(key);
   for (const [key, value] of Object.entries(operation)) if (!sameValue(shared.get(key), value)) shared.set(key, value);
-  for (const key of [...kept.keys()]) if (!(key in settings)) kept.delete(key);
+  for (const key of [...sharedSettings.keys()]) if (!(key in settings)) sharedSettings.delete(key);
   for (const [key, value] of Object.entries(settings)) {
-    const current = kept.get(key);
+    const current = sharedSettings.get(key);
     if (current instanceof Y.Text && typeof value === "string") retype(current, value);
-    else if (!sameValue(current, value)) kept.set(key, value);
+    else if (!sameValue(current, value)) sharedSettings.set(key, value);
   }
 }
 
@@ -545,16 +591,38 @@ function changeOperation(shared: Y.Map<unknown>, was: OperationNode, operation: 
   const { settings: settingsBefore, ...before } = withoutPlace(was);
   const { settings: settingsAfter, ...after } = withoutPlace(operation);
   changeEntries(shared, before, after);
-  const kept = shared.get("settings") as Y.Map<unknown>;
-  for (const key of Object.keys(settingsBefore)) if (!(key in settingsAfter)) kept.delete(key);
+  const sharedSettings = shared.get("settings") as Y.Map<unknown>;
+  for (const key of Object.keys(settingsBefore)) if (!(key in settingsAfter)) sharedSettings.delete(key);
   for (const [key, value] of Object.entries(settingsAfter)) {
     const was = settingsBefore[key];
     if (sameValue(was, value)) continue;
-    const current = kept.get(key);
+    const current = sharedSettings.get(key);
     if (current instanceof Y.Text && typeof value === "string")
       retypeEdit(current, typeof was === "string" ? was : "", value);
-    else kept.set(key, value);
+    else sharedSettings.set(key, value);
   }
+}
+
+/**
+ * Makes in a shared note the changes that turn one note into another, and only those (applyChanges): each comment by
+ * who made it and when, so that a comment someone else added meanwhile stays, and one they removed stays removed.
+ */
+function changeNote(shared: Y.Map<unknown>, was: Unplaced<Note>, note: Unplaced<Note>): void {
+  const { comments: commentsBefore, ...before } = was;
+  const { comments: commentsAfter, ...after } = note;
+  changeEntries(shared, before, after);
+  const comments = shared.get("comments") as Y.Array<NoteComment>;
+  const keyOf = ({ creatorID, creationTime }: CommentRef) => JSON.stringify([creatorID, creationTime]);
+  const wanted = new Map(commentsAfter.map(comment => [keyOf(comment), comment]));
+  const had = new Set(commentsBefore.map(keyOf));
+  for (const comment of commentsBefore) {
+    const changed = wanted.get(keyOf(comment));
+    const at = indexOf(comments, comment);
+    if (at < 0 || sameValue(changed, comment)) continue;
+    comments.delete(at);
+    if (changed) comments.insert(at, [changed]);
+  }
+  for (const [key, comment] of wanted) if (!had.has(key)) comments.push([comment]);
 }
 
 /** How much of what text holds on each side of an edit finds where the edit goes, once others typed in it. */
@@ -611,10 +679,15 @@ function retype(text: Y.Text, wanted: string): void {
   text.insert(start, wanted.slice(start, wanted.length - end));
 }
 
-/** Makes in a map the changes that turn one set of entries into another, and only those (applyChanges). */
+/**
+ * Makes in a map the changes that turn one set of entries into another, and only those (applyChanges). An entry that
+ * someone else removed meanwhile stays removed.
+ */
 function changeEntries<T>(map: Y.Map<T>, before: Record<string, T>, after: Record<string, T>): void {
   for (const key of Object.keys(before)) if (!(key in after)) map.delete(key);
-  for (const [key, value] of Object.entries(after)) if (!sameValue(before[key], value)) map.set(key, value);
+  for (const [key, value] of Object.entries(after)) {
+    if (!sameValue(before[key], value) && (map.has(key) || !(key in before))) map.set(key, value);
+  }
 }
 
 /** Makes a map hold exactly these values, changing only those that differ. */

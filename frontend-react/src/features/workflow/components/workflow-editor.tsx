@@ -505,9 +505,11 @@ export function WorkflowEditor({
             onAdd={text => {
               if (selectedNote) return document.addComment(selectedNote.id, commentOf(text));
               if (!draftNote) return;
-              const noteId = document.addNote(draftNote, commentOf(text), newNodeId("note"));
+              const note = { id: newNodeId("note"), comments: [commentOf(text)], position: draftNote };
+              const refused = document.add({ notes: [note] });
+              if (refused !== undefined) return refuse(refused);
               setDraftNote(undefined);
-              setRevealed([noteId]);
+              setRevealed([note.id]);
             }}
             onEdit={(comment, text) => selectedNote && document.editComment(selectedNote.id, comment, text)}
             onRemove={comment => selectedNote && document.removeComment(selectedNote.id, comment)}

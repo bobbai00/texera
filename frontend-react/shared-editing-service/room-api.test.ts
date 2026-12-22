@@ -290,6 +290,15 @@ describe("the rooms' API, for someone outside the room", () => {
     // A workflow of the old shape, which has none of the new one's parts.
     const old = { operators: [], operatorPositions: {}, links: [], commentBoxes: [] };
     expect((await ask("POST", changes, JSON.stringify({ base: saved, content: old }))).status).toBe(400);
+    // An operation that lists no ports, which the rules cannot read.
+    const portless = {
+      ...saved,
+      operations: saved.operations.map(operation => ({ ...operation, inputPorts: undefined })),
+    };
+    expect(await ask("POST", changes, JSON.stringify({ base: saved, content: portless }))).toEqual({
+      status: 400,
+      body: { error: `${saved.operations[0].name || saved.operations[0].operatorType} lists no input ports.` },
+    });
     expect(await ask("DELETE", `/rooms/${wid}`)).toEqual({ status: 405, body: { error: "DELETE is not done here." } });
     expect(await ask("GET", "/rooms/heavy-penguins")).toEqual({
       status: 404,
