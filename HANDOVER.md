@@ -1580,6 +1580,7 @@ pictures taken. Its commits, oldest first; none after `8ae867f9a` is pushed:
 | `355234962` | A card stays clear of a panel docked at the bottom too: it is only as tall as the room left and what it holds scrolls, and the canvas shows the card alone when the card and its operation do not fit together |
 | `75ccd0fc8` | Execute, and executing up to a result, wait until the unit has told the socket all it holds (`settled`): pressed before, the execution the unit held took the place of the one asked for, and a refused start showed as "Completed" |
 | `f4af5a3d4` | Part (c): the end-to-end tests on the new canvas: the page object (`e2e/support/apps/workflow-editor.ts`), `nameOf` in `e2e/support/backend.ts`, `e2e/support/workflow-content.ts`, every spec, and the README's lines on them |
+| `65520ca5a` | The others see a pointer where it stopped: the room tells them where it is at most once in 50 ms, and where it stopped once those 50 ms are over (`point` in `lib/workflow/room.ts`). The canvas told it at most once in 50 ms and dropped the moves in between, the last among them |
 
 Checked on December 21, 2026 at `792fc973f`: from `frontend-react/`, `corepack yarn tsc -b --force`, `lint` and `format`
 pass, and so do the unit tests (120 files, 1,579 tests) and the storybook tests (16 files, 58); from `agent-service/`,
@@ -1641,6 +1642,8 @@ passed and the 2 that need Kubernetes (a unit of several nodes, in `unit-nodes.s
 skipped; then the diabetes demo's two tests, the two-person run among them, and the brain-imaging demo passed. The
 external-resource demo skips itself on this stack, since `prepare.py` no longer makes Brain-regions: its spec was only
 type-checked and read against the canvas.
+
+The pictures of two people on one workflow, taken after that check, showed one more bug: a pointer moved quickly was shown to the other person short of where it stopped. `65520ca5a` fixes it, with a room test and a stronger check in `shared-editing.spec.ts`, each failing without the fix. On it, `tsc -b`, `lint` and `format` pass, and so do the unit tests (120 files, 1,581 tests), the storybook tests (16 files, 60) and `corepack yarn test:e2e` with the key: 37 passed and the same 3 were skipped, in 5.6 minutes.
 
 Next: steps 3 to 5 of `design/workflow-graph.md`.
 
