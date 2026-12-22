@@ -23,7 +23,7 @@ import { lineageIds, repositoryLineage } from "@/testing/lineage";
 import { renderWithProviders } from "@/testing/render";
 import { LineageGraph } from "./lineage-graph";
 
-const { spots, repository } = lineageIds;
+const { spots, repository, workflow, executions } = lineageIds;
 
 describe("the lineage graph", () => {
   it("draws each resource with its versions, each execution with its unit, and what each kept", () => {
@@ -65,6 +65,38 @@ describe("the lineage graph", () => {
     const arrows = graph.querySelectorAll("[data-lineage-arrow]");
     expect(arrows).toHaveLength(11);
     expect(graph.querySelectorAll("[data-lineage-dashed]")).toHaveLength(1);
+  });
+
+  it("opens where a result came from beside the graph, where the page gives that, and closes it", async () => {
+    const asked: string[] = [];
+    const history = (result: { eid: number; operatorId: string }, of: number) => {
+      asked.push(`${of}/${result.eid}/${result.operatorId}`);
+      return <p>The history of the densities.</p>;
+    };
+    const { user } = renderWithProviders(
+      <LineageGraph
+        lineage={repositoryLineage()}
+        history={history}
+      />
+    );
+
+    await user.click(screen.getByRole("button", { name: "Result of Cells per mm3 by region" }));
+    const panel = screen.getByRole("complementary", { name: "Where Cells per mm3 by region came from" });
+    expect(panel).toHaveTextContent("The history of the densities.");
+    expect(asked).toContain(`${workflow}/${executions.third}/op6`);
+    expect(screen.getByRole("button", { name: "Result of Cells per mm3 by region" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+
+    await user.click(within(panel).getByRole("button", { name: "Close the history" }));
+    expect(screen.queryByRole("complementary")).toBeNull();
+  });
+
+  it("draws a result as no button where the page gives no history", () => {
+    renderWithProviders(<LineageGraph lineage={repositoryLineage()} />);
+    expect(screen.getAllByLabelText(/^Result of /).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: /^Result of / })).toBeNull();
   });
 
   it("shows the resources alone, zoomed out, and their versions again, zoomed in", async () => {

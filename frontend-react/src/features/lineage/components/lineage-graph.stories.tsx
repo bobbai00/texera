@@ -54,6 +54,20 @@ export const OfADataset: Story = {
   args: { lineage: repositoryLineage(lineageIds.regions), className: "flex-1" },
 };
 
+/** A result opened: where it came from, beside the graph, as the feature that reads executions' records gives it. */
+export const ResultOpened: Story = {
+  args: {
+    className: "flex-1",
+    history: result => <p className="text-sm">The records of {result.operatorName}, run by run.</p>,
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(canvas.getByRole("button", { name: "Result of Cells per mm3 by region" }));
+    const panel = canvas.getByRole("complementary", { name: "Where Cells per mm3 by region came from" });
+    await expect(panel).toHaveTextContent("The records of Cells per mm3 by region, run by run.");
+  },
+};
+
 /** Zoomed out: the resources alone, and what the newest execution kept. */
 export const Resources: Story = {
   args: { className: "flex-1" },

@@ -500,19 +500,35 @@ export function ExecutionBox({ item, place, light }: { item: RunItem; place: Pla
   );
 }
 
-/** A result an execution kept: the operator it came out of, and how many rows it has. */
-export function ResultTile({ item, place, light }: { item: ResultItem; place: Place; light: Lighting }) {
+interface ResultTileProps {
+  item: ResultItem;
+  place: Place;
+  light: Lighting;
+  /** Opens where the result came from, where the page shows it: the tile is a button then. */
+  onOpen?: () => void;
+  /** Whether where it came from is open. */
+  open?: boolean;
+}
+
+/**
+ * A result an execution kept: the operator it came out of, and how many rows it has; where the page shows it, a button
+ * that opens where it came from.
+ */
+export function ResultTile({ item, place, light, onOpen, open }: ResultTileProps) {
   const { result } = item;
+  const Tile = onOpen ? "button" : "div";
   return (
-    <div
+    <Tile
+      {...(onOpen && { type: "button", onClick: onOpen, "aria-pressed": open })}
       data-lineage-result={item.id}
       aria-label={`Result of ${result.operatorName}`}
       title={result.reusedFrom ? `${result.operatorName}, reused from an earlier execution` : result.operatorName}
       {...hovering(item.id, light.onHover)}
       style={placed(place)}
       className={cn(
-        "absolute flex items-center gap-2 rounded-lg border bg-card pr-2.5 pl-1.5 shadow-xs transition-opacity",
-        light.lit && "ring-2 ring-primary/40",
+        "absolute flex items-center gap-2 rounded-lg border bg-card pr-2.5 pl-1.5 text-left shadow-xs transition-opacity",
+        onOpen && "outline-none hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50",
+        (light.lit || open) && "ring-2 ring-primary/40",
         light.dim && "opacity-40"
       )}>
       <span className="grid size-7 shrink-0 place-items-center rounded-md bg-kind-dataset/10 text-kind-dataset">
@@ -526,6 +542,6 @@ export function ResultTile({ item, place, light }: { item: ResultItem; place: Pl
             .join(" · ")}
         </span>
       </div>
-    </div>
+    </Tile>
   );
 }

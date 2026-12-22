@@ -18,6 +18,7 @@
  */
 
 import { createFileRoute } from "@tanstack/react-router";
+import { lineageResultHistory } from "@/app/lineage-result-history";
 import { lineageQuery } from "@/features/lineage/api";
 import { LineagePage } from "@/features/lineage/components/lineage-page";
 
@@ -39,6 +40,7 @@ function ExternalResourceLineageRoute() {
     <LineagePage
       kind="external-resource"
       id={resourceId}
+      history={lineageResultHistory}
     />
   );
 }

@@ -19,9 +19,11 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { GitForkIcon } from "lucide-react";
+import type { ReactNode } from "react";
 import { EmptyState } from "@/components/feedback/empty-state";
 import { ErrorAlert } from "@/components/feedback/error-alert";
 import { PageHeader } from "@/components/layout/page";
+import type { LineageResult } from "@/components/resource/catalog";
 import { type LineageKind, resourceKinds } from "@/components/resource/kinds";
 import { Skeleton } from "@/components/ui/skeleton";
 import { lineageQuery } from "../api";
@@ -35,11 +37,18 @@ const NOTHING_YET: Record<LineageKind, string> = {
   "external-resource": "No operator was made from it yet.",
 };
 
+export interface LineagePageProps {
+  kind: LineageKind;
+  id: number;
+  /** Where a result on the graph came from, by the workflow whose execution kept it, which its tile opens. */
+  history?: (result: LineageResult, workflow: number) => ReactNode;
+}
+
 /**
  * The page of a resource's lineage: what it came from and what came of it, version by version, drawn as one graph
- * that fills the page. Its own page is above it in the trail.
+ * that fills the page, where a result opens where it came from. Its own page is above it in the trail.
  */
-export function LineagePage({ kind, id }: { kind: LineageKind; id: number }) {
+export function LineagePage({ kind, id, history }: LineagePageProps) {
   const { data: lineage, error, isPending } = useQuery(lineageQuery(kind, id));
   const info = resourceKinds[kind];
   const name = lineage?.resources.find(resource => resource.rid === id)?.name ?? info.singular;
@@ -76,6 +85,7 @@ export function LineagePage({ kind, id }: { kind: LineageKind; id: number }) {
         <LineageGraph
           lineage={lineage}
           className="flex-1"
+          history={history}
         />
       )}
     </div>
