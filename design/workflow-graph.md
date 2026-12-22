@@ -33,7 +33,7 @@ old shape, the old code goes in the step that replaces it, the examples are rewr
 | Step | What it ends in | Status |
 |---|---|---|
 | 1 | Back to workflows: no session kind; the workflow page has the session page's pieces; no Angular app; a new database | built, December 20, 2026 |
-| 2 | The new workflow: two kinds of nodes in the contract, the room, saving, the compiler, the editor, the agent and the examples | being built: part (a) built, December 20, 2026; part (b) built, December 21, 2026 (`HANDOVER.md`, "Where Step 2 Stands"); part (c) not started |
+| 2 | The new workflow: two kinds of nodes in the contract, the room, saving, the compiler, the editor, the agent and the examples | built, December 21, 2026: part (a) on December 20, parts (b) and (c) on December 21 (`HANDOVER.md`, "Where Step 2 Stands") |
 | 3 | A result is a resource: kept, versioned, read by other workflows, reused | not started |
 | 4 | An operation is a record: what each run read and made, how, and who asked | not started |
 | 5 | Agents through the contract: one definition for REST and MCP, approval on runs, an outside agent in a workflow | not started |
@@ -243,6 +243,7 @@ holds no resource nodes and goes with the old document.
 | A version is never changed once written, and a save that only moves nodes, or holds them in another order, makes none | `WorkflowVersionResource`, `WorkflowContents.sameButPlaces` |
 | The agent's tools and prompts on the new shape, with today's names | `agent-service/src/agent/tools/`, `agent-service/src/agent/prompts.ts` |
 | The examples and their loaders on the new shape | `bin/texera-2-0/examples/` |
+| The end-to-end tests on the new canvas, which they use as a person does, and the demos, among them two people building and running the diabetes example | `frontend-react/e2e/`, its page object `e2e/support/apps/workflow-editor.ts` |
 
 Left to step 3: the engine's live updates of a result read only an operation's first output (`ExecutionResultService`),
 so the tile of an operation's second result shows the first one's rows. A result that is a resource of its own keeps

@@ -1537,7 +1537,7 @@ of nodes, resources and operations, and no backward compatibility.
 On December 21, 2026, piece 2 of part (b) stopped part-way when the session building it ran out of usage; its work was
 committed as it stood and pushed to the fork (`origin`, branch `claude/session-prototype-87ef29`) at `8ae867f9a`, at the
 user's word. That noon the user had the session that reviewed it build the rest itself ("i want you to start working on
-it directly. not rely on that builder anymore").
+it directly. not rely on that builder anymore"). It finished part (b) that evening and part (c) that night.
 
 Piece 2 asked for five things, and all are done: every file an operation reads comes through a read of a version node,
 and the compiler refuses a setting or UDF parameter that holds a path (`heldValueProblem`); the agent names a version by
@@ -1574,6 +1574,12 @@ pictures taken. Its commits, oldest first; none after `8ae867f9a` is pushed:
 | `a08c2266a`, `012e45cd3` | A UDF's card closes its form once a parameter is declared (a declared one was taken for a refusal), names and describes for the keyboard a parameter that takes a version, and reads what is kept safely (`keptParameters`); a workflow's versions are a plain list (`historyOf`) |
 | `064aa2541` | From a review of the canvas: a card on it keeps its keys and gives the keyboard back to what opened it (`under-node.tsx`); the canvas deletes what is selected itself; a read is a line the keyboard reaches, with a Remove button in its operation's card; a note opens from the keyboard; the rail offers no operators while a past step is shown; the canvas and the editor are split into smaller files (`use-canvas-selection.ts`, `use-canvas-view.ts`, `canvas-pointers.tsx`, `use-operation-settings.tsx`, `comments-panel.tsx`, `code-window.tsx` and others) |
 | `792fc973f` | The canvas has React Flow measure again the nodes whose handles it lost (`useHandlesMeasured`): in one load in four, no line was drawn and no read could be started until the page was loaded again |
+| `a2eb13685` | This section and the design's Status row, once part (b) was done |
+| `d61f2a2f0` | A card is drawn in the part of the canvas that no docked panel covers, and the canvas slides to it once its operation is drawn (`cardRoom` in `use-canvas-view.ts`) |
+| `ad9ceca6a` | The name over an operation lets the pointer through to the buttons of its result, which it covered |
+| `355234962` | A card stays clear of a panel docked at the bottom too: it is only as tall as the room left and what it holds scrolls, and the canvas shows the card alone when the card and its operation do not fit together |
+| `75ccd0fc8` | Execute, and executing up to a result, wait until the unit has told the socket all it holds (`settled`): pressed before, the execution the unit held took the place of the one asked for, and a refused start showed as "Completed" |
+| `f4af5a3d4` | Part (c): the end-to-end tests on the new canvas: the page object (`e2e/support/apps/workflow-editor.ts`), `nameOf` in `e2e/support/backend.ts`, `e2e/support/workflow-content.ts`, every spec, and the README's lines on them |
 
 Checked on December 21, 2026 at `792fc973f`: from `frontend-react/`, `corepack yarn tsc -b --force`, `lint` and `format`
 pass, and so do the unit tests (120 files, 1,579 tests) and the storybook tests (16 files, 58); from `agent-service/`,
@@ -1616,10 +1622,27 @@ Limits found while finishing it, left as they are:
 4. A screen reader hears a read of a version as "a version", not by the version's name.
 5. When a card closes while the keyboard is in a list the card opened (a select or a menu, drawn outside the card), the
    keyboard is not given back to what opened the card.
+6. A dataset the agent keeps under a new name (`keep_as_dataset` renames it in place) keeps its old name on the canvas
+   until the page is opened again: the catalog's names of a version are read once (`versionNodeQuery`).
 
-Next, part (c): the end-to-end page object and specs on the new canvas, starting from
-`frontend-react/e2e/support/backend.ts` (a start of it is `.claude/drafts/workflow-graph/step-2/e2e-groundwork.patch` in
-this worktree, not in git), the README's lines on them, and the two-person diabetes run. Then steps 3 to 5.
+Part (c) put the end-to-end tests on the new canvas, each saying what it said before in the new words. Beyond the
+words: a UDF parameter that takes a version is filled by a read from that version; in the test of a model the reader
+may not read, the owner shares a workflow that reads the model and not the model itself, and the refusal is the
+compiler's; the brain-imaging demo executes up to the chart, since an execution up to a result keeps only that result
+and the kept ones; and the external-resource demo checks the lines from the repository's node and the links in a card to
+the file and function each operation reads. Four product bugs the tests found are fixed above (`d61f2a2f0`,
+`ad9ceca6a`, `355234962`, `75ccd0fc8`), each with a test that fails without its fix.
+
+Checked on December 21, 2026 at `f4af5a3d4`: from `frontend-react/`, `corepack yarn tsc -b --force`, `lint` and `format`
+pass, and so do the unit tests (120 files, 1,580 tests) and the storybook tests (16 files, 60). Each of the five commits
+after `a2eb13685` was type-checked, linted and format-checked on its own as well, in a scratch worktree. On the test
+stack, with the key in `ANTHROPIC_API_KEY`, `corepack yarn test:e2e` passed in 6.3 minutes: of the app's tests, 34
+passed and the 2 that need Kubernetes (a unit of several nodes, in `unit-nodes.spec.ts` and `udf-folders.spec.ts`) were
+skipped; then the diabetes demo's two tests, the two-person run among them, and the brain-imaging demo passed. The
+external-resource demo skips itself on this stack, since `prepare.py` no longer makes Brain-regions: its spec was only
+type-checked and read against the canvas.
+
+Next: steps 3 to 5 of `design/workflow-graph.md`.
 
 ## How To Run And Check
 
