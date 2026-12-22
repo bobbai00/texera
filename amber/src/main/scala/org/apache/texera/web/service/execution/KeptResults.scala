@@ -139,7 +139,7 @@ object ResultToKeep {
   *
   * A result is found by the key of its output port, among the rows of the same workflow whose
   * executions the same user created, and else among the versions of the results the workflow
-  * keeps, whoever made them, in the same warehouse ([[find]]). An execution names the table of
+  * keeps, whoever made them ([[find]]). An execution names the table of
   * each saved result it reads in a row of its own ([[keep]]), whether or not its plan stores that
   * port: so a table may be named by several rows, every table an execution reads is named by a
   * row of that execution, and a table is dropped only once no row and no version names it. What
@@ -228,11 +228,12 @@ object KeptResults {
     * The saved result to reuse for each port of `keys`, where there is one: the newest row of an
     * execution of workflow `wid` that user `uid` created, of the same port and the same key,
     * whose rows are counted, whose execution still holds its results, and whose table is that
-    * port's in `warehouse`; else the newest version of a result the workflow keeps with the same
-    * key, whose table is that port's in whichever warehouse the run that made it wrote into.
-    * Another user's rows are never found: they hold what that user's access to its data read. A
-    * version is found whoever made it: the workflow keeps it for whoever runs it, and a run that
-    * has the same key reads the same data.
+    * port's in `warehouse` or a version's; else the newest version of a result the workflow keeps
+    * with the same key, whose table is that port's in whichever warehouse the run that made it
+    * wrote into. Another user's rows are never found: they hold what that user's access to its
+    * data read. A version is found whoever made it: the workflow keeps it for whoever runs it, and
+    * a run that has the same key reads the same data. So a row that read a version is found
+    * wherever the version's table is, as the version would be.
     *
     * @param before the execution the results are found for, which reads those of the
     *               executions created before it; None for the user's next one, which reads
@@ -278,6 +279,9 @@ object KeptResults {
         .fetch()
         .asScala
         .toSeq
+      val versions =
+        Results.withKeys(context, Integer.valueOf(Math.toIntExact(wid)), keys.values.toSet)
+      val ofVersions = versions.map(_.uri).toSet
       val byRow = keys.flatMap {
         case (port, hash) =>
           val serialized = port.serializeAsString
@@ -289,13 +293,11 @@ object KeptResults {
             .flatMap(resultOf)
             .collectFirst {
               case KeptResult(eid, _, uri, Some(rowCount))
-                  if isResultOf(uri, wid, port) && isIn(uri, warehouse) =>
+                  if isResultOf(uri, wid, port) && (isIn(uri, warehouse) || ofVersions(uri)) =>
                 port -> SavedResult(eid, port, uri, rowCount)
             }
       }
       val rest = keys.filterNot { case (port, _) => byRow.contains(port) }
-      val versions =
-        Results.withKeys(context, Integer.valueOf(Math.toIntExact(wid)), rest.values.toSet)
       byRow ++ rest.flatMap {
         case (port, hash) =>
           versions.iterator

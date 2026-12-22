@@ -662,6 +662,25 @@ class KeptResultsSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll w
     find(wid) shouldBe Map(searchPort -> ofVersion)
   }
 
+  it should "find a row of the user's own that read a version, wherever the version's table is" in {
+    val wid = freshWorkflow()
+    val writer = execution(wid)
+    computedKept(wid, writer)
+    val Seq(version) = versionsOf(writer)
+    val reader = execution(wid, otherUid)
+    val ofVersion = find(wid, otherUid)(searchPort)
+    KeptResults.keep(
+      wid,
+      reader,
+      Seq(ResultToKeep.reusing(ofVersion, OutputMode.SET_SNAPSHOT, Some(searchKey)))
+    ) shouldBe true
+
+    // The version's table is not in the warehouse the reader's next execution writes into, and
+    // that execution reads it as the reader's own, as it would read the version.
+    find(wid, otherUid, in = warehouse) shouldBe
+      Map(searchPort -> SavedResult(reader, searchPort, version.uri, 7L))
+  }
+
   "KeptResults.versionsWith" should "find, for each port, the newest version of a result the workflow keeps that has the port's key" in {
     val wid = freshWorkflow()
     val first = execution(wid)
