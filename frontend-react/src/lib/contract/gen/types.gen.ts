@@ -1125,7 +1125,7 @@ export type ResultNode = {
      */
     port: string;
     /**
-     * Whether an execution keeps it, to be looked at once the execution is over.
+     * Whether the workflow keeps it: each execution that computes it anew adds a version of it, which stays, to be looked at or read by another workflow.
      */
     kept: boolean;
     position: Point;

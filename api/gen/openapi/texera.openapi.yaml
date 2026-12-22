@@ -2851,7 +2851,7 @@ components:
           description: The output port that makes it, by the port's id.
         kept:
           type: boolean
-          description: Whether an execution keeps it, to be looked at once the execution is over.
+          description: 'Whether the workflow keeps it: each execution that computes it anew adds a version of it, which stays, to be looked at or read by another workflow.'
         position:
           $ref: '#/components/schemas/Point'
       description: 'What one output port of an operation makes. Each output port of each operation makes one result, which comes and goes with the operation: the operation and the port are its one "makes" edge.'

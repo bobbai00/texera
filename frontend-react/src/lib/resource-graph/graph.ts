@@ -68,7 +68,7 @@ export interface ResultResource {
   port: number;
   /** What the operation calls the port, where it names it. */
   portName?: string;
-  /** Whether an execution keeps it. */
+  /** Whether the workflow keeps it: each execution that computes it anew adds a version of it. */
   kept: boolean;
 }
 

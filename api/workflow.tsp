@@ -86,7 +86,7 @@ model ResultNode {
   @doc("The output port that makes it, by the port's id.")
   port: string;
 
-  @doc("Whether an execution keeps it, to be looked at once the execution is over.")
+  @doc("Whether the workflow keeps it: each execution that computes it anew adds a version of it, which stays, to be looked at or read by another workflow.")
   kept: boolean;
 
   position: Point;
