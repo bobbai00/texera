@@ -259,6 +259,17 @@ describe("sameButPlaces", () => {
     expect(sameButPlaces(before, moved)).toBe(true);
     expect(sameButPlaces(before, { ...moved, notes: [comment] })).toBe(false);
   });
+
+  it("matches nodes and reads by their ids, as the room keeps them in an order of its own", () => {
+    const reordered = changed(content => {
+      content.operations.reverse();
+      content.results.reverse();
+      content.reads.reverse();
+    });
+    expect(reordered.operations[0].id).not.toBe(before.operations[0].id);
+
+    expect(sameButPlaces(before, reordered)).toBe(true);
+  });
 });
 
 describe("sameValue", () => {

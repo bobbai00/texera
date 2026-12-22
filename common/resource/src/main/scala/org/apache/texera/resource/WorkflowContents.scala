@@ -23,7 +23,7 @@ import com.fasterxml.jackson.databind.node.{MissingNode, ObjectNode}
 import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
 
 import java.util.UUID
-import scala.jdk.CollectionConverters.IteratorHasAsScala
+import scala.jdk.CollectionConverters.{IteratorHasAsScala, SeqHasAsJava}
 import scala.util.Try
 
 /**
@@ -186,14 +186,30 @@ object WorkflowContents {
 
   /**
     * Whether two workflows' contents differ in more than the places of their nodes: each node's
-    * `position` is left out of both before they are compared.
+    * `position` is left out of both before they are compared, and the nodes and the reads are
+    * compared by their ids, whatever order a list has them in. The room keeps them in an order of
+    * its own, so a workflow made elsewhere, as an example is, saves them in another.
     */
   def differBeyondPlaces(one: JsonNode, other: JsonNode): Boolean =
-    withoutPlaces(one) != withoutPlaces(other)
+    comparable(one) != comparable(other)
 
-  private def withoutPlaces(content: JsonNode): JsonNode = {
+  private def comparable(content: JsonNode): JsonNode = {
     val copy = content.deepCopy[JsonNode]()
-    NodeLists.foreach(list => objectsIn(copy, list).foreach(_.remove("position")))
+    copy match {
+      case workflow: ObjectNode =>
+        NodeLists.foreach(list => objectsIn(workflow, list).foreach(_.remove("position")))
+        (NodeLists :+ Reads).filter(list => Option(workflow.get(list)).exists(_.isArray)).foreach {
+          list =>
+            val inOrder = workflow
+              .get(list)
+              .elements()
+              .asScala
+              .toSeq
+              .sortBy(node => text(node.get("id")).getOrElse(""))
+            workflow.putArray(list).addAll(inOrder.asJava)
+        }
+      case _ =>
+    }
     copy
   }
 

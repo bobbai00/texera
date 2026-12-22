@@ -25,7 +25,7 @@ import org.apache.texera.resource.WorkflowContents._
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-import scala.jdk.CollectionConverters.IteratorHasAsScala
+import scala.jdk.CollectionConverters.{IteratorHasAsScala, SeqHasAsJava}
 
 /** A workflow's saved content, as the services that keep, copy and trace workflows read it. */
 class WorkflowContentsSpec extends AnyFlatSpec with Matchers {
@@ -154,6 +154,15 @@ class WorkflowContentsSpec extends AnyFlatSpec with Matchers {
       }
     }
     differBeyondPlaces(json.readTree(workflow), moved) shouldBe false
+
+    // The room keeps the nodes and the reads in an order of its own: another order is no change.
+    val reordered = moved.deepCopy[ObjectNode]()
+    Seq("versions", "results", "operations", "reads").foreach { list =>
+      val reversed = reordered.withArray(list).elements().asScala.toSeq.reverse
+      reordered.putArray(list).addAll(reversed.asJava)
+    }
+    reordered.withArray("operations").get(0) should not be moved.withArray("operations").get(0)
+    differBeyondPlaces(json.readTree(workflow), reordered) shouldBe false
 
     val renamed = moved.deepCopy()
     renamed.withArray("operations").get(1).asInstanceOf[ObjectNode].put("name", "Tally")
