@@ -38,6 +38,7 @@ import {
   type WorkflowPiece,
 } from "@/lib/workflow/model";
 import { newOperation, type OperatorMetadata, type OperatorSchema } from "@/lib/workflow/operator-schema";
+import type { UdfParameter } from "@/lib/workflow/udf-parameters";
 import metadata from "./fixtures/operator-metadata.json";
 
 /** Fourteen operator types exactly as a Texera backend describes them, with the whole tree of menu groups. */
@@ -78,6 +79,14 @@ export function version(id: string, rid: number, vno: number, position: Point = 
 /** A read of a file of a version into the setting of an operation that names the file it reads. */
 export function readFile(from: string, to: string, file: string, setting = "fileName"): Read {
   return { id: `${from}->${to}:${setting}`, resource: from, operation: to, port: settingPort(setting), file };
+}
+
+/**
+ * A parameter of a UDF that takes a version of a dataset or a model, as the UDF keeps it among its settings: it holds
+ * no value, as the version is read into its port.
+ */
+export function versionParameter(name: string, inputType: "dataset" | "model" = "model"): UdfParameter {
+  return { attribute: { attributeName: name, attributeType: "string" }, value: "", inputType };
 }
 
 /** A read of a whole version into a parameter of a UDF that takes one, by the parameter's name. */

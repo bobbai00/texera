@@ -32,7 +32,6 @@ import {
   contentOf,
   defaultSettings,
   emptyContent,
-  kindOfPort,
   newNodeId,
   parameterPort,
   parseContent,
@@ -44,7 +43,6 @@ import {
   resultIdOf,
   resultsOf,
   settingPort,
-  takesOne,
 } from "./model";
 
 const comment = { content: "Grams?", creationTime: "2026-12-20T10:00:00.000Z", creatorName: "Ada", creatorID: 1 };
@@ -124,44 +122,6 @@ describe("the ports that are not data ports", () => {
 
   it.each(["input-0", "code", "setting:", "parameter:", "settings:fileName"])("stand for no setting as %j", port => {
     expect(portSetting(port)).toBeUndefined();
-  });
-});
-
-describe("kindOfPort", () => {
-  const join = operation("HashJoin", "join");
-
-  it.each<[string, ReturnType<typeof kindOfPort>]>([
-    ["input-0", "data"],
-    ["input-1", "data"],
-  ])("says that a join's own input %s is a data port", (port, kind) => {
-    expect(kindOfPort(join, port)).toBe(kind);
-  });
-
-  // Whether the operator has such a setting or parameter is the rules' to check, by its schema and its code.
-  it.each<[string, ReturnType<typeof kindOfPort>]>([
-    ["setting:fileName", "setting"],
-    ["parameter:weights", "parameter"],
-    ["code", "code"],
-  ])("says that %s is a %s port of any operation", (port, kind) => {
-    expect(kindOfPort(join, port)).toBe(kind);
-  });
-
-  it.each(["input-2", "output-0", "setting:", "parameter:", "file"])("says a join has no port %j", port => {
-    expect(kindOfPort(join, port)).toBeUndefined();
-  });
-});
-
-describe("takesOne", () => {
-  it("is true of a setting, a parameter, and an input that takes one result only", () => {
-    expect(takesOne(operation("CSVFileScan", "scan"), "setting:fileName")).toBe(true);
-    expect(takesOne(operation("PythonUDFV2", "udf"), "parameter:weights")).toBe(true);
-    expect(takesOne(operation("BarChart", "chart"), "input-0")).toBe(true);
-  });
-
-  it("is false of an input that takes many results, of the code, and of a port the operation does not have", () => {
-    expect(takesOne(operation("Union", "union"), "input-0")).toBe(false);
-    expect(takesOne(operation("PythonUDFV2", "udf"), "code")).toBe(false);
-    expect(takesOne(operation("BarChart", "chart"), "input-1")).toBe(false);
   });
 });
 

@@ -17,17 +17,55 @@
  * under the License.
  */
 
-// The ports of an operation that read resources other than results (design/workflow-graph.md, rule 4): a setting that
-// names a file of a version or a version, as a scan's file does, a UDF parameter that takes a version, and the code,
-// which is read from the external resources it was made from. A setting is such a port because of the kind of setting
-// it is (property-schema.ts), and a parameter because the UDF's code says it takes a version (udf-parameters.ts). The
+// The ports of an operation that reads go into (design/workflow-graph.md, rule 4), as the compiler's
+// WorkflowGraph.kindOfPort has them: each of its inputs, which read results; a setting that names a file of a version or
+// a version, as a scan's file does; a UDF parameter that takes a version; and the code, which any operation may read
+// from the external resources it was made from. A setting is such a port because of the kind of setting it is
+// (property-schema.ts), and a parameter because the UDF's code says it takes a version (udf-parameters.ts). The
 // compiler fills each from what is read into it, and refuses one that holds a path of its own.
 
 import { codeLanguage } from "./code";
-import { codePort, type OperationNode, parameterPort, settingPort } from "./model";
+import { codePort, type OperationNode, parameterPort, portSetting, settingPort } from "./model";
 import type { OperatorSchema } from "./operator-schema";
-import { fieldKind, fieldLabel, visibleFields } from "./property-schema";
-import { type UdfParameter, udfParametersProperty } from "./udf-parameters";
+import { fieldKind, fieldLabel, versionSettings, visibleFields } from "./property-schema";
+import type { UdfParameter } from "./udf-parameters";
+
+/** The setting in which a UDF keeps its parameters and their values. */
+export const udfParametersProperty = "uiParameters";
+
+/** What a port that a read goes into is: what it takes. */
+export type PortKind = "data" | "setting" | "parameter" | "code";
+
+/**
+ * What port `port` of an operation is, if the operation has it: one of its inputs, a setting that takes a version, a
+ * parameter of its own that takes one, or the code. Any other setting or parameter is no port: nothing is read into it.
+ */
+export function kindOfPort(
+  operation: Pick<OperationNode, "inputPorts" | "settings">,
+  port: string
+): PortKind | undefined {
+  if (port === codePort) return "code";
+  const key = portSetting(port);
+  if (key !== undefined && port === settingPort(key)) return versionSettings.includes(key) ? "setting" : undefined;
+  if (key !== undefined && port === parameterPort(key)) {
+    return versionParametersOf(operation.settings).includes(key) ? "parameter" : undefined;
+  }
+  return operation.inputPorts.some(each => each.portID === port) ? "data" : undefined;
+}
+
+/** Whether a port takes one read at most: a setting, a parameter, and an input that says so. */
+export function takesOne(operation: Pick<OperationNode, "inputPorts" | "settings">, port: string): boolean {
+  const kind = kindOfPort(operation, port);
+  if (kind === "setting" || kind === "parameter") return true;
+  return kind === "data" && operation.inputPorts.some(each => each.portID === port && each.disallowMultiInputs);
+}
+
+/** The names of a UDF's parameters that take a version, by its settings: none for another operator. */
+export function versionParametersOf(settings: Record<string, unknown>): string[] {
+  return keptParameters(settings[udfParametersProperty])
+    .filter(parameter => parameter.inputType !== undefined)
+    .map(parameter => parameter.attribute.attributeName);
+}
 
 /** A port of an operation that reads something other than a result. */
 export interface ResourcePort {
@@ -57,9 +95,7 @@ export function resourcePortsOf(operation: OperationNode, schema: OperatorSchema
       });
     }
   }
-  for (const parameter of keptParameters(operation.settings[udfParametersProperty])) {
-    if (!parameter.inputType) continue;
-    const name = parameter.attribute.attributeName;
+  for (const name of versionParametersOf(operation.settings)) {
     ports.push({ port: parameterPort(name), label: name, reads: "version" });
   }
   if (codeLanguage(operation.operatorType)) ports.push({ port: codePort, label: "Code", reads: "external-resource" });

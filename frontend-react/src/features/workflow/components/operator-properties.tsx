@@ -27,8 +27,8 @@ import { codeLanguage, codeLanguageNames, codeProperty } from "@/lib/workflow/co
 import type { Attribute } from "@/lib/workflow/compilation";
 import type { OperationNode } from "@/lib/workflow/model";
 import type { OperatorSchema } from "@/lib/workflow/operator-schema";
-import { keptParameters } from "@/lib/workflow/resources";
-import { type ParameterType, udfParametersProperty } from "@/lib/workflow/udf-parameters";
+import { keptParameters, udfParametersProperty } from "@/lib/workflow/resources";
+import type { ParameterType } from "@/lib/workflow/udf-parameters";
 import { type PropertyControls, PropertyForm } from "./property-form";
 import { UdfParameters } from "./udf-parameters";
 

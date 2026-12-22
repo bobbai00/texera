@@ -71,6 +71,14 @@ const kindsByName = new Map<string, FieldKind>([
   ["datasetVersionPath", "datasetVersion"],
 ]);
 
+/**
+ * The settings that a version is read into, by their keys: those that name a file of a version or a whole version, as
+ * the compiler's WorkflowGraph.VersionSettings has them.
+ */
+export const versionSettings: readonly string[] = [...kindsByName]
+  .filter(([, kind]) => kind === "datasetFile" || kind === "datasetVersion")
+  .map(([key]) => key);
+
 /** A property that is needed only while others have certain values: {if: {properties: {x: {const}}}, then, else}. */
 interface Conditional {
   if?: { properties?: Record<string, JsonSchema> };

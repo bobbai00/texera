@@ -95,10 +95,7 @@ export function newNodeId(kind: "version" | "external-resource" | "read" | "note
   return `${kind}-${crypto.randomUUID()}`;
 }
 
-/** What a port that a read goes into is (WorkflowGraph.scala): what it takes, and how many. */
-export type PortKind = "data" | "setting" | "parameter" | "code";
-
-/** The ports that are not data ports, by how a read names them. */
+/** The ports that are not data ports, by how a read names them (resources.ts says which an operation has). */
 const settingPrefix = "setting:";
 const parameterPrefix = "parameter:";
 export const codePort = "code";
@@ -115,21 +112,6 @@ export function portSetting(port: string): string | undefined {
     if (port.startsWith(prefix) && port.length > prefix.length) return port.slice(prefix.length);
   }
   return undefined;
-}
-
-/** What port `port` of an operation is, if the operation has it: any setting, parameter or code, and its own inputs. */
-export function kindOfPort(operation: Pick<OperationNode, "inputPorts">, port: string): PortKind | undefined {
-  if (port === codePort) return "code";
-  if (port.startsWith(settingPrefix) && port.length > settingPrefix.length) return "setting";
-  if (port.startsWith(parameterPrefix) && port.length > parameterPrefix.length) return "parameter";
-  return operation.inputPorts.some(each => each.portID === port) ? "data" : undefined;
-}
-
-/** Whether a port of a kind takes one read at most: a setting, a parameter, and a data port that says so. */
-export function takesOne(operation: Pick<OperationNode, "inputPorts">, port: string): boolean {
-  const kind = kindOfPort(operation, port);
-  if (kind === "setting" || kind === "parameter") return true;
-  return kind === "data" && operation.inputPorts.some(each => each.portID === port && each.disallowMultiInputs);
 }
 
 /** What kind of node a resource is, by where the workflow keeps it; none for an id it does not have. */

@@ -32,13 +32,11 @@ import {
   type ResultNode,
   resultIdOf,
   settingPort,
-  takesOne,
   type WorkflowContent,
   type WorkflowPiece,
 } from "@/lib/workflow/model";
 import { newOperation, type OperatorSchema } from "@/lib/workflow/operator-schema";
-import { fileSetting, resourcePortsOf } from "@/lib/workflow/resources";
-import { cycleProblem } from "@/lib/workflow/rules";
+import { fileSetting, resourcePortsOf, takesOne } from "@/lib/workflow/resources";
 import { columnGap, graphSizes, rowGap } from "./layout";
 
 /** What an operation is added from: a result, or a file of a version, by their ids on the workflow. */
@@ -176,7 +174,8 @@ export interface PortToRead {
 /**
  * The ports of an operation that a resource on the workflow can be read into now (rule 4): a result into an input, a
  * version into a setting or a parameter that takes one, and an external resource into the code. A port that takes one
- * resource and reads one already is left out. None, for what the operation cannot read.
+ * resource and reads one already is left out, and so is one that reads this resource whole already, as a port reads
+ * each thing once (rule 2); one that reads a file of it may read another. None, for what the operation cannot read.
  */
 export function portsToRead(
   content: WorkflowContent,
@@ -185,11 +184,12 @@ export function portsToRead(
   operation: OperationNode
 ): PortToRead[] {
   const kind = resourceKind(content, resource);
-  const taken = new Set(
-    readsInto(content, operation.id)
-      .filter(read => takesOne(operation, read.port))
-      .map(read => read.port)
-  );
+  const reads = readsInto(content, operation.id);
+  const taken = (port: string) =>
+    reads.some(
+      read =>
+        read.port === port && (takesOne(operation, port) || (read.resource === resource && read.file === undefined))
+    );
   const ports =
     kind === "result"
       ? operation.inputPorts.map((port, index) => ({
@@ -202,16 +202,5 @@ export function portsToRead(
         : resourcePortsOf(operation, schema)
             .filter(each => (each.reads === "external-resource") === (kind === "external-resource"))
             .map(({ port, label, reads }) => ({ port, label, file: reads === "file" }));
-  return ports.filter(each => !taken.has(each.port));
-}
-
-/**
- * Why a resource cannot be read into an operation whatever the port: a read of it would close a cycle (rule 5), as a
- * result of the operation, or of one after it, would. None where it can be read.
- */
-export function cycleThrough(content: WorkflowContent, resource: string, operation: string): string | undefined {
-  return cycleProblem({
-    ...content,
-    reads: [...content.reads, { id: newNodeId("read"), resource, operation, port: "" }],
-  });
+  return ports.filter(each => !taken(each.port));
 }

@@ -24,9 +24,8 @@
 // setting that names a file or a version is refused where it holds a path of its own, as the compiler refuses it. The
 // mock engine computes what such a plan puts out (engine.ts).
 
-import { kindOfPort, portIndex, portSetting, type VersionNode, type WorkflowContent } from "@/lib/workflow/model";
-import { keptParameters } from "@/lib/workflow/resources";
-import { udfParametersProperty } from "@/lib/workflow/udf-parameters";
+import { portIndex, portSetting, type VersionNode, type WorkflowContent } from "@/lib/workflow/model";
+import { keptParameters, kindOfPort, udfParametersProperty } from "@/lib/workflow/resources";
 import type { MockDb } from "./index";
 
 export interface PortIdentity {

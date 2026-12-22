@@ -45,7 +45,6 @@ import {
   WorkflowDocument,
   writeContent,
 } from "./document";
-import { cycleIn } from "./graph";
 import {
   codePort,
   defaultSettings,
@@ -435,7 +434,7 @@ describe("WorkflowDocument", () => {
       const before = document.content();
       const sorting = piece([operation("Sort", "sort")], [read("limit", "sort"), read("sort", "filter")]);
 
-      expect(document.add(sorting)).toBe("That would close a cycle: Filter → Limit → Sort → Filter.");
+      expect(document.add(sorting)).toBe("That would close a cycle: Sort → Filter → Limit → Sort.");
 
       expect(document.content()).toBe(before);
     });
@@ -941,12 +940,12 @@ describe("keepRules", () => {
     expect(grace.read(read("limit", "sample"))).toBeUndefined();
     sync(room, ada, grace);
 
-    expect(cycleIn(readContent(room))).toBeUndefined();
     expect(ids(readContent(room).reads)).toContain("sample->filter:0");
+    expect(ids(readContent(room).reads)).not.toContain("limit->sample:0");
     expect(ada.content()).toEqual(readContent(room));
     expect(grace.content()).toEqual(readContent(room));
     // Everyone in the room is told why.
-    expect(grace.refused()?.message).toBe("That would close a cycle: Filter → Limit → Sample → Filter.");
+    expect(grace.refused()?.message).toBe("That would close a cycle: Sample → Filter → Limit → Sample.");
     expect(ada.refused()).toEqual(grace.refused());
   });
 

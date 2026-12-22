@@ -25,7 +25,7 @@ import type { OperationNode, Read, WorkflowContent } from "./model";
 type Graph = Pick<WorkflowContent, "operations" | "results" | "reads">;
 
 /** The operation that makes each result, by the result's id. */
-export function makersOf({ results }: Pick<WorkflowContent, "results">): Map<string, string> {
+function makersOf({ results }: Pick<WorkflowContent, "results">): Map<string, string> {
   return new Map(results.map(result => [result.id, result.operation]));
 }
 
@@ -43,31 +43,24 @@ function readersOf(graph: Graph): Map<string, string[]> {
 }
 
 /**
- * A cycle of the workflow's operations, by their ids, as each reads a result of the one before it and the first
- * comes again at the end; none where there is none, as the rules want (design/workflow-graph.md, rule 5).
+ * The operations from one operation to another, by their ids, each reading a result of the one before it, both ends
+ * included: the one alone where they are the same. None where the second does not come after the first. A read from
+ * the second into the first closes a cycle exactly then (design/workflow-graph.md, rule 5).
  */
-export function cycleIn(graph: Graph): string[] | undefined {
+export function pathBetween(graph: Graph, from: string, to: string): string[] | undefined {
   const readers = readersOf(graph);
-  const done = new Set<string>();
-  const path: string[] = [];
-  const visit = (id: string): string[] | undefined => {
-    const at = path.indexOf(id);
-    if (at >= 0) return [...path.slice(at), id];
-    if (done.has(id)) return undefined;
-    path.push(id);
+  const seen = new Set<string>();
+  const walk = (id: string): string[] | undefined => {
+    if (id === to) return [id];
+    if (seen.has(id)) return undefined;
+    seen.add(id);
     for (const next of readers.get(id) ?? []) {
-      const found = visit(next);
-      if (found) return found;
+      const rest = walk(next);
+      if (rest) return [id, ...rest];
     }
-    path.pop();
-    done.add(id);
     return undefined;
   };
-  for (const { id } of graph.operations) {
-    const found = visit(id);
-    if (found) return found;
-  }
-  return undefined;
+  return walk(from);
 }
 
 /**

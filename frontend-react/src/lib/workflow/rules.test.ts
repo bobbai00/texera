@@ -27,10 +27,14 @@ import {
   readFile,
   readParameter,
   version,
+  versionParameter,
   workflowContent,
 } from "@/testing/workflow";
 import type { OperationNode, Port, Read, WorkflowContent } from "./model";
-import { changeProblem, cycleProblem, portName, shapeProblems } from "./rules";
+import { brokenRules, changeProblem, cycleProblem, newlyBroken } from "./rules";
+
+/** The rules a workflow breaks, in words, in the order they are checked: words that two break, once. */
+const wordsOf = (content: WorkflowContent) => [...new Set([...brokenRules(content).values()].map(rule => rule.words))];
 
 /**
  * A workflow that keeps every rule: a scan reads a file of penguins; a filter reads the scan's result; a join reads
@@ -43,7 +47,7 @@ const workflow: WorkflowContent = {
       operation("CSVFileScan", "scan"),
       operation("Filter", "filter"),
       operation("HashJoin", "join"),
-      operation("PythonUDFV2", "udf"),
+      operation("PythonUDFV2", "udf", { uiParameters: [versionParameter("weights")] }),
       operation("BarChart", "chart"),
     ],
     [
@@ -99,9 +103,9 @@ function limitWith(inputPorts: string[], outputPorts: string[]): Partial<Workflo
   };
 }
 
-describe("shapeProblems", () => {
+describe("brokenRules", () => {
   it("finds nothing wrong with a workflow that keeps every rule", () => {
-    expect(shapeProblems(workflow)).toEqual([]);
+    expect(wordsOf(workflow)).toEqual([]);
   });
 
   it("lets a resource be read by many operations, and one operation read it twice, each time into its own port", () => {
@@ -111,7 +115,7 @@ describe("shapeProblems", () => {
       reads: [read("filter", "self", 0), read("filter", "self", 1)],
     });
 
-    expect(shapeProblems(selfJoin)).toEqual([]);
+    expect(wordsOf(selfJoin)).toEqual([]);
   });
 
   it("lets an input that takes many results read many, and the code read each file it was made from", () => {
@@ -121,13 +125,16 @@ describe("shapeProblems", () => {
       reads: [read("scan", "union"), read("filter", "union"), readCode("repo", "udf", "other.py")],
     });
 
-    expect(shapeProblems(many)).toEqual([]);
+    expect(wordsOf(many)).toEqual([]);
   });
 
   it.each<[string, () => WorkflowContent]>([
     ["Something on the workflow has no id.", () => adding({ notes: [note("", { x: 0, y: 0 })] })],
     ["Two things on the workflow are penguins.", () => adding({ notes: [note("penguins", { x: 0, y: 0 })] })],
-    ["Two things on the workflow are scan->filter:0.", () => adding({ reads: [read("scan", "filter")] })],
+    [
+      "Two things on the workflow are scan->filter:0.",
+      () => adding({ notes: [note("scan->filter:0", { x: 0, y: 0 })] }),
+    ],
     [
       "Limit has a port input-01, which is not named input-<place>.",
       () => adding(limitWith(["input-01"], ["output-0"])),
@@ -202,9 +209,37 @@ describe("shapeProblems", () => {
       "Bar Chart reads one resource into input 1.",
       () => adding({ reads: [{ ...read("filter", "chart"), id: "second" }] }),
     ],
-    ["That would close a cycle: Filter → Hash Join → Filter.", () => adding({ reads: [read("join", "filter")] })],
+    [
+      "CSV File Scan has no port setting:limit.",
+      () => changingRead("penguins->scan:fileName", { port: "setting:limit" }),
+    ],
+    [
+      "Filter has no port parameter:weights.",
+      () => adding({ reads: [{ ...readParameter("resnet", "filter", "weights"), id: "stray" }] }),
+    ],
+    [
+      "Filter reads that result into input 1 already.",
+      () => adding({ reads: [{ ...read("scan", "filter"), id: "again" }] }),
+    ],
+    [
+      "Python UDF reads that external resource into its code already.",
+      () => adding({ reads: [{ ...readCode("repo", "udf", "analysis.py", "count_points"), id: "again" }] }),
+    ],
+    [
+      "Limit lists no input ports.",
+      () =>
+        adding({ operations: [{ ...operation("Limit", "odd"), inputPorts: undefined } as unknown as OperationNode] }),
+    ],
+    [
+      "Limit has no settings.",
+      () => adding({ operations: [{ ...operation("Limit", "odd"), settings: null } as unknown as OperationNode] }),
+    ],
+    [
+      "A read names no operation, port or resource.",
+      () => adding({ reads: [{ id: "stray", resource: "scan:output-0", operation: "filter" } as unknown as Read] }),
+    ],
   ])("says %j", (problem, broken) => {
-    expect(shapeProblems(broken())).toEqual([problem]);
+    expect(wordsOf(broken())).toEqual([problem]);
   });
 
   it("names each problem once, by the name an operation goes by, or else its operator type", () => {
@@ -216,11 +251,11 @@ describe("shapeProblems", () => {
       ),
     };
 
-    expect(shapeProblems({ ...named, reads: [...named.reads, stray("a"), stray("b")] })).toEqual([
+    expect(wordsOf({ ...named, reads: [...named.reads, stray("a"), stray("b")] })).toEqual([
       "Heavy ones reads something that is not on the workflow.",
     ]);
     expect(
-      shapeProblems({
+      wordsOf({
         ...named,
         reads: named.reads.map(each => (each.id === "scan->join:0" ? { ...each, resource: "penguins" } : each)),
       })
@@ -228,7 +263,7 @@ describe("shapeProblems", () => {
   });
 
   it("says every rule a workflow breaks, each once", () => {
-    const problems = shapeProblems(
+    const problems = wordsOf(
       adding({
         notes: [note("", { x: 0, y: 0 })],
         reads: [read("join", "filter"), { id: "stray", resource: "elsewhere", operation: "filter", port: "input-0" }],
@@ -238,29 +273,46 @@ describe("shapeProblems", () => {
     expect(problems).toEqual([
       "Something on the workflow has no id.",
       "Filter reads something that is not on the workflow.",
-      "That would close a cycle: Filter → Hash Join → Filter.",
     ]);
+  });
+
+  it("checks no other rule of a workflow whose parts are not in the shape they read", () => {
+    const portless = { ...operation("Limit", "odd"), outputPorts: "output-0" } as unknown as OperationNode;
+
+    expect(wordsOf(adding({ operations: [portless], reads: [read("join", "filter")] }))).toEqual([
+      "Limit lists no output ports.",
+    ]);
+    expect(wordsOf({ ...workflow, notes: [null] } as unknown as WorkflowContent)).toEqual([
+      "Something on the workflow has no id.",
+    ]);
+  });
+
+  it("lets any operation read the code it was made from", () => {
+    expect(wordsOf(adding({ reads: [readCode("repo", "filter", "filters.py")] }))).toEqual([]);
   });
 });
 
 describe("cycleProblem", () => {
-  it("finds no cycle in a workflow whose operations each read only what comes before them", () => {
-    expect(cycleProblem(workflow)).toBeUndefined();
+  it("finds no cycle for a read of a result of an operation before, of a version, or of an external resource", () => {
+    expect(cycleProblem(workflow, "scan:output-0", "chart")).toBeUndefined();
+    expect(cycleProblem(workflow, "penguins", "chart")).toBeUndefined();
+    expect(cycleProblem(workflow, "repo", "scan")).toBeUndefined();
   });
 
-  it("names the operations around a cycle, the first again at the end", () => {
-    expect(cycleProblem(adding({ reads: [read("chart", "filter")] }))).toBe(
+  it("names the operations around the cycle a read would close, the one it is read into first and again at the end", () => {
+    expect(cycleProblem(workflow, "chart:output-0", "filter")).toBe(
       "That would close a cycle: Filter → Hash Join → Python UDF → Bar Chart → Filter."
     );
   });
 
-  it("finds an operation that reads its own result, whatever port it reads it into", () => {
-    expect(cycleProblem(adding({ reads: [{ ...read("filter", "filter"), id: "self" }] }))).toBe(
-      "That would close a cycle: Filter → Filter."
-    );
-    expect(cycleProblem(changingRead("penguins->scan:fileName", { resource: "scan:output-0" }))).toBe(
-      "That would close a cycle: CSV File Scan → CSV File Scan."
-    );
+  it("finds an operation that would read its own result", () => {
+    expect(cycleProblem(workflow, "filter:output-0", "filter")).toBe("That would close a cycle: Filter → Filter.");
+  });
+
+  it("refuses nothing for a cycle elsewhere, as in a workflow saved so", () => {
+    const saved = adding({ reads: [read("join", "filter")] });
+
+    expect(cycleProblem(saved, "scan:output-0", "chart")).toBeUndefined();
   });
 });
 
@@ -277,6 +329,24 @@ describe("changeProblem", () => {
     expect(changeProblem(workflow, adding({ reads: [read("join", "filter")] }))).toBe(
       "That would close a cycle: Filter → Hash Join → Filter."
     );
+  });
+
+  it("refuses a read that closes a cycle, though another cycle was there before", () => {
+    const saved = adding({ reads: [read("join", "filter")] });
+
+    expect(changeProblem(saved, { ...saved, reads: [...saved.reads, read("chart", "udf")] })).toBe(
+      "That would close a cycle: Python UDF → Bar Chart → Python UDF."
+    );
+  });
+
+  it("names every rule a change breaks anew, each with the nodes and edges that break it", () => {
+    const stray: Read = { id: "stray", resource: "elsewhere", operation: "filter", port: "input-0" };
+    const after = adding({ reads: [stray, read("join", "filter")] });
+
+    expect(newlyBroken(workflow, after).map(({ words, by }) => [words, by])).toEqual([
+      ["Filter reads something that is not on the workflow.", ["stray"]],
+      ["That would close a cycle: Filter → Hash Join → Filter.", ["join->filter:0"]],
+    ]);
   });
 
   it("refuses nothing for a rule that was broken before, as by a workflow saved so, but a rule broken anew", () => {
@@ -298,16 +368,11 @@ describe("changeProblem", () => {
       ...saved,
       operations: saved.operations.map(each => (each.id === "filter" ? { ...each, name: "Heavy ones" } : each)),
     };
-    expect(shapeProblems(renamed)).toEqual([
-      "Heavy ones reads something that is not on the workflow.",
-      "That would close a cycle: Heavy ones → Hash Join → Heavy ones.",
-    ]);
+    expect(wordsOf(renamed)).toEqual(["Heavy ones reads something that is not on the workflow."]);
     expect(changeProblem(saved, renamed)).toBeUndefined();
 
-    // The cycle is found from another of its operations.
-    const foundFromJoin = { ...saved, operations: saved.operations.toReversed() };
-    expect(cycleProblem(foundFromJoin)).toBe("That would close a cycle: Hash Join → Filter → Hash Join.");
-    expect(changeProblem(saved, foundFromJoin)).toBeUndefined();
+    // The operations are listed in another order, and the cycle's reads are as they were.
+    expect(changeProblem(saved, { ...saved, operations: saved.operations.toReversed() })).toBeUndefined();
   });
 
   it("refuses a read that breaks a rule anew, though another broke it before in the same words", () => {
@@ -317,18 +382,5 @@ describe("changeProblem", () => {
     expect(changeProblem(saved, { ...saved, reads: [...saved.reads, stray("b")] })).toBe(
       "Filter reads something that is not on the workflow."
     );
-  });
-});
-
-describe("portName", () => {
-  it.each<[string, string, string]>([
-    ["HashJoin", "input-0", "its input left"],
-    ["HashJoin", "input-1", "its input right"],
-    ["Filter", "input-0", "input 1"],
-    ["CSVFileScan", "setting:fileName", "its setting fileName"],
-    ["PythonUDFV2", "parameter:weights", "its parameter weights"],
-    ["PythonUDFV2", "code", "its code"],
-  ])("calls the port of a %s that reads %s %j", (operatorType, port, name) => {
-    expect(portName(operation(operatorType, "each"), port)).toBe(name);
   });
 });

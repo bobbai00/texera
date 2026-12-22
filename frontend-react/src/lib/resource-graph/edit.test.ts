@@ -32,17 +32,9 @@ import {
   type WorkflowPiece,
 } from "@/lib/workflow/model";
 import { fileSetting } from "@/lib/workflow/resources";
-import { shapeProblems } from "@/lib/workflow/rules";
+import { brokenRules } from "@/lib/workflow/rules";
 import { operation, piece, read, readFile, schemaOf, version, workflowContent } from "@/testing/workflow";
-import {
-  cycleThrough,
-  newOperationPiece,
-  operationPieceAt,
-  portsToRead,
-  resultsMadeBy,
-  underEverything,
-  whyNotFrom,
-} from "./edit";
+import { newOperationPiece, operationPieceAt, portsToRead, resultsMadeBy, underEverything, whyNotFrom } from "./edit";
 import { columnGap, graphSizes, rowGap } from "./layout";
 
 const { mark, named, result, stem } = graphSizes;
@@ -183,7 +175,7 @@ describe("newOperationPiece", () => {
     expect(middle(join.position, mark.height)).toBe(middle(made.position, result.height));
     expect(added.results).toEqual(resultsMadeBy(join));
     // Added, the piece breaks no rule of the workflow's shape.
-    expect(shapeProblems(withPiece(content, added))).toEqual([]);
+    expect([...brokenRules(withPiece(content, added)).values()]).toEqual([]);
   });
 
   it("reads a file of a version into the setting that names the new operation's file, beside the version", () => {
@@ -206,7 +198,7 @@ describe("newOperationPiece", () => {
     expect(scan.settings.fileName).toBeUndefined();
     expect(scan.position.x).toBe(penguins.position.x + named.width + columnGap);
     expect(middle(scan.position, mark.height)).toBe(middle(penguins.position, named.height));
-    expect(shapeProblems(withPiece(content, added))).toEqual([]);
+    expect([...brokenRules(withPiece(content, added)).values()]).toEqual([]);
   });
 
   it("goes a row lower, and lower again, while the new operation or its result would lie on something", () => {
@@ -323,8 +315,9 @@ describe("portsToRead", () => {
       { port: "input-1", label: "right", file: false },
     ]);
     expect(portsOf("join:output-0", "udf")).toEqual([{ port: "input-0", label: "Input 1", file: false }]);
-    // An input that takes many results is offered though it reads one already.
+    // An input that takes many results is offered though it reads one already, but not for the one it reads.
     expect(portsOf("join:output-0", "filter")).toEqual([{ port: "input-0", label: "Input 1", file: false }]);
+    expect(portsOf("scan:output-0", "filter")).toEqual([]);
   });
 
   it("offers a result nothing of an operation without inputs", () => {
@@ -369,28 +362,5 @@ describe("portsToRead", () => {
     expect(portsToRead(content, undefined, "join:output-0", filter)).toEqual([
       { port: "input-0", label: "Input 1", file: false },
     ]);
-  });
-});
-
-describe("cycleThrough", () => {
-  const content = workflowContent(
-    [operation("CSVFileScan", "scan"), operation("Filter", "filter"), operation("Limit", "limit")],
-    [readFile("penguins", "scan", "a.csv"), read("scan", "filter"), read("filter", "limit")],
-    [penguins]
-  );
-
-  it("refuses a read of an operation's own result into it", () => {
-    expect(cycleThrough(content, "filter:output-0", "filter")).toBe("That would close a cycle: Filter → Filter.");
-  });
-
-  it("refuses a read of the result of an operation after it, naming the operations around the cycle", () => {
-    expect(cycleThrough(content, "limit:output-0", "filter")).toBe(
-      "That would close a cycle: Filter → Limit → Filter."
-    );
-  });
-
-  it("lets an operation read a result made before it, or a version", () => {
-    expect(cycleThrough(content, "scan:output-0", "limit")).toBeUndefined();
-    expect(cycleThrough(content, "penguins", "limit")).toBeUndefined();
   });
 });

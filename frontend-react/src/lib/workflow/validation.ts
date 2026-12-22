@@ -23,11 +23,10 @@
 
 import Ajv, { type ValidateFunction } from "ajv";
 import type { PortSchemas } from "./compilation";
-import { kindOfPort, type OperationNode, portSetting, type WorkflowContent } from "./model";
+import { type OperationNode, portSetting, type WorkflowContent } from "./model";
 import type { JsonSchema, OperatorSchema } from "./operator-schema";
 import { missingColumn } from "./property-schema";
-import { keptParameters } from "./resources";
-import { udfParametersProperty } from "./udf-parameters";
+import { keptParameters, kindOfPort, udfParametersProperty } from "./resources";
 
 // The schemas carry keywords of Texera's own, which a strict validator would refuse.
 const ajv = new Ajv({ strict: false });

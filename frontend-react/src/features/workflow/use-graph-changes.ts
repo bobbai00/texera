@@ -19,7 +19,6 @@
 
 import { useState } from "react";
 import {
-  cycleThrough,
   newOperationPiece,
   operationPieceAt,
   type PortToRead,
@@ -33,6 +32,7 @@ import { newNodeId, placesOf, type VersionNode, type WorkflowContent, type Workf
 import { operatorName } from "@/lib/workflow/operator-name";
 import type { OperatorSchema } from "@/lib/workflow/operator-schema";
 import type { Collaborator } from "@/lib/workflow/room";
+import { cycleProblem } from "@/lib/workflow/rules";
 import type { PutChoice } from "./components/put-resource";
 import type { GraphEditing } from "./components/resources-shown";
 
@@ -137,7 +137,7 @@ export function useGraphChanges({
     onRead: (resource, operationId) => {
       const operation = content.operations.find(each => each.id === operationId);
       if (!operation) return;
-      const cycle = cycleThrough(content, resource, operationId);
+      const cycle = cycleProblem(content, resource, operationId);
       if (cycle !== undefined) return onRefused(cycle);
       const ports = portsToRead(content, schemas.get(operation.operatorType), resource, operation);
       const named = nameOf(resource);

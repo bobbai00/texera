@@ -21,7 +21,15 @@ import { describe, expect, it } from "vitest";
 import { operation, schemaOf } from "@/testing/workflow";
 import { codePort, type OperationNode, parameterPort, settingPort } from "./model";
 import type { OperatorSchema } from "./operator-schema";
-import { fileSetting, keptParameters, readSetting, resourcePortsOf } from "./resources";
+import {
+  fileSetting,
+  keptParameters,
+  kindOfPort,
+  readSetting,
+  resourcePortsOf,
+  takesOne,
+  versionParametersOf,
+} from "./resources";
 
 /**
  * A parameter of a UDF as it is kept, taking a version of a resource when its input type says so. One that takes a
@@ -64,6 +72,66 @@ const listing = (settings: Record<string, unknown>): OperationNode => ({
 
 /** A UDF with these parameters, as its code declares them. */
 const udf = (...uiParameters: unknown[]) => operation("PythonUDFV2", "udf", { uiParameters });
+
+describe("kindOfPort", () => {
+  const join = operation("HashJoin", "join");
+  /** A UDF with a parameter that takes a version of a model, and one of text. */
+  const udf = operation("PythonUDFV2", "udf", {
+    uiParameters: [parameter("weights", "", "model"), parameter("label", "x")],
+  });
+
+  it.each(["input-0", "input-1"])("says that a join's own input %s is a data port", port => {
+    expect(kindOfPort(join, port)).toBe("data");
+  });
+
+  it("says that a setting that names a file or a version is a setting port, and the code a port, of any operation", () => {
+    expect([kindOfPort(join, "setting:fileName"), kindOfPort(join, "setting:datasetVersionPath")]).toEqual([
+      "setting",
+      "setting",
+    ]);
+    expect([kindOfPort(join, "code"), kindOfPort(udf, "code")]).toEqual(["code", "code"]);
+  });
+
+  it("says that a parameter is a port only of the UDF whose own parameter of that name takes a version", () => {
+    expect(kindOfPort(udf, "parameter:weights")).toBe("parameter");
+    expect(kindOfPort(udf, "parameter:label")).toBeUndefined();
+    expect(kindOfPort(join, "parameter:weights")).toBeUndefined();
+  });
+
+  it.each(["input-2", "output-0", "setting:limit", "setting:", "parameter:", "file"])(
+    "says a join has no port %j",
+    port => {
+      expect(kindOfPort(join, port)).toBeUndefined();
+    }
+  );
+});
+
+describe("takesOne", () => {
+  const udf = operation("PythonUDFV2", "udf", { uiParameters: [parameter("weights", "", "model")] });
+
+  it("is true of a setting, a parameter, and an input that takes one result only", () => {
+    expect(takesOne(operation("CSVFileScan", "scan"), "setting:fileName")).toBe(true);
+    expect(takesOne(udf, "parameter:weights")).toBe(true);
+    expect(takesOne(operation("BarChart", "chart"), "input-0")).toBe(true);
+  });
+
+  it("is false of an input that takes many results, of the code, and of a port the operation does not have", () => {
+    expect(takesOne(operation("Union", "union"), "input-0")).toBe(false);
+    expect(takesOne(udf, "code")).toBe(false);
+    expect(takesOne(udf, "parameter:label")).toBe(false);
+    expect(takesOne(operation("BarChart", "chart"), "input-1")).toBe(false);
+  });
+});
+
+describe("versionParametersOf", () => {
+  it("names the parameters that take a version, in their order, and none of an operator without parameters", () => {
+    const settings = {
+      uiParameters: [parameter("cohort", "", "dataset"), parameter("label", "x"), parameter("risk", "", "model")],
+    };
+    expect(versionParametersOf(settings)).toEqual(["cohort", "risk"]);
+    expect(versionParametersOf({})).toEqual([]);
+  });
+});
 
 describe("resourcePortsOf", () => {
   it("names the setting a scan reads its file by, which reads a file of a version", () => {

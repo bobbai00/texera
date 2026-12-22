@@ -24,9 +24,6 @@
 
 import { parser } from "@lezer/python";
 
-/** The property in which an operator's parameters and their values are kept. */
-export const udfParametersProperty = "uiParameters";
-
 export type ParameterType = "string" | "integer" | "long" | "double" | "boolean" | "timestamp";
 
 /** One parameter, as it is kept among the operator's properties (UiUDFParameter in the operator's schema). */

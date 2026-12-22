@@ -34,7 +34,8 @@ import { newNodeId, type OperationNode, type Point } from "@/lib/workflow/model"
 import { operatorName } from "@/lib/workflow/operator-name";
 import type { OperatorMetadata, OperatorSchema } from "@/lib/workflow/operator-schema";
 import type { Collaborator } from "@/lib/workflow/room";
-import { parameterDeclaration, type ParameterType, udfParametersProperty } from "@/lib/workflow/udf-parameters";
+import { udfParametersProperty } from "@/lib/workflow/resources";
+import { parameterDeclaration, type ParameterType } from "@/lib/workflow/udf-parameters";
 import type { WorkflowVersion } from "@/lib/workflow/versions";
 import { createWorkflow, type Workflow } from "../api";
 import { typing, undoing } from "../keys";

@@ -19,7 +19,7 @@
 
 import { describe, expect, it } from "vitest";
 import { note, operation, read, readFile, version, workflowContent } from "@/testing/workflow";
-import { cycleIn, executablePart, makersOf, sentWorkflow, upstreamFirst } from "./graph";
+import { executablePart, pathBetween, sentWorkflow, upstreamFirst } from "./graph";
 import type { WorkflowContent } from "./model";
 
 /** Penguins scanned, the scan's result filtered and limited, both results joined, and the join's result sorted. */
@@ -51,22 +51,23 @@ const problemsOf = (...ids: string[]) => Object.fromEntries(ids.map(id => [id, "
 const disabledIn = (workflow: WorkflowContent) =>
   workflow.operations.filter(each => each.disabled === true).map(each => each.id);
 
-describe("makersOf", () => {
-  it("names the operation that makes each result, by the result's id", () => {
-    expect(makersOf(content).get("join:output-0")).toBe("join");
-    expect(makersOf(content).get("penguins")).toBeUndefined();
-  });
-});
-
-describe("cycleIn", () => {
-  it("finds none in a workflow whose operations each read only from those before them", () => {
-    expect(cycleIn(content)).toBeUndefined();
+describe("pathBetween", () => {
+  it("names the operations from one to another, each reading a result of the one before it", () => {
+    expect(pathBetween(content, "filter", "sort")).toEqual(["filter", "join", "sort"]);
+    expect(pathBetween(content, "scan", "limit")).toEqual(["scan", "filter", "limit"]);
   });
 
-  it("names the operations of a cycle in the order they read one another, the first again at the end", () => {
+  it("names the one operation alone from itself, and none to an operation that does not come after", () => {
+    expect(pathBetween(content, "join", "join")).toEqual(["join"]);
+    expect(pathBetween(content, "sort", "filter")).toBeUndefined();
+    expect(pathBetween(content, "limit", "join")).toBeUndefined();
+  });
+
+  it("follows the reads of a workflow that has a cycle, and still ends", () => {
     const circle = { ...content, reads: [...content.reads, read("sort", "filter")] };
 
-    expect(cycleIn(circle)).toEqual(["filter", "join", "sort", "filter"]);
+    expect(pathBetween(circle, "sort", "join")).toEqual(["sort", "filter", "join"]);
+    expect(pathBetween(circle, "join", "scan")).toBeUndefined();
   });
 });
 

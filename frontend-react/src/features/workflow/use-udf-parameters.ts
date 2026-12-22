@@ -21,7 +21,8 @@ import { useEffect, useState } from "react";
 import type { Transaction, YTextEvent } from "yjs";
 import { sameValue } from "@/lib/workflow/diff";
 import type { WorkflowDocument } from "@/lib/workflow/document";
-import { declaredParameters, type UdfParameter, udfParametersProperty } from "@/lib/workflow/udf-parameters";
+import { udfParametersProperty } from "@/lib/workflow/resources";
+import { declaredParameters, type UdfParameter } from "@/lib/workflow/udf-parameters";
 
 /** How long after the last keystroke the code is read again for its parameters. */
 const readDelayMs = 200;

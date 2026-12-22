@@ -21,7 +21,8 @@
 // columns of each result, and why an operator cannot be compiled. The editor offers the columns each operator puts
 // out where a property names a column, and marks the operators that do not compile.
 
-import { kindOfPort, portIndex, type WorkflowContent } from "./model";
+import { portIndex, type WorkflowContent } from "./model";
+import { kindOfPort } from "./resources";
 
 /** A column of an operator's input or output (Attribute.java). */
 export interface Attribute {
