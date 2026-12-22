@@ -674,6 +674,9 @@ export const Changed: Story = {
     const press = async (button: HTMLElement) => {
       button.focus();
       await waitFor(() => expect(button).toBeVisible());
+      // Nothing is drawn over it, as the name over an operation and its result, which a pointer would press instead.
+      const { x, y, width, height } = button.getBoundingClientRect();
+      await expect(document.elementFromPoint(x + width / 2, y + height / 2)?.closest("button")).toBe(button);
       await userEvent.click(button);
       return button;
     };

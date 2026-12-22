@@ -78,7 +78,9 @@ export function OperationMark({
       <div
         data-name
         className={cn(
-          "absolute bottom-full flex h-6 items-center gap-1",
+          // Only read: the pointer goes through to what is under it, as the buttons over the unit's result, and the
+          // disc's title says it all.
+          "pointer-events-none absolute bottom-full flex h-6 items-center gap-1",
           // The room over a unit's mark is the unit's, as wide as the mark, its line and its result; a mark alone has
           // the width the layout counts for its name (graphSizes.nameWidth).
           joined ? "left-0 mb-1.5 w-58" : "left-1/2 w-36 -translate-x-1/2 justify-center"
@@ -91,7 +93,6 @@ export function OperationMark({
         ))}
         <span
           aria-hidden
-          title={operation.name}
           className="min-w-0 truncate text-xs font-medium">
           {operation.name}
         </span>
