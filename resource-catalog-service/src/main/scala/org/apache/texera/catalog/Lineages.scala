@@ -39,8 +39,8 @@ import org.apache.texera.dao.jooq.generated.Tables.{
   DATASET_VERSION,
   LINEAGE,
   MODEL_VERSION,
+  OPERATOR_EXECUTIONS,
   OPERATOR_PORT_EXECUTIONS,
-  WORKFLOW,
   WORKFLOW_COMPUTING_UNIT,
   WORKFLOW_EXECUTIONS,
   WORKFLOW_VERSION
@@ -75,14 +75,15 @@ import scala.util.Try
   * counting the others. A version saved on the way and never executed made nothing, and is not
   * there unless it is its workflow's newest.
   *
-  * What an operator's data flowed into is told by the reads of the workflow's current content:
-  * an operation that is not disabled reads the results that others that are not disabled make.
-  * An operator of a version is executed when an execution of it on the graph kept a result,
-  * computed or reused (a row of `operator_port_executions` with its row count), of the operator or
-  * of one its data flowed into. An execution keeps the results of the operators nothing follows,
-  * of those whose results are viewed and of those it reuses, and lets go of an older execution's
-  * result once a newer one by the same user keeps the same port: an operator whose data reached
-  * none of those is not marked, and an execution may be on the graph with no result.
+  * What an operator is called and what its data flowed into are told by the version its
+  * executions ran, as it was saved: an operation that is not disabled reads the results that others
+  * that are not disabled make. An operator of a version is executed when an execution of it on the
+  * graph recorded that the operator completed, computed or reused, or failed (`operator_executions`,
+  * design/workflow-graph.md, "Step 4"): one stopped before it ended, or of an execution still under
+  * way, is not, yet. An execution keeps the results of the operators nothing follows, of those whose
+  * results are viewed and of those it reuses (a row of `operator_port_executions` with its row
+  * count), and lets go of an older execution's result once a newer one by the same user keeps the
+  * same port: an execution may be on the graph with no result.
   *
   * A source the caller may not read stays where a version they may read names it, without its
   * name, its versions' names or who made them. A unit is shown only to whoever may see it
@@ -120,13 +121,12 @@ object Lineages {
   /** A version of a dataset or a model on the graph. */
   private case class SourceVersion(id: Int, name: String, creator: Integer, creationTime: Timestamp)
 
-  /** An operator of a workflow as its current content has it: where it is, and its name. */
+  /** An operator of a workflow version as the version has it: where it is, and its name. */
   private case class Operator(position: Int, name: String)
 
   /**
-    * A workflow's current content as the graph reads it: its operators, and the operators that
-    * feed each, by the results each reads, between operators that are not disabled, which an
-    * execution executes.
+    * A workflow version as the graph reads it: its operators, and the operators that feed each, by
+    * the results each reads, between operators that are not disabled, which an execution executes.
     */
   private case class Flow(operators: Map[String, Operator], feeding: Map[String, Set[String]]) {
 
@@ -186,19 +186,19 @@ object Lineages {
       case _ => Seq.empty
     }).sortBy(version => (-version.creationTime.getTime, -version.vid))
 
-    val flows = flowsOf(ctx, shown.map(_.wid).distinct)
+    val flows = flowsOf(ctx, shown.map(_.vid))
     def operatorOf(version: FlowVersion, operatorId: String): Option[Operator] =
-      flows.get(version.wid).flatMap(_.operators.get(operatorId))
+      flows.get(version.vid).flatMap(_.operators.get(operatorId))
     def operatorName(version: FlowVersion, operatorId: String): String =
       operatorOf(version, operatorId).map(_.name).getOrElse(operatorId)
     def upstreamOf(version: FlowVersion, operatorIds: Set[String]): Set[String] =
-      flows.get(version.wid).fold(operatorIds)(_.upstreamOf(operatorIds))
+      flows.get(version.vid).fold(operatorIds)(_.upstreamOf(operatorIds))
 
     // A workflow's graph has all that its versions name and all that its executions kept; another
     // resource's has, of those, only what names the resource and what came of it.
     val ofWorkflow = subject.getKind == ResourceKindEnum.WORKFLOW
 
-    // What each version names, by the operators in the order its workflow has them now.
+    // What each version names, by the operators in the order the version has them.
     val rows = WorkflowLineage
       .rowsOf(ctx, shown.map(version => Int.box(version.vid)))
       .filter(row => ofWorkflow || row.rid == rid)
@@ -219,13 +219,8 @@ object Lineages {
         upstreamOf(run.version, Set(result.operatorId)).exists(naming)
       run.eid -> allKept(run.eid).filter(result => ofWorkflow || cameOfSubject(result))
     }.toMap
-    // What each version's executions on the graph executed: the operators whose results they
-    // kept, and those whose data flowed into one.
-    val executed = runs.groupBy(_.version).map {
-      case (version, ofVersion) =>
-        val kept = ofVersion.flatMap(run => keptBy(run.eid)).map(_.operatorId).toSet
-        version.vid -> upstreamOf(version, kept)
-    }
+    // What each version's executions on the graph executed, as they recorded it.
+    val executed = executedOf(ctx, runs)
 
     // What else is on the graph, with what the caller may do with each, read at once: the
     // workflows, the sources and the units.
@@ -534,21 +529,49 @@ object Lineages {
         .sortBy(result => (result.operatorId, result.port))
     }
 
-  /** The flow of each of the workflows `wids`, as their current content has it. */
-  private def flowsOf(ctx: DSLContext, wids: Seq[Int]): Map[Int, Flow] =
-    if (wids.isEmpty) Map.empty
+  /**
+    * The operators each of `runs` executed, by the version it executed: those it recorded as
+    * completed, computed or reused, or as failed.
+    */
+  private def executedOf(ctx: DSLContext, runs: Seq[Run]): Map[Int, Set[String]] =
+    if (runs.isEmpty) Map.empty
+    else {
+      val versionOf = runs.map(run => run.eid -> run.version.vid).toMap
+      val o = OPERATOR_EXECUTIONS
+      ctx
+        .select(o.WORKFLOW_EXECUTION_ID, o.OPERATOR_ID)
+        .from(o)
+        .where(o.WORKFLOW_EXECUTION_ID.in(runs.map(run => Int.box(run.eid)).asJava))
+        .and(
+          o.OUTCOME.in(
+            Short.box(WorkflowExecutionStatus.Completed),
+            Short.box(WorkflowExecutionStatus.Failed)
+          )
+        )
+        .fetch()
+        .asScala
+        .toSeq
+        .groupMap(row => versionOf(row.value1().intValue))(_.value2())
+        .view
+        .mapValues(_.toSet)
+        .toMap
+    }
+
+  /** The flow of each of the workflow versions `vids`, as each was saved. */
+  private def flowsOf(ctx: DSLContext, vids: Seq[Int]): Map[Int, Flow] =
+    if (vids.isEmpty) Map.empty
     else
       ctx
-        .select(WORKFLOW.WID, WORKFLOW.CONTENT)
-        .from(WORKFLOW)
-        .where(WORKFLOW.WID.in(wids.map(Int.box).asJava))
+        .select(WORKFLOW_VERSION.VID, WORKFLOW_VERSION.CONTENT)
+        .from(WORKFLOW_VERSION)
+        .where(WORKFLOW_VERSION.VID.in(vids.map(Int.box).asJava))
         .fetch()
         .asScala
         .map(row => row.value1().intValue -> flowIn(row.value2()))
         .toMap
 
   /**
-    * A workflow's content as the graph reads it (WorkflowContents): each operation by its id,
+    * A workflow version's content as the graph reads it (WorkflowContents): each operation by its id,
     * where it is among them, and its name, which is the name it was given, else its operator's
     * type; and what feeds each, the operations that make the results it reads, of those that are
     * not disabled.

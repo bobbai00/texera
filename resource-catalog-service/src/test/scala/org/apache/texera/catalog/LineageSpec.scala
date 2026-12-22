@@ -29,6 +29,7 @@ import org.apache.texera.auth.{JwtAuth, JwtAuthFilter, SessionUser, Unauthorized
 import org.apache.texera.catalog.resource._
 import org.apache.texera.dao.jooq.generated.Tables.{
   EXTERNAL_RESOURCE,
+  OPERATOR_EXECUTIONS,
   OPERATOR_PORT_EXECUTIONS,
   RESOURCE,
   RESOURCE_ACCESS,
@@ -263,6 +264,28 @@ class LineageSpec
       .getEid
       .intValue
 
+  private val completed = Some(WorkflowExecutionStatus.Completed)
+
+  /**
+    * What execution `eid` recorded of each of these operations: how each ended, or nothing while it
+    * runs, and whether it reused them.
+    */
+  private def recorded(
+      eid: Int,
+      outcome: Option[Short],
+      operatorIds: Seq[String],
+      reused: Boolean = false
+  ): Unit =
+    operatorIds.foreach { operatorId =>
+      ctx
+        .insertInto(OPERATOR_EXECUTIONS)
+        .set(OPERATOR_EXECUTIONS.WORKFLOW_EXECUTION_ID, Int.box(eid))
+        .set(OPERATOR_EXECUTIONS.OPERATOR_ID, operatorId)
+        .set(OPERATOR_EXECUTIONS.REUSED, Boolean.box(reused))
+        .set(OPERATOR_EXECUTIONS.OUTCOME, outcome.map(Short.box).orNull)
+        .execute()
+    }
+
   /** A result execution `eid` keeps of output port `port` of an operator. */
   private def keep(
       eid: Int,
@@ -303,9 +326,9 @@ class LineageSpec
   /**
     * Bob's penguins, two versions of them, a repository and a unit, and his workflow, whose scan
     * feeds a count that feeds a chart: its first version reads the first version of the penguins
-    * and was executed once on the unit, keeping the chart's result alone; its second and newest
-    * reads the second version, and was not executed. Its count was made from the repository's
-    * code in both.
+    * and was executed once on the unit, all three operators completing and the chart's result
+    * alone kept; its second and newest reads the second version, names its scan and its chart, and
+    * was not executed. Its count was made from the repository's code in both.
     */
   private case class World(
       penguins: Int,
@@ -353,6 +376,7 @@ class LineageSpec
       save(wid, linked(chain: _*)(scan(penguins, 1), counting(tools), chart()), day = 3)
     val second = save(wid, newest(penguins, tools), day = 4)
     val run = execution(first, bob, day = 5, unit = Some(unit))
+    recorded(run, completed, Seq("scan", "count", "chart"))
     keep(run, "chart", 3)
     World(penguins, v1.getDvid, v2.getDvid, tools, unit, wid, first, second, run)
   }
@@ -434,16 +458,27 @@ class LineageSpec
 
   /** The edges of the world's workflow: its newest version's, then its first's. */
   private def edgesOf(w: World): Seq[Edge] = {
-    def reading(executed: Boolean) =
-      Part("scan", "Read penguins", Some("islands/biscoe.csv"), None, executed)
+    def reading(name: String, executed: Boolean) =
+      Part("scan", name, Some("islands/biscoe.csv"), None, executed)
     def counting(executed: Boolean) =
       Part("count", "PythonUDFV2", Some("analysis.py"), Some("count_points"), executed)
-    // The first was executed: what the scan read, and the count made of it, became the chart's
-    // result, which it kept.
+    // The first was executed, and its scan went by its type then; the second names it.
     Seq(
-      Edge((w.penguins, Some(2)), (w.wid, 2), "reads", false, Seq(reading(executed = false))),
+      Edge(
+        (w.penguins, Some(2)),
+        (w.wid, 2),
+        "reads",
+        false,
+        Seq(reading("Read penguins", executed = false))
+      ),
       Edge((w.tools, None), (w.wid, 2), "madeFrom", false, Seq(counting(executed = false))),
-      Edge((w.penguins, Some(1)), (w.wid, 1), "reads", true, Seq(reading(executed = true))),
+      Edge(
+        (w.penguins, Some(1)),
+        (w.wid, 1),
+        "reads",
+        true,
+        Seq(reading("CSVFileScan", executed = true))
+      ),
       Edge((w.tools, None), (w.wid, 1), "madeFrom", true, Seq(counting(executed = true)))
     )
   }
@@ -506,10 +541,10 @@ class LineageSpec
         result.get("rows").asLong(),
         result.has("reusedFrom")
       )
-    ) shouldBe Seq((w.run, "chart", "Counts by island", 0, 3L, false))
+    ) shouldBe Seq((w.run, "chart", "BarChart", 0, 3L, false))
 
     // The newest version names what the second named; the first executed its scan two operators
-    // before the one whose result it kept.
+    // before the one whose result it kept. An operator goes by its name in the version executed.
     edgesIn(lineage) shouldBe edgesOf(w).map(edge =>
       if (edge.to == (w.wid, 2)) edge.copy(to = (w.wid, 3)) else edge
     )
@@ -562,6 +597,8 @@ class LineageSpec
     // The join came of both, the largest island of the islands alone. What an operator the
     // workflow has no more came of is not known.
     val run = execution(version, bob, day = 7)
+    recorded(run, completed, Seq("scan", "areas", "join"))
+    recorded(run, completed, Seq("largest"), reused = true)
     keep(run, "gone", 5)
     keep(run, "join", 3)
     keep(run, "largest", 1, reusedFrom = Some(w.run))
@@ -679,6 +716,13 @@ class LineageSpec
     val killed = execution(w.first, bob, day = 7, Some(WorkflowExecutionStatus.Killed))
     val running = execution(w.first, bob, day = 8, outcome = None, name = "Recount")
     execution(w.first, bob, day = 2)
+    // The failed one's scan completed and its count failed; the one stopped stopped all three
+    // before they ended; the newest has ended none yet.
+    recorded(failed, completed, Seq("scan"))
+    recorded(failed, Some(WorkflowExecutionStatus.Failed), Seq("count"))
+    recorded(failed, Some(WorkflowExecutionStatus.Killed), Seq("chart"))
+    recorded(killed, Some(WorkflowExecutionStatus.Killed), Seq("scan", "count", "chart"))
+    recorded(running, None, Seq("scan", "count", "chart"))
     // The newest reused a result of the first's, of an operator the workflow has no more, and
     // keeps the chart's while it runs.
     keep(running, "gone", 12, reusedFrom = Some(w.run))
@@ -712,13 +756,13 @@ class LineageSpec
         Option(result.get("reusedFrom")).map(_.asInt())
       )
     ) shouldBe Seq((running, "gone", "gone", Some(w.run)))
-    // The chart's result was kept only by an execution no longer on it, and nothing flows into
-    // the result that was reused.
+    // The failed one executed the scan, which read the penguins, and the count, made from the
+    // repository, though it kept nothing of either.
     edgesIn(lineage).filter(_.to == (w.wid, 1)).map(edge => (edge.relation, edge.executed)) shouldBe
-      Seq(("reads", false), ("madeFrom", false))
+      Seq(("reads", true), ("madeFrom", true))
   }
 
-  "An operator" should "be executed when its data flowed into a result kept, through operators that are not disabled" in {
+  "An operator" should "be executed when an execution of its version recorded that it completed" in {
     val w = world()
     val wid = ResourceFixtures.workflow(ctx, bob.getUid, "Island counts").intValue
     val version = save(
@@ -732,8 +776,10 @@ class LineageSpec
       ),
       day = 6
     )
-    // Only the chart's result was kept, two operators after the scan.
-    keep(execution(version, bob, day = 7), "chart", 3)
+    // Executed up to the chart: of the scans, only the one that feeds it was in the execution.
+    val run = execution(version, bob, day = 7)
+    recorded(run, completed, Seq("scan", "filter", "chart"))
+    keep(run, "chart", 3)
 
     def reading(id: String, executed: Boolean) =
       Part(id, "CSVFileScan", Some("islands/biscoe.csv"), None, executed)
