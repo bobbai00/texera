@@ -115,7 +115,11 @@ class ExecutionsSpec
     shutdownDB()
   }
 
-  private def bearer(user: User): String = s"Bearer ${JwtAuth.jwtToken(JwtAuth.jwtClaims(user))}"
+  // Each user's token, made once: one made a second later expires a second later, and is another token.
+  private val tokens = scala.collection.mutable.Map.empty[Integer, String]
+
+  private def bearer(user: User): String =
+    tokens.getOrElseUpdate(user.getUid, s"Bearer ${JwtAuth.jwtToken(JwtAuth.jwtClaims(user))}")
 
   /** A request by `user`, who presents `token`. */
   private def as(token: String, path: String, query: Seq[(String, String)]): Invocation.Builder =
