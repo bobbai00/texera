@@ -28,11 +28,15 @@ import jakarta.ws.rs.core.{MediaType, Response}
 import org.apache.texera.auth.{JwtAuth, JwtAuthFilter, SessionUser, UnauthorizedExceptionMapper}
 import org.apache.texera.catalog.resource._
 import org.apache.texera.dao.jooq.generated.Tables.{
+  CONVERSATION,
   EXTERNAL_RESOURCE,
+  MESSAGE,
   OPERATOR_EXECUTIONS,
   OPERATOR_PORT_EXECUTIONS,
   RESOURCE,
   RESOURCE_ACCESS,
+  RESULT,
+  RESULT_VERSION,
   WORKFLOW,
   WORKFLOW_EXECUTIONS
 }
@@ -48,7 +52,7 @@ import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures, WorkflowExecutionStatus}
 import org.apache.texera.resource.WorkflowLineage
 import org.glassfish.jersey.server.filter.RolesAllowedDynamicFeature
-import org.jooq.JSONB
+import org.jooq.{JSON, JSONB}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.{BeforeAndAfterAll, BeforeAndAfterEach}
@@ -137,14 +141,15 @@ class LineageSpec
   private def at(day: Int): Timestamp = Timestamp.valueOf(f"2026-11-$day%02d 10:00:00")
 
   /**
-    * An operation of a workflow's content, with what it names: the version and external resource
-    * nodes it reads, and its reads of them.
+    * An operation of a workflow's content, with what it names: the version, external resource and
+    * kept result version nodes it reads, and its reads of them.
     */
   private case class Operation(
       id: String,
       node: String,
       versions: Seq[String] = Nil,
       repositories: Seq[String] = Nil,
+      kept: Seq[String] = Nil,
       reads: Seq[String] = Nil
   )
 
@@ -168,9 +173,9 @@ class LineageSpec
     }
     s"""{"versions":[${operations.flatMap(_.versions).distinct.mkString(",")}],
        |"externalResources":[${operations.flatMap(_.repositories).distinct.mkString(",")}],
-       |"results":[${results.mkString(",")}],"resultVersions":[],"operations":[${operations
-      .map(_.node)
-      .mkString(",")}],
+       |"results":[${results.mkString(",")}],
+       |"resultVersions":[${operations.flatMap(_.kept).distinct.mkString(",")}],
+       |"operations":[${operations.map(_.node).mkString(",")}],
        |"reads":[${(operations.flatMap(_.reads) ++ reading).mkString(",")}],"notes":[],
        |"settings":{"dataTransferBatchSize":400}}""".stripMargin
   }
@@ -226,6 +231,41 @@ class LineageSpec
   }
 
   private def chart(named: String = null): Operation = operator("chart", "BarChart", named = named)
+
+  /** A chart of version `vno` of the kept result `result`, which it reads into its data port. */
+  private def chartOfKept(result: Int, vno: Int): Operation = {
+    val version = s"result-version-$result-$vno"
+    chart().copy(
+      kept = Seq(s"""{"id":"$version","rid":$result,"vno":$vno,"position":$place}"""),
+      reads = Seq(
+        s"""{"id":"read-$version","resource":"$version","operation":"chart","port":"input-0"}"""
+      )
+    )
+  }
+
+  /** A result workflow `wid` keeps, with its first version, which `by` made. @return its rid and the version's id */
+  private def keptResult(wid: Int, by: User): (Int, Int) = {
+    val rid = ResourceFixtures.resource(ctx, ResourceKindEnum.RESULT, by.getUid, "Counts")
+    ctx
+      .insertInto(RESULT)
+      .set(RESULT.RID, rid)
+      .set(RESULT.WID, Int.box(wid))
+      .set(RESULT.NODE, "count:output-0")
+      .execute()
+    val rvid = ctx
+      .insertInto(RESULT_VERSION)
+      .set(RESULT_VERSION.RID, rid)
+      .set(RESULT_VERSION.VNO, Int.box(1))
+      .set(RESULT_VERSION.CREATOR_UID, by.getUid)
+      .set(RESULT_VERSION.CREATION_TIME, at(6))
+      .set(RESULT_VERSION.RESULT_URI, s"vfs:///wid/$wid/count")
+      .set(RESULT_VERSION.ROW_COUNT, Long.box(3))
+      .set(RESULT_VERSION.COLUMNS, JSONB.jsonb("[]"))
+      .returning(RESULT_VERSION.RVID)
+      .fetchOne()
+      .getRvid
+    (rid.intValue, rvid.intValue)
+  }
 
   /** A version of workflow `wid` with `content`, as a save records it: its rows with it. */
   private def save(wid: Int, content: String, day: Int): Int = {
@@ -521,6 +561,8 @@ class LineageSpec
     instant(execution, "startedAt") shouldBe at(5).toInstant
     instant(execution, "endedAt") shouldBe Timestamp.valueOf("2026-11-05 10:05:00").toInstant
     execution.get("startedBy").asText() shouldBe "bob"
+    execution.get("askedByAgent").asBoolean() shouldBe false
+    execution.has("approvedBy") shouldBe false
     execution.get("kept").asInt() shouldBe 1
     execution.get("reused").asInt() shouldBe 0
     val unit = execution.get("unit")
@@ -792,6 +834,68 @@ class LineageSpec
         false,
         Seq(reading("unlinked", executed = false), reading("off", executed = false))
       )
+    )
+  }
+
+  "An execution the agent asked for" should "say so, with who it was for and who approved it" in {
+    val w = world()
+    val chat = ResourceFixtures.conversation(ctx, bob.getUid, "Penguin chat")
+    ctx
+      .insertInto(CONVERSATION)
+      .set(CONVERSATION.CID, chat)
+      .set(CONVERSATION.MODEL_TYPE, "claude")
+      .execute()
+    ctx
+      .insertInto(MESSAGE)
+      .set(MESSAGE.CID, chat)
+      .set(MESSAGE.SEQ, Int.box(1))
+      .set(MESSAGE.ROLE, "user")
+      .set(MESSAGE.CONTENT, JSON.valueOf("\"Count the penguins\""))
+      .set(MESSAGE.SENDER_UID, bob.getUid)
+      .execute()
+    ctx
+      .update(WORKFLOW_EXECUTIONS)
+      .set(WORKFLOW_EXECUTIONS.CID, chat)
+      .set(WORKFLOW_EXECUTIONS.MESSAGE_SEQ, Int.box(1))
+      .set(WORKFLOW_EXECUTIONS.APPROVER_UID, alice.getUid)
+      .where(WORKFLOW_EXECUTIONS.EID.eq(Int.box(w.run)))
+      .execute()
+
+    val Seq(execution) = items(this.lineage(bob, w.wid), "executions")
+
+    execution.get("startedBy").asText() shouldBe "bob"
+    execution.get("askedByAgent").asBoolean() shouldBe true
+    execution.get("approvedBy").asText() shouldBe "alice"
+  }
+
+  "A version of a kept result a workflow reads" should "be among its sources, named for whoever may read it" in {
+    val w = world()
+    val (counts, rvid) = keptResult(w.wid, bob)
+    val charts = ResourceFixtures.workflow(ctx, bob.getUid, "Penguin charts").intValue
+    save(charts, content(chartOfKept(counts, 1)), day = 7)
+    ResourceFixtures.share(ctx, charts, alice.getUid, PrivilegeEnum.READ)
+
+    val lineage = this.lineage(bob, charts)
+
+    resourcesIn(lineage) shouldBe Seq(
+      (charts, "workflow", Some("Penguin charts"), true),
+      (counts, "result", Some("Counts"), true)
+    )
+    versionsIn(lineage, counts) shouldBe Seq((1, rvid, None, Some("bob"), None))
+    edgesIn(lineage) shouldBe Seq(
+      Edge(
+        (counts, Some(1)),
+        (charts, 1),
+        "reads",
+        false,
+        Seq(Part("chart", "BarChart", None, None, false))
+      )
+    )
+
+    // Alice may read the charts, not the workflow that keeps the counts, nor the counts.
+    resourcesIn(this.lineage(alice, charts)) shouldBe Seq(
+      (charts, "workflow", Some("Penguin charts"), true),
+      (counts, "result", None, false)
     )
   }
 

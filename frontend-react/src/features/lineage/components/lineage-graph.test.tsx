@@ -19,7 +19,7 @@
 
 import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { lineageIds, repositoryLineage } from "@/testing/lineage";
+import { lineageIds, lineageReadingKept, repositoryLineage } from "@/testing/lineage";
 import { renderWithProviders } from "@/testing/render";
 import { LineageGraph } from "./lineage-graph";
 
@@ -59,12 +59,27 @@ describe("the lineage graph", () => {
     expect(execution).toHaveTextContent("2 results · 1 reused");
     expect(execution).toHaveTextContent("Small");
     expect(execution).toHaveTextContent("2 cores · 2 GB");
-    expect(within(graph).getByLabelText("Execution First try: Failed, version 1")).toBeInTheDocument();
+    expect(execution).toHaveTextContent("the agent, for Bob Builder");
+    expect(execution).toHaveTextContent("approved by Alice Analyst");
+    const first = within(graph).getByLabelText("Execution First try: Failed, version 1");
+    expect(first).toHaveTextContent("by Bob Builder");
+    expect(first).not.toHaveTextContent("approved");
     expect(within(graph).getAllByLabelText("Result of Cells per mm3 by region")[0]).toHaveTextContent("294 rows");
 
     const arrows = graph.querySelectorAll("[data-lineage-arrow]");
     expect(arrows).toHaveLength(11);
     expect(graph.querySelectorAll("[data-lineage-dashed]")).toHaveLength(1);
+  });
+
+  it("draws a version of a kept result a workflow reads as one of its sources, which opens no page", () => {
+    renderWithProviders(<LineageGraph lineage={lineageReadingKept()} />);
+    const graph = screen.getByRole("figure", { name: "Lineage graph" });
+
+    const kept = within(graph).getByLabelText("Kept result Spots per region");
+    expect(kept).toHaveTextContent("Kept result · v2");
+    expect(kept).toHaveTextContent("by Bob Builder");
+    expect(within(kept).queryByRole("link")).toBeNull();
+    expect(graph.querySelectorAll("[data-lineage-arrow]")).toHaveLength(12);
   });
 
   it("opens where a result came from beside the graph, where the page gives that, and closes it", async () => {

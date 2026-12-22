@@ -20,8 +20,9 @@
 // A lineage as the catalog answers it, for the tests of the lineage page: a workflow made from a repository's code,
 // which reads two datasets, with two versions on the graph. Version 1 read the spots and was executed twice; version
 // 2 reads the spots and the regions, was made from the repository's functions, and was executed once, on a unit,
-// keeping two results, one of them reused. A dataset nobody can read stands unnamed where version 2 names it.
-// The lineage of what the workflow reads or was made from has of that only what came of it.
+// keeping two results, one of them reused, which the agent asked for and Alice approved. A dataset nobody can read
+// stands unnamed where version 2 names it. The lineage of what the workflow reads or was made from has of that only
+// what came of it.
 
 import type { Lineage } from "@/components/resource/catalog";
 
@@ -31,6 +32,7 @@ export const lineageIds = {
   regions: 11,
   repository: 53,
   hidden: 99,
+  kept: 120,
   executions: { first: 100, second: 101, third: 102 },
 } as const;
 
@@ -67,6 +69,35 @@ export function repositoryLineage(rid: number = lineageIds.workflow): Lineage {
     }),
     results,
     edges,
+  };
+}
+
+/** The workflow's lineage where its version 2 also reads version 2 of a result another workflow keeps. */
+export function lineageReadingKept(): Lineage {
+  const whole = workflowLineage();
+  const { workflow, kept } = lineageIds;
+  return {
+    ...whole,
+    resources: [
+      ...whole.resources,
+      {
+        rid: kept,
+        kind: "result",
+        name: "Spots per region",
+        readable: true,
+        versions: [{ vno: 2, id: 9, creationTime: at(5), createdBy: "Bob Builder" }],
+      },
+    ],
+    edges: [
+      ...whole.edges,
+      {
+        from: { rid: kept, vno: 2 },
+        to: { rid: workflow, vno: 2 },
+        relation: "reads",
+        executed: true,
+        parts: [{ operatorId: "op7", operatorName: "Chart the kept counts", executed: true }],
+      },
+    ],
   };
 }
 
@@ -126,6 +157,7 @@ function workflowLineage(): Lineage {
         startedAt: at(1),
         endedAt: at(2),
         startedBy: "Bob Builder",
+        askedByAgent: false,
         kept: 0,
         reused: 0,
       },
@@ -138,6 +170,7 @@ function workflowLineage(): Lineage {
         startedAt: at(3),
         endedAt: at(4),
         startedBy: "Bob Builder",
+        askedByAgent: false,
         kept: 1,
         reused: 0,
       },
@@ -150,6 +183,8 @@ function workflowLineage(): Lineage {
         startedAt: at(11),
         endedAt: at(12),
         startedBy: "Bob Builder",
+        askedByAgent: true,
+        approvedBy: "Alice Analyst",
         kept: 2,
         reused: 1,
         unit: { cuid: 7, name: "Small", cpu: "2", memory: "2Gi" },

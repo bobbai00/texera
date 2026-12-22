@@ -41,6 +41,7 @@ import org.apache.texera.dao.jooq.generated.Tables.{
   MODEL_VERSION,
   OPERATOR_EXECUTIONS,
   OPERATOR_PORT_EXECUTIONS,
+  RESULT_VERSION,
   WORKFLOW_COMPUTING_UNIT,
   WORKFLOW_EXECUTIONS,
   WORKFLOW_VERSION
@@ -48,7 +49,7 @@ import org.apache.texera.dao.jooq.generated.Tables.{
 import org.apache.texera.dao.jooq.generated.enums.{LineageRelationEnum, ResourceKindEnum}
 import org.apache.texera.dao.jooq.generated.tables.records.ResourceRecord
 import org.apache.texera.resource.{AccessLevel, WorkflowContents, WorkflowLineage}
-import org.jooq.impl.DSL
+import org.jooq.impl.{DSL, SQLDataType}
 import org.jooq.{Condition, DSLContext, Field, Record, Table}
 
 import java.sql.Timestamp
@@ -106,7 +107,9 @@ object Lineages {
       name: String,
       outcome: Option[Short],
       startedAt: Timestamp,
-      endedAt: Option[Timestamp]
+      endedAt: Option[Timestamp],
+      askedByAgent: Boolean,
+      approver: Option[Integer]
   )
 
   /** A result an execution kept: what an output port of an operator gave. */
@@ -170,6 +173,16 @@ object Lineages {
       MODEL_VERSION.NAME,
       MODEL_VERSION.CREATOR_UID,
       MODEL_VERSION.CREATION_TIME
+    ),
+    // A version of a kept result has no name: it goes by its number.
+    ResourceKindEnum.RESULT -> VersionTable(
+      RESULT_VERSION,
+      RESULT_VERSION.RID,
+      RESULT_VERSION.VNO,
+      RESULT_VERSION.RVID,
+      DSL.castNull(SQLDataType.VARCHAR),
+      RESULT_VERSION.CREATOR_UID,
+      RESULT_VERSION.CREATION_TIME
     )
   )
 
@@ -233,7 +246,8 @@ object Lineages {
     def readable(of: Int): Boolean = found.get(of).exists(_._2.level >= AccessLevel.Read)
     def kindOf(of: Int): Option[ResourceKindEnum] = found.get(of).map(_._1.getKind)
 
-    // The versions of datasets and models on the graph: those named, and the subject's newest.
+    // The versions of datasets, models and kept results on the graph: those named, and the
+    // subject's newest.
     val sourceVersions = versionsOfSources(
       ctx,
       (rows.values.flatten.flatMap(row => row.vno.map(row.rid -> _)) ++
@@ -273,7 +287,7 @@ object Lineages {
 
     val people = Catalog.people(
       ctx,
-      runs.map(_.uid) ++ sourceVersions.collect {
+      runs.flatMap(run => run.uid +: run.approver.toSeq) ++ sourceVersions.collect {
         case ((of, _), version) if readable(of) => version.creator
       }
     )
@@ -340,6 +354,8 @@ object Lineages {
         .startedAt(Views.time(run.startedAt))
         .endedAt(run.endedAt.map(Views.time).orNull)
         .startedBy(people.get(run.uid).map(_.name).orNull)
+        .askedByAgent(run.askedByAgent)
+        .approvedBy(run.approver.flatMap(people.get).map(_.name).orNull)
         .kept(results.size)
         .reused(results.count(_.reusedFrom.isDefined))
         .unit(run.cuid.flatMap(units.get).orNull)
@@ -465,6 +481,8 @@ object Lineages {
           e.OUTCOME,
           e.STARTING_TIME,
           e.ENDED_AT,
+          e.CID,
+          e.APPROVER_UID,
           newestFirst,
           total
         )
@@ -488,7 +506,9 @@ object Lineages {
             row.get(ranked.field(e.NAME)),
             Option(row.get(ranked.field(e.OUTCOME))).map(_.shortValue),
             row.get(ranked.field(e.STARTING_TIME)),
-            Option(row.get(ranked.field(e.ENDED_AT)))
+            Option(row.get(ranked.field(e.ENDED_AT))),
+            row.get(ranked.field(e.CID)) != null,
+            Option(row.get(ranked.field(e.APPROVER_UID)))
           )
         )
         .sortBy(run => (-run.startedAt.getTime, -run.eid))
@@ -605,7 +625,7 @@ object Lineages {
   private def text(node: JsonNode): Option[String] =
     Option.when(node.isTextual && node.textValue.trim.nonEmpty)(node.textValue)
 
-  /** The newest version of `subject`, for a dataset or a model that has one. */
+  /** The newest version of `subject`, for a dataset, a model or a kept result that has one. */
   private def newestVersionOf(ctx: DSLContext, subject: ResourceRecord): Option[Int] =
     versionTables.get(subject.getKind).flatMap { versions =>
       Option(
@@ -617,7 +637,7 @@ object Lineages {
       ).flatMap(row => Option(row.value1())).map(_.intValue)
     }
 
-  /** These versions of datasets and models, by their resource and number: those there are. */
+  /** These versions of datasets, models and kept results, by their resource and number: those there are. */
   private def versionsOfSources(
       ctx: DSLContext,
       wanted: Seq[(ResourceKindEnum, Int, Int)]

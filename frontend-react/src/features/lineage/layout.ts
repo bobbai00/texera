@@ -86,6 +86,9 @@ export const SIZES = {
 /** How much shorter an execution is drawn without the unit it executed on, which the caller may not see. */
 export const UNIT_ROW = 2.2;
 
+/** How much taller an execution is drawn with who approved it, on a line of its own: a line of text-xs. */
+export const APPROVED_ROW = 16 / 14;
+
 /** The pixels of a unit of the layout, at a zoom of 1: the drawing's type is text-sm, 14 pixels. */
 export const UNIT = 14;
 
@@ -122,7 +125,10 @@ export function sizeOf(view: LineageView, id: string, level: Level): { w: number
     return { w: look.w, h: look.head + (lines > 0 ? LIST_PAD + lines * look.row : 0) };
   }
   const run = view.runs.get(id);
-  if (run) return { ...SIZES[level].run, h: SIZES[level].run.h - (run.execution.unit ? 0 : UNIT_ROW) };
+  if (run) {
+    const { unit, approvedBy } = run.execution;
+    return { ...SIZES[level].run, h: SIZES[level].run.h - (unit ? 0 : UNIT_ROW) + (approvedBy ? APPROVED_ROW : 0) };
+  }
   if (view.results.has(id)) return SIZES[level].result;
   return { w: 0, h: 0 };
 }

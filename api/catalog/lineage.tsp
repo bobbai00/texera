@@ -34,7 +34,7 @@ namespace Texera;
 model LineageVersion {
   vno: Vno;
 
-  @doc("The version's own id, by which its resource's page shows it: a dataset's or a model's version id, or a workflow's version id.")
+  @doc("The version's own id, by which its resource's page shows it: a dataset's, a model's or a kept result's version id, or a workflow's version id.")
   id: int32;
 
   @doc("The name the version was given, where it has one, as a dataset's or a model's version has.")
@@ -108,8 +108,14 @@ model LineageExecution {
   @doc("When it ended; absent while it is running.")
   endedAt?: utcDateTime;
 
-  @doc("Who started it, by name.")
+  @doc("Who started it, by name: whoever asked for it, or the person the agent asked for it for, in their chat.")
   startedBy?: string;
+
+  @doc("Whether the agent asked for it, in a chat, for whoever started it.")
+  askedByAgent: boolean;
+
+  @doc("Who approved it, by name: whoever picked Approve when the agent asked to execute. None for a person's own execution, which needs no approval, nor for one the agent asked for without asking first.")
+  approvedBy?: string;
 
   @doc("How many of the results on the graph it kept.")
   kept: int32;

@@ -24,7 +24,8 @@ import org.apache.texera.dao.jooq.generated.Tables.{
   DATASET_VERSION,
   LINEAGE,
   MODEL_VERSION,
-  RESOURCE
+  RESOURCE,
+  RESULT_VERSION
 }
 import org.apache.texera.dao.jooq.generated.enums.{LineageRelationEnum, ResourceKindEnum}
 import org.jooq.impl.DSL
@@ -34,21 +35,22 @@ import scala.jdk.CollectionConverters._
 
 /**
   * What a workflow version names, which the `lineage` table holds a row of for each operation that
-  * names it: the dataset and model versions its operations read, and the repositories (external
-  * resources) whose code its operations were made from. The rows are written with the version
-  * ([[record]]), from its content.
+  * names it: the versions of datasets, models and kept results its operations read, and the
+  * repositories (external resources) whose code its operations were made from. The rows are
+  * written with the version ([[record]]), from its content.
   *
   * What an operation names is what the workflow's reads say (WorkflowContents): a read of a
-  * version node names that version, by its ids, with the file the read names; a read of an
-  * external resource node names the repository, with the file and the function or class the code
-  * was made from. A read of a result names nothing here: results are the workflow's own.
+  * version node names that version, by its ids, with the file the read names; a read of a version
+  * of a kept result names that version, by its ids; a read of an external resource node names the
+  * repository, with the file and the function or class the code was made from. A read of a result
+  * the workflow makes names nothing here: it is the workflow's own.
   */
 object WorkflowLineage {
 
   /** A source an operation names. */
   sealed trait Source
 
-  /** A version of a dataset or of a model the operation reads, or a file in it. */
+  /** A version of a dataset, a model or a kept result the operation reads, or a file in it. */
   final case class Reads(rid: Int, vno: Int, file: Option[String]) extends Source
 
   /**
@@ -83,6 +85,7 @@ object WorkflowLineage {
   private def named(graph: WorkflowContents.Graph): Seq[Naming] = {
     val operations = graph.operations.map(_.id).toSet
     val versions = graph.versions.map(version => version.id -> version).toMap
+    val kept = graph.resultVersions.map(version => version.id -> version).toMap
     val repositories = graph.externalResources.map(resource => resource.id -> resource).toMap
     graph.reads
       .filter(read => operations.contains(read.operation))
@@ -90,6 +93,7 @@ object WorkflowLineage {
         versions
           .get(read.resource)
           .map(version => Reads(version.rid, version.vno, read.file))
+          .orElse(kept.get(read.resource).map(version => Reads(version.rid, version.vno, None)))
           .orElse(
             repositories.get(read.resource).map(from => MadeFrom(from.rid, read.file, read.symbol))
           )
@@ -197,10 +201,11 @@ object WorkflowLineage {
         .toSeq
   }
 
-  /** The version table of a dataset and of a model, by the columns of a version's ids. */
+  /** The version table of a dataset, a model and a kept result, by the columns of a version's ids. */
   private val versionTables: Seq[(Table[_], Field[Integer], Field[Integer])] = Seq(
     (DATASET_VERSION, DATASET_VERSION.DID, DATASET_VERSION.VNO),
-    (MODEL_VERSION, MODEL_VERSION.MID, MODEL_VERSION.VNO)
+    (MODEL_VERSION, MODEL_VERSION.MID, MODEL_VERSION.VNO),
+    (RESULT_VERSION, RESULT_VERSION.RID, RESULT_VERSION.VNO)
   )
 
   /** Which of `versions`, each by its rid and its vno, are there: a query for each kind. */

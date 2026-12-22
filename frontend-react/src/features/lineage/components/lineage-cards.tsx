@@ -87,6 +87,14 @@ const LOOK = {
     border: "border-kind-external-resource/40",
     word: "Repository",
   },
+  // A kept result, in the canvas's look for one.
+  result: {
+    Icon: Rows3Icon,
+    tone: "text-primary",
+    soft: "bg-primary/10",
+    border: "border-primary/40",
+    word: "Kept result",
+  },
 } as const satisfies Record<string, { Icon: LucideIcon; tone: string; soft: string; border: string; word: string }>;
 
 /** A name that opens its page, where it has one. */
@@ -125,9 +133,9 @@ export function SourceCard({
   /** Opens a box's earlier versions, or folds them back. */
   onFold?: (box: string) => void;
 }) {
-  const role = box.role === "model" ? "model" : box.role === "code" ? "code" : "data";
-  const look = LOOK[role];
   const { resource } = box;
+  const role = box.role === "model" ? "model" : box.role === "code" ? "code" : "data";
+  const look = resource.kind === "result" ? LOOK.result : LOOK[role];
   const readable = resource.readable;
   const name = readable ? (resource.name ?? "") : "Not shared with you";
   const page = readable ? resourcePage({ kind: resource.kind, id: resource.rid }) : undefined;
@@ -482,7 +490,12 @@ export function ExecutionBox({ item, place, light }: { item: RunItem; place: Pla
       </div>
       <div className="relative grid px-2.5 text-xs text-muted-foreground tabular-nums">
         <span className="truncate">{facts}</span>
-        {execution.startedBy && <span className="truncate">by {execution.startedBy}</span>}
+        {execution.startedBy && (
+          <span className="truncate">
+            {execution.askedByAgent ? `the agent, for ${execution.startedBy}` : `by ${execution.startedBy}`}
+          </span>
+        )}
+        {execution.approvedBy && <span className="truncate">approved by {execution.approvedBy}</span>}
       </div>
       {unit && (
         <div className="relative mt-auto flex p-1.5">

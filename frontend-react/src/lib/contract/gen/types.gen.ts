@@ -707,9 +707,17 @@ export type LineageExecution = {
      */
     endedAt?: string;
     /**
-     * Who started it, by name.
+     * Who started it, by name: whoever asked for it, or the person the agent asked for it for, in their chat.
      */
     startedBy?: string;
+    /**
+     * Whether the agent asked for it, in a chat, for whoever started it.
+     */
+    askedByAgent: boolean;
+    /**
+     * Who approved it, by name: whoever picked Approve when the agent asked to execute. None for a person's own execution, which needs no approval, nor for one the agent asked for without asking first.
+     */
+    approvedBy?: string;
     /**
      * How many of the results on the graph it kept.
      */
@@ -834,7 +842,7 @@ export type LineageUnit = {
 export type LineageVersion = {
     vno: Vno;
     /**
-     * The version's own id, by which its resource's page shows it: a dataset's or a model's version id, or a workflow's version id.
+     * The version's own id, by which its resource's page shows it: a dataset's, a model's or a kept result's version id, or a workflow's version id.
      */
     id: number;
     /**

@@ -57,7 +57,7 @@ public class LineageVersion   {
   }
 
   /**
-   * The version&#39;s own id, by which its resource&#39;s page shows it: a dataset&#39;s or a model&#39;s version id, or a workflow&#39;s version id.
+   * The version&#39;s own id, by which its resource&#39;s page shows it: a dataset&#39;s, a model&#39;s or a kept result&#39;s version id, or a workflow&#39;s version id.
    **/
   public LineageVersion id(Integer id) {
     this.id = id;

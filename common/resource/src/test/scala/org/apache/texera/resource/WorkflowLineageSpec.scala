@@ -20,7 +20,12 @@
 package org.apache.texera.resource
 
 import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
-import org.apache.texera.dao.jooq.generated.Tables.{RESOURCE, RESOURCE_ACCESS}
+import org.apache.texera.dao.jooq.generated.Tables.{
+  RESOURCE,
+  RESOURCE_ACCESS,
+  RESULT,
+  RESULT_VERSION
+}
 import org.apache.texera.dao.jooq.generated.enums.{
   LineageRelationEnum,
   ResourceKindEnum,
@@ -30,6 +35,7 @@ import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures}
 import org.apache.texera.resource.WorkflowLineage._
+import org.jooq.JSONB
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.{BeforeAndAfterAll, BeforeAndAfterEach}
@@ -76,11 +82,12 @@ class WorkflowLineageSpec
       reads: Seq[String],
       versions: Seq[String] = Nil,
       repositories: Seq[String] = Nil,
-      results: Seq[String] = Nil
+      results: Seq[String] = Nil,
+      kept: Seq[String] = Nil
   ): JsonNode =
     json.readTree(s"""{"versions":[${versions.mkString(",")}],
        |"externalResources":[${repositories.mkString(",")}],
-       |"results":[${results.mkString(",")}],"resultVersions":[],
+       |"results":[${results.mkString(",")}],"resultVersions":[${kept.mkString(",")}],
        |"operations":[${operations.mkString(",")}],
        |"reads":[${reads.mkString(",")}],"notes":[],
        |"settings":{"dataTransferBatchSize":400}}""".stripMargin)
@@ -159,6 +166,16 @@ class WorkflowLineageSpec
     )
   }
 
+  it should "be the version of a kept result each read of one reads, by its ids" in {
+    named(
+      content(
+        Seq(operation("chart")),
+        Seq(read("counts-v2", "chart", "input-0")),
+        kept = Seq(version("counts-v2", 9, 2))
+      )
+    ) shouldBe Seq(Naming("chart", Reads(9, 2, None)))
+  }
+
   it should "be nothing for a read of a result, a read into no operation, or a read of no node" in {
     named(
       content(
@@ -194,6 +211,28 @@ class WorkflowLineageSpec
   private def workflowVersion(): Integer = {
     val wid = ResourceFixtures.workflow(ctx, bob.getUid, "Penguin counts")
     ResourceFixtures.workflowVersion(ctx, wid).getVid
+  }
+
+  /** A result a workflow of `owner`'s keeps, with its first version. @return its rid */
+  private def keptResult(owner: User): Int = {
+    val rid = ResourceFixtures.resource(ctx, ResourceKindEnum.RESULT, owner.getUid, "Counts")
+    val wid = ResourceFixtures.workflow(ctx, owner.getUid, "Penguin counts")
+    ctx
+      .insertInto(RESULT)
+      .set(RESULT.RID, rid)
+      .set(RESULT.WID, wid)
+      .set(RESULT.NODE, "count:output-0")
+      .execute()
+    ctx
+      .insertInto(RESULT_VERSION)
+      .set(RESULT_VERSION.RID, rid)
+      .set(RESULT_VERSION.VNO, Int.box(1))
+      .set(RESULT_VERSION.CREATOR_UID, owner.getUid)
+      .set(RESULT_VERSION.RESULT_URI, "vfs:///eid/1/count")
+      .set(RESULT_VERSION.ROW_COUNT, Long.box(3))
+      .set(RESULT_VERSION.COLUMNS, JSONB.jsonb("[]"))
+      .execute()
+    rid.intValue
   }
 
   private def externalResource(owner: User, name: String): Int =
@@ -280,6 +319,24 @@ class WorkflowLineageSpec
     )
     // Another version's rows are its own.
     rowsOf(ctx, Seq(workflowVersion())) shouldBe empty
+  }
+
+  it should "write a row for a read of a version of a kept result that is there" in {
+    val counts = keptResult(bob)
+    val vid = workflowVersion()
+
+    record(
+      ctx,
+      vid,
+      content(
+        Seq(operation("chart"), operation("again")),
+        Seq(read("counts-v1", "chart", "input-0"), read("counts-v2", "again", "input-0")),
+        kept = Seq(version("counts-v1", counts, 1), version("counts-v2", counts, 2))
+      )
+    ) shouldBe 1
+    rowsOf(ctx, Seq(vid)) shouldBe Seq(
+      Row(vid, "chart", LineageRelationEnum.READS, counts, Some(1), None, None)
+    )
   }
 
   it should "write no row for a version that is not there, or a resource that is no repository" in {

@@ -19,7 +19,7 @@
 
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, userEvent, within } from "storybook/test";
-import { lineageIds, repositoryLineage } from "@/testing/lineage";
+import { lineageIds, lineageReadingKept, repositoryLineage } from "@/testing/lineage";
 import { smallText } from "@/testing/stories";
 import { LineageGraph } from "./lineage-graph";
 
@@ -52,6 +52,15 @@ export const OfAWorkflow: Story = {
 /** On a dataset's page: what came of the dataset alone, and not what else the workflow reads. */
 export const OfADataset: Story = {
   args: { lineage: repositoryLineage(lineageIds.regions), className: "flex-1" },
+};
+
+/** A workflow whose newest version also reads a version of a result another workflow keeps, as one of its sources. */
+export const ReadingAKeptResult: Story = {
+  args: { lineage: lineageReadingKept(), className: "flex-1" },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByLabelText("Kept result Spots per region")).toHaveTextContent("Kept result · v2");
+  },
 };
 
 /** A result opened: where it came from, beside the graph, as the feature that reads executions' records gives it. */

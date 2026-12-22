@@ -2377,6 +2377,7 @@ components:
         - name
         - outcome
         - startedAt
+        - askedByAgent
         - kept
         - reused
       properties:
@@ -2404,7 +2405,13 @@ components:
           description: When it ended; absent while it is running.
         startedBy:
           type: string
-          description: Who started it, by name.
+          description: 'Who started it, by name: whoever asked for it, or the person the agent asked for it for, in their chat.'
+        askedByAgent:
+          type: boolean
+          description: Whether the agent asked for it, in a chat, for whoever started it.
+        approvedBy:
+          type: string
+          description: "Who approved it, by name: whoever picked Approve when the agent asked to execute. None for a person's own execution, which needs no approval, nor for one the agent asked for without asking first."
         kept:
           type: integer
           format: int32
@@ -2545,7 +2552,7 @@ components:
         id:
           type: integer
           format: int32
-          description: "The version's own id, by which its resource's page shows it: a dataset's or a model's version id, or a workflow's version id."
+          description: "The version's own id, by which its resource's page shows it: a dataset's, a model's or a kept result's version id, or a workflow's version id."
         name:
           type: string
           description: The name the version was given, where it has one, as a dataset's or a model's version has.

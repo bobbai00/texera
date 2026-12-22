@@ -26,6 +26,8 @@ public class LineageExecution   {
   private OffsetDateTime startedAt;
   private OffsetDateTime endedAt;
   private String startedBy;
+  private Boolean askedByAgent;
+  private String approvedBy;
   private Integer kept;
   private Integer reused;
   private LineageUnit unit;
@@ -41,6 +43,7 @@ public class LineageExecution   {
     @JsonProperty(required = true, value = "name") String name,
     @JsonProperty(required = true, value = "outcome") LineageOutcome outcome,
     @JsonProperty(required = true, value = "startedAt") OffsetDateTime startedAt,
+    @JsonProperty(required = true, value = "askedByAgent") Boolean askedByAgent,
     @JsonProperty(required = true, value = "kept") Integer kept,
     @JsonProperty(required = true, value = "reused") Integer reused
   ) {
@@ -50,6 +53,7 @@ public class LineageExecution   {
     this.name = name;
     this.outcome = outcome;
     this.startedAt = startedAt;
+    this.askedByAgent = askedByAgent;
     this.kept = kept;
     this.reused = reused;
   }
@@ -184,7 +188,7 @@ public class LineageExecution   {
   }
 
   /**
-   * Who started it, by name.
+   * Who started it, by name: whoever asked for it, or the person the agent asked for it for, in their chat.
    **/
   public LineageExecution startedBy(String startedBy) {
     this.startedBy = startedBy;
@@ -200,6 +204,44 @@ public class LineageExecution   {
   @JsonProperty("startedBy")
   public void setStartedBy(String startedBy) {
     this.startedBy = startedBy;
+  }
+
+  /**
+   * Whether the agent asked for it, in a chat, for whoever started it.
+   **/
+  public LineageExecution askedByAgent(Boolean askedByAgent) {
+    this.askedByAgent = askedByAgent;
+    return this;
+  }
+
+  
+  @JsonProperty(required = true, value = "askedByAgent")
+  public Boolean getAskedByAgent() {
+    return askedByAgent;
+  }
+
+  @JsonProperty(required = true, value = "askedByAgent")
+  public void setAskedByAgent(Boolean askedByAgent) {
+    this.askedByAgent = askedByAgent;
+  }
+
+  /**
+   * Who approved it, by name: whoever picked Approve when the agent asked to execute. None for a person&#39;s own execution, which needs no approval, nor for one the agent asked for without asking first.
+   **/
+  public LineageExecution approvedBy(String approvedBy) {
+    this.approvedBy = approvedBy;
+    return this;
+  }
+
+  
+  @JsonProperty("approvedBy")
+  public String getApprovedBy() {
+    return approvedBy;
+  }
+
+  @JsonProperty("approvedBy")
+  public void setApprovedBy(String approvedBy) {
+    this.approvedBy = approvedBy;
   }
 
   /**
@@ -277,6 +319,8 @@ public class LineageExecution   {
         Objects.equals(this.startedAt, lineageExecution.startedAt) &&
         Objects.equals(this.endedAt, lineageExecution.endedAt) &&
         Objects.equals(this.startedBy, lineageExecution.startedBy) &&
+        Objects.equals(this.askedByAgent, lineageExecution.askedByAgent) &&
+        Objects.equals(this.approvedBy, lineageExecution.approvedBy) &&
         Objects.equals(this.kept, lineageExecution.kept) &&
         Objects.equals(this.reused, lineageExecution.reused) &&
         Objects.equals(this.unit, lineageExecution.unit);
@@ -284,7 +328,7 @@ public class LineageExecution   {
 
   @Override
   public int hashCode() {
-    return Objects.hash(eid, workflow, vno, name, outcome, startedAt, endedAt, startedBy, kept, reused, unit);
+    return Objects.hash(eid, workflow, vno, name, outcome, startedAt, endedAt, startedBy, askedByAgent, approvedBy, kept, reused, unit);
   }
 
   @Override
@@ -300,6 +344,8 @@ public class LineageExecution   {
     sb.append("    startedAt: ").append(toIndentedString(startedAt)).append("\n");
     sb.append("    endedAt: ").append(toIndentedString(endedAt)).append("\n");
     sb.append("    startedBy: ").append(toIndentedString(startedBy)).append("\n");
+    sb.append("    askedByAgent: ").append(toIndentedString(askedByAgent)).append("\n");
+    sb.append("    approvedBy: ").append(toIndentedString(approvedBy)).append("\n");
     sb.append("    kept: ").append(toIndentedString(kept)).append("\n");
     sb.append("    reused: ").append(toIndentedString(reused)).append("\n");
     sb.append("    unit: ").append(toIndentedString(unit)).append("\n");
