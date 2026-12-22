@@ -90,7 +90,7 @@ const writtenRead = z.object({
     .optional()
     .describe(
       "For a data port: the result to read, by its id, or by the id of the operation that makes it, of the workflow " +
-        "or of this batch, for its first result."
+        "or of this batch, for its first result; or a version of a kept result the workflow has, by its id."
     ),
   outputPort: z
     .string()
@@ -122,7 +122,8 @@ const writtenRead = z.object({
 const readsWords = (code: boolean) =>
   "What the operation reads, by port. A port given here reads these in place of what it read, and an empty list " +
   "reads nothing there; a port left out keeps its reads. A data port, `input-0`, `input-1` and so on, reads " +
-  'results: {"input-0": [{"result": "new1"}]}. `setting:fileName` reads the file of a dataset\'s or a model\'s ' +
+  'results: {"input-0": [{"result": "new1"}]}, and versions of kept results the workflow has, by the ids ' +
+  "`get_workflow` lists them by. `setting:fileName` reads the file of a dataset's or a model's " +
   'version that the operation loads: {"setting:fileName": [{"rid": 12, "vno": 3, "file": "sales.csv"}]}. ' +
   '`setting:datasetVersionPath` reads a whole version: [{"rid": 12, "vno": 3}]. `parameter:<name>` reads a version ' +
   'into a UDF\'s parameter that takes one: [{"rid": 7, "vno": 1}]; a batch that gives a UDF such a parameter reads ' +

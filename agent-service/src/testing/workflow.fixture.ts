@@ -31,6 +31,7 @@ import type {
   Point,
   Read,
   ResultNode,
+  ResultVersionNode,
   VersionNode,
   WorkflowContent,
 } from "../types/workflow";
@@ -165,6 +166,11 @@ export function version(id: string, rid: number, vno: number): VersionNode {
   return { id, rid, vno, position: { x: 0, y: 0 } };
 }
 
+/** A version of a result a workflow keeps, on the workflow, by its ids. */
+export function resultVersion(id: string, rid: number, vno: number): ResultVersionNode {
+  return { id, rid, vno, position: { x: 0, y: 0 } };
+}
+
 /** An external resource on the workflow, pinned at a revision. */
 export function externalResource(id: string, rid: number, name = "repo", revision = "abc123"): ExternalResourceNode {
   return { id, rid, name, revision, position: { x: 0, y: 0 } };
@@ -180,6 +186,7 @@ export function workflowOf(parts: {
   reads?: Read[];
   versions?: VersionNode[];
   externalResources?: ExternalResourceNode[];
+  resultVersions?: ResultVersionNode[];
   kept?: string[];
 }): WorkflowContent {
   const kept = new Set(parts.kept ?? []);
@@ -192,6 +199,7 @@ export function workflowOf(parts: {
     reads: parts.reads ?? [],
     versions: parts.versions ?? [],
     externalResources: parts.externalResources ?? [],
+    resultVersions: parts.resultVersions ?? [],
   };
 }
 

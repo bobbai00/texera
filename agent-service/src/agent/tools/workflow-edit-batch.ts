@@ -186,10 +186,12 @@ function called(metadataStore: WorkflowSystemMetadata, operation: OperationNode)
   return name && type && name !== type ? `${name} (${type})` : name || type || operation.operatorType;
 }
 
-/** A version or an external resource of a workflow, in words. */
+/** A version, a version of a kept result or an external resource of a workflow, in words. */
 function resourceWords(content: WorkflowContent, id: string): string {
   const version = content.versions.find(each => each.id === id);
   if (version) return `version ${version.vno} of resource ${version.rid}`;
+  const kept = content.resultVersions.find(each => each.id === id);
+  if (kept) return `version ${kept.vno} of kept result ${kept.rid}`;
   const external = content.externalResources.find(each => each.id === id);
   return external ? `the code of ${external.name}` : id;
 }

@@ -264,12 +264,14 @@ export function wordsForModel({ output }: { output: unknown }): { type: "text"; 
 }
 
 /**
- * What a read reads, as the agent reads it and writes it back: a result by its id; a version by its rid and vno, with
- * the file read of it; or a file of an external resource's code, by the resource's rid, with its name and the
- * revision the file is read at.
+ * What a read reads, as the agent reads it and writes it back: a result by its id; a version of a kept result by its
+ * id, with which result and version it is; a version by its rid and vno, with the file read of it; or a file of an
+ * external resource's code, by the resource's rid, with its name and the revision the file is read at.
  */
 export function formatRead(content: WorkflowContent, read: Read): string {
   const file = read.file === undefined ? "" : `, file ${read.file}`;
+  const kept = content.resultVersions.find(each => each.id === read.resource);
+  if (kept) return `${kept.id} (version ${kept.vno} of kept result ${kept.rid})`;
   const version = content.versions.find(each => each.id === read.resource);
   if (version) return `rid ${version.rid} vno ${version.vno}${file}`;
   const external = content.externalResources.find(each => each.id === read.resource);

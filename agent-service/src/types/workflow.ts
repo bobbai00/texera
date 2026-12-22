@@ -29,6 +29,7 @@ export type {
   Port,
   Read,
   ResultNode,
+  ResultVersionNode,
   VersionNode,
   WorkflowContent,
   WorkflowSettings,

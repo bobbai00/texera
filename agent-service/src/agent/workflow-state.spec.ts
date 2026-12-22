@@ -22,7 +22,15 @@ import { Subscription } from "rxjs";
 import { WorkflowState } from "./workflow-state";
 import { emptyWorkflow } from "../api/workflow-api";
 import type { WorkflowContent } from "../types/workflow";
-import { externalResource, operation, pipeline, read, version, workflowOf } from "../testing/workflow.fixture";
+import {
+  externalResource,
+  operation,
+  pipeline,
+  read,
+  resultVersion,
+  version,
+  workflowOf,
+} from "../testing/workflow.fixture";
 
 /** A state that holds a workflow, as one read from its room. */
 function holding(content: WorkflowContent): WorkflowState {
@@ -152,6 +160,17 @@ describe("WorkflowState: what an execution of an operation depends on", () => {
         content.reads.push(read("e1", "op2", "code", { file: "src/fit.py", symbol: "fit" }));
       })
     ).toBe(before);
+  });
+
+  test("changes when it reads another version of a kept result, which it names by its ids", () => {
+    const reading = (vno: number, id = "result-version-1") =>
+      after(content => {
+        content.resultVersions = [resultVersion(id, 81, vno)];
+        content.reads.push(read(id, "op2"));
+      });
+    expect(reading(2)).not.toBe(before);
+    expect(reading(3)).not.toBe(reading(2));
+    expect(reading(2, "result-version-9")).toBe(reading(2));
   });
 
   test("names a version by its ids, and not by the node that stands for it on the workflow", () => {

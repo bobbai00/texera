@@ -18,11 +18,12 @@
  */
 
 // The reads that a batch of edit_workflow gives an operation, into one of its ports, as they go on the workflow: a
-// result into a data port; a version of a dataset or of a model into a setting or a parameter, named by its rid and
-// its vno, with the file read of it where the setting names a file; and a file of an external resource's code into the
-// code port. A version is read only where the person may read it, and an external resource likewise; one that the
-// workflow does not have yet is put on it. No path is written anywhere: the compiler finds each version's files from
-// its rid and vno. A port reads the same thing once.
+// result, or a version of a kept result the workflow has, into a data port; a version of a dataset or of a model into a
+// setting or a parameter, named by its rid and its vno, with the file read of it where the setting names a file; and a
+// file of an external resource's code into the code port. A version is read only where the person may read it, and an
+// external resource likewise; one that the workflow does not have yet is put on it. A version of a kept result is put
+// on the workflow by a person, who finds it in the app. No path is written anywhere: the compiler finds each version's
+// files from its rid and vno. A port reads the same thing once.
 
 import type { ExternalResource, Version } from "../../api/v1/gen";
 import type { OperationNode, Read, WorkflowContent } from "../../types/workflow";
@@ -67,7 +68,10 @@ type Found = { resource: string; file?: string; symbol?: string } | { mistake: s
 const given = (read: WrittenRead, ...fields: (keyof WrittenRead)[]) =>
   fields.filter(field => read[field] !== undefined);
 
-/** A result, named by its id or by the operation that makes it: of the workflow, or of the batch by its batch id. */
+/**
+ * A result, named by its id or by the operation that makes it, of the workflow or of the batch by its batch id; or a
+ * version of a kept result the workflow has, by its id there.
+ */
 function resultOf(scope: ReadScope, reader: OperationNode, port: OperationPort, read: WrittenRead): Found {
   if (read.result === undefined || given(read, "rid", "vno", "file", "symbol").length > 0) {
     return { mistake: `${port.id} is a data port, which reads a result: give {"result": <the result's id>} alone.` };
@@ -75,6 +79,11 @@ function resultOf(scope: ReadScope, reader: OperationNode, port: OperationPort, 
   const named = read.result;
   const { content, batch, deleted } = scope;
   if (deleted.has(named)) return { mistake: `reads ${named}, which this batch deletes.` };
+  if (content.resultVersions.some(each => each.id === named)) {
+    return read.outputPort === undefined
+      ? { resource: named }
+      : { mistake: `reads ${named}, which is a version of a kept result: outputPort goes with an operation's id.` };
+  }
   const result = content.results.find(each => each.id === named);
   if (result) {
     if (read.outputPort !== undefined) {

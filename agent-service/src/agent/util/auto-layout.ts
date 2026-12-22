@@ -60,8 +60,10 @@ function nodesOf(
   content: WorkflowContent,
   leftOut: ReadonlySet<string> = new Set()
 ): { id: string; position: Point }[] {
-  const { versions, externalResources, results, operations, notes } = content;
-  return [...versions, ...externalResources, ...results, ...operations, ...notes].filter(node => !leftOut.has(node.id));
+  const { versions, externalResources, results, resultVersions, operations, notes } = content;
+  return [...versions, ...externalResources, ...results, ...resultVersions, ...operations, ...notes].filter(
+    node => !leftOut.has(node.id)
+  );
 }
 
 function boxesOf(content: WorkflowContent, leftOut?: ReadonlySet<string>): Box[] {
@@ -104,14 +106,16 @@ function clear(content: WorkflowContent, leftOut: ReadonlySet<string>, footprint
 
 /**
  * Puts nodes that were just added on the workflow, and leaves every other where it is, as on a workflow that people
- * have open and arranged. A version or an external resource goes a column before the first operation that reads it,
- * where that one stands already, or else under everything; an operation goes a column after the first result or
- * version it reads, level with it, or under everything where it reads none, with its results after it. Each goes
- * lower while it would lie on something.
+ * have open and arranged. A version, an external resource or a version of a kept result goes a column before the
+ * first operation that reads it, where that one stands already, or else under everything; an operation goes a column
+ * after the first result, version of a kept result or version it reads, level with it, or under everything where it
+ * reads none, with its results after it. Each goes lower while it would lie on something.
  */
 export function placeNodes(content: WorkflowContent, ids: readonly string[]): void {
   const unplaced = new Set(ids);
-  const resources = [...content.versions, ...content.externalResources].filter(node => unplaced.has(node.id));
+  const resources = [...content.versions, ...content.externalResources, ...content.resultVersions].filter(node =>
+    unplaced.has(node.id)
+  );
   for (const resource of resources) {
     const reader = content.reads
       .filter(read => read.resource === resource.id && !unplaced.has(read.operation))
@@ -132,11 +136,11 @@ export function placeNodes(content: WorkflowContent, ids: readonly string[]): vo
   for (const operation of inReadingOrder(content).filter(each => unplaced.has(each.id))) {
     const results = resultsOf(content, operation.id);
     for (const id of [operation.id, ...results.map(result => result.id)]) unplaced.delete(id);
-    // What it reads first: a result, or else a version.
+    // What it reads first: a result or a version of one, or else a version.
     const reads = content.reads.filter(read => read.operation === operation.id);
-    const before =
-      reads.flatMap(read => content.results.find(result => result.id === read.resource) ?? []).at(0) ??
-      reads.flatMap(read => content.versions.find(version => version.id === read.resource) ?? []).at(0);
+    const firstOf = <T extends { id: string }>(nodes: T[]) =>
+      reads.flatMap(each => nodes.find(node => node.id === each.resource) ?? []).at(0);
+    const before = firstOf([...content.results, ...content.resultVersions]) ?? firstOf(content.versions);
     let place: Point;
     if (before) {
       const size = sizeOf(content, before.id);
@@ -164,12 +168,11 @@ export function placeNodes(content: WorkflowContent, ids: readonly string[]): vo
 
 /**
  * Lays the whole workflow out anew, from left to right, as the canvas arranges a workflow when someone asks it to:
- * every version, external resource, operation and result. Notes stay where they are.
+ * every version, external resource, version of a kept result, operation and result. Notes stay where they are.
  */
 export function autoLayoutWorkflow(content: WorkflowContent): void {
-  if (content.operations.length === 0 && content.versions.length === 0 && content.externalResources.length === 0) {
-    return;
-  }
+  const { operations, versions, externalResources, resultVersions } = content;
+  if (operations.length + versions.length + externalResources.length + resultVersions.length === 0) return;
   const graph = new dagre.graphlib.Graph();
   graph.setGraph({ rankdir: "LR", ranksep: columnGap, nodesep: rowGap });
   graph.setDefaultEdgeLabel(() => ({}));
@@ -186,7 +189,12 @@ export function autoLayoutWorkflow(content: WorkflowContent): void {
     graph.setNode(operation.id, { ...(results.length === 1 ? unit : alone) });
     boxOf.set(operation.id, operation.id);
   }
-  for (const node of [...content.versions, ...content.externalResources, ...content.results]) {
+  for (const node of [
+    ...content.versions,
+    ...content.externalResources,
+    ...content.resultVersions,
+    ...content.results,
+  ]) {
     if (boxOf.has(node.id)) continue;
     const { width, height } = sizeOf(content, node.id);
     graph.setNode(node.id, { width, height: sizes.name + height });
@@ -206,7 +214,12 @@ export function autoLayoutWorkflow(content: WorkflowContent): void {
     const { x, y, width, height } = graph.node(id);
     return { x: x - width / 2, y: y - height / 2, width, height };
   };
-  for (const node of [...content.versions, ...content.externalResources, ...content.results]) {
+  for (const node of [
+    ...content.versions,
+    ...content.externalResources,
+    ...content.resultVersions,
+    ...content.results,
+  ]) {
     if (boxOf.get(node.id) !== node.id) continue;
     const box = corner(node.id);
     node.position = round({ x: box.x, y: box.y + sizes.name });

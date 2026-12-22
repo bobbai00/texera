@@ -21,7 +21,7 @@ import { describe, expect, test } from "bun:test";
 import { autoLayoutWorkflow, placeNodes } from "./auto-layout";
 import type { Point, WorkflowContent } from "../../types/workflow";
 import { emptyWorkflow } from "../../api/workflow-api";
-import { operation, pipeline, read, version, workflowOf } from "../../testing/workflow.fixture";
+import { operation, pipeline, read, resultVersion, version, workflowOf } from "../../testing/workflow.fixture";
 
 // The sizes the canvas draws nodes at (graphSizes in the app's layout.ts): an operation's mark is 32 wide and high,
 // a result 176 by 44, a version 240 by 44; a result stands 24 after its mark, and columns are 64 apart, rows 28.
@@ -35,8 +35,8 @@ const rowGap = 28;
 const lift = (44 - 32) / 2;
 
 const positionOf = (content: WorkflowContent, id: string): Point => {
-  const { versions, results, operations, notes } = content;
-  return [...versions, ...results, ...operations, ...notes].find(node => node.id === id)!.position;
+  const { versions, results, resultVersions, operations, notes } = content;
+  return [...versions, ...results, ...resultVersions, ...operations, ...notes].find(node => node.id === id)!.position;
 };
 
 describe("autoLayoutWorkflow", () => {
@@ -71,6 +71,16 @@ describe("autoLayoutWorkflow", () => {
     });
     autoLayoutWorkflow(content);
     expect(positionOf(content, "op1").x).toBe(positionOf(content, "v1").x + named + columnGap);
+  });
+
+  test("puts a version of a kept result a column before the operation that reads it, as a version", () => {
+    const content = workflowOf({
+      operations: [operation("op1")],
+      resultVersions: [resultVersion("result-version-1", 81, 2)],
+      reads: [read("result-version-1", "op1")],
+    });
+    autoLayoutWorkflow(content);
+    expect(positionOf(content, "op1").x).toBe(positionOf(content, "result-version-1").x + named + columnGap);
   });
 
   test("puts two operations that read one result in one column, one under the other", () => {
@@ -169,6 +179,17 @@ describe("placeNodes", () => {
     });
     placeNodes(content, ["v1", "op1", "op1:output-0"]);
     expect(positionOf(content, "v1")).toEqual({ x: 0, y: 0 });
+    expect(positionOf(content, "op1")).toEqual({ x: named + columnGap, y: lift });
+  });
+
+  test("puts a new operation a column after the version of a kept result it reads, level with it", () => {
+    const content = workflowOf({
+      operations: [operation("op1")],
+      resultVersions: [resultVersion("result-version-1", 81, 2)],
+      reads: [read("result-version-1", "op1")],
+    });
+    placeNodes(content, ["result-version-1", "op1", "op1:output-0"]);
+    expect(positionOf(content, "result-version-1")).toEqual({ x: 0, y: 0 });
     expect(positionOf(content, "op1")).toEqual({ x: named + columnGap, y: lift });
   });
 

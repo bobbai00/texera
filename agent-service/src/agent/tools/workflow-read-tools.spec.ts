@@ -35,7 +35,15 @@ import {
   type WorkflowReadContext,
 } from "./workflow-read-tools";
 import { formatOperatorOutput } from "./tools-utility";
-import { externalResource, operation, pipeline, read, version, workflowOf } from "../../testing/workflow.fixture";
+import {
+  externalResource,
+  operation,
+  pipeline,
+  read,
+  resultVersion,
+  version,
+  workflowOf,
+} from "../../testing/workflow.fixture";
 
 /** A tool as the SDK calls it. */
 type Callable = { execute: (input: object, options: object) => Promise<unknown> };
@@ -165,6 +173,22 @@ describe("get_workflow", () => {
         "- External resource `e1`: rid 40 (fitting, revision abc123)\n\n" +
         "## Operations\n\n### Operation `op1` (TestFileScan)\n"
     );
+  });
+
+  test("lists a version of a kept result the workflow reads by its id, with how a data port reads it", async () => {
+    const content = workflowOf({
+      operations: [operation("op1")],
+      resultVersions: [resultVersion("result-version-1", 81, 2)],
+      reads: [read("result-version-1", "op1")],
+    });
+
+    const listing = await describeWorkflow(contextOf(content));
+
+    expect(listing).toStartWith(
+      "## Resources\n\n" +
+        '- Version of a kept result `result-version-1`: result 81 vno 2, read into a data port as {"result": "result-version-1"}\n\n'
+    );
+    expect(sectionOf(listing, "op1")).toContain("  input-0 ← result-version-1 (version 2 of kept result 81)");
   });
 
   test("gives each operation its name, what it reads into each port, its settings, and the results it makes", async () => {

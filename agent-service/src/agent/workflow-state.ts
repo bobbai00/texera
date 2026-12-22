@@ -56,20 +56,25 @@ export class WorkflowState {
 
   /** Where a node of the workflow is: a resource, a result, an operation or a note. */
   positionOf(id: string): Point | undefined {
-    const { versions, externalResources, results, operations, notes } = this.content;
-    return [...versions, ...externalResources, ...results, ...operations, ...notes].find(node => node.id === id)
-      ?.position;
+    const { versions, externalResources, results, resultVersions, operations, notes } = this.content;
+    return [...versions, ...externalResources, ...results, ...resultVersions, ...operations, ...notes].find(
+      node => node.id === id
+    )?.position;
   }
 
   /**
    * What executing an operation depends on: it and every operation it reads from, with their types and settings,
-   * and what each of them reads, a version by its ids and the file read of it. A result stays current while this is
-   * unchanged. Where code was made from is not part of it: an execution does not read it.
+   * and what each of them reads, a version, or a version of a kept result, by its ids and the file read of it. A
+   * result stays current while this is unchanged. Where code was made from is not part of it: an execution does not
+   * read it.
    */
   executionFingerprint(operationId: string): string {
-    const { operations, reads, versions } = this.content;
+    const { operations, reads, versions, resultVersions } = this.content;
     const executed = upstreamOf(this.content, operationId, isExecuted);
-    const versionOf = new Map(versions.map(version => [version.id, `${version.rid}/${version.vno}`]));
+    const versionOf = new Map([
+      ...versions.map(version => [version.id, `${version.rid}/${version.vno}`] as const),
+      ...resultVersions.map(version => [version.id, `result ${version.rid}/${version.vno}`] as const),
+    ]);
     return stableStringify({
       operations: operations
         .filter(operation => executed.has(operation.id))

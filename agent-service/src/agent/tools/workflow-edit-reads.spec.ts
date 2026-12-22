@@ -30,6 +30,7 @@ import {
   operation,
   read,
   readsOf,
+  resultVersion,
   testMetadata,
   version,
   workflowOf,
@@ -499,6 +500,69 @@ describe("edit_workflow: reading versions", () => {
 // With `externalResource` in the context, an operation reads into its `code` port the files of an external resource's
 // code whose work it does, each with its function or class. The resource goes on the workflow once, by its rid, with
 // its name and the revision its files are read at, as the catalog says them to the person.
+/** Version 2 of the kept result 81, which a person put on the workflow and keep reads, beside a scan. */
+function readingKept(): WorkflowContent {
+  return workflowOf({
+    operations: [operation("scan", "TestScan"), operation("keep")],
+    resultVersions: [resultVersion("result-version-1", 81, 2)],
+    reads: [read("result-version-1", "keep")],
+  });
+}
+
+describe("edit_workflow: reading versions of kept results", () => {
+  test("reads a version of a kept result the workflow has into a data port, by its id there", async () => {
+    const state = stateOf(readingKept());
+
+    const answer = await edit(state, {
+      operations: [{ id: "op1", operatorType: "TestOp", reads: { "input-0": [{ result: "result-version-1" }] } }],
+    });
+
+    const [added] = writtenBy(answer);
+    expect(textOf(answer)).toBe(
+      "Changed the workflow:\n" +
+        `- op1 (TestOp): added as ${added}, makes ${added}:output-0\n` +
+        "  input-0 reads result-version-1 (version 2 of kept result 81)"
+    );
+    expect(readsOf(state.getWorkflowContent())).toContain(`result-version-1→${added}:input-0`);
+  });
+
+  test("refuses an output port with a version of a kept result, which has none", async () => {
+    const state = stateOf(readingKept());
+
+    const answer = await edit(state, {
+      operations: [
+        {
+          id: "op1",
+          operatorType: "TestOp",
+          reads: { "input-0": [{ result: "result-version-1", outputPort: "output-0" }] },
+        },
+      ],
+    });
+
+    expect(textOf(answer)).toBe(
+      "[ERROR] Nothing was changed: the batch has 1 mistake.\n" +
+        "- op1: reads result-version-1, which is a version of a kept result: outputPort goes with an operation's id.\n" +
+        "Fix it and send the whole batch again."
+    );
+  });
+
+  test("takes a version of a kept result off the workflow once nothing reads it, and deletes one by its id", async () => {
+    const rewired = stateOf(readingKept());
+
+    const answer = await edit(rewired, { operations: [{ id: "keep", reads: { "input-0": [{ result: "scan" }] } }] });
+
+    expect(textOf(answer)).toContain(
+      "- result-version-1 (version 2 of kept result 81): taken off the workflow, as nothing reads it now"
+    );
+    expect(rewired.getWorkflowContent().resultVersions).toEqual([]);
+
+    const deleting = stateOf(readingKept());
+    await edit(deleting, { delete: ["result-version-1"] });
+    expect(deleting.getWorkflowContent().resultVersions).toEqual([]);
+    expect(readsOf(deleting.getWorkflowContent())).toEqual([]);
+  });
+});
+
 describe("edit_workflow: reading code", () => {
   const commit = "4bd7d1c2e5a0b1f3c6d9e8a7b6c5d4e3f2a1b0c9";
   const analysis = "brainglobe_utils/brainmapper/analysis.py";

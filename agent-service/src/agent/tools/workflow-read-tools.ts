@@ -90,7 +90,8 @@ export function createGetOperatorResultTool(context: WorkflowReadContext) {
 /** What get_workflow returns: the resources the workflow reads, then its operations, each after those it reads. */
 export async function describeWorkflow(context: WorkflowReadContext): Promise<string> {
   const content = context.workflowState.getWorkflowContent();
-  if (content.operations.length === 0 && content.versions.length === 0 && content.externalResources.length === 0) {
+  const { operations, versions, externalResources, resultVersions } = content;
+  if (operations.length + versions.length + externalResources.length + resultVersions.length === 0) {
     return "The workflow is empty.";
   }
 
@@ -116,10 +117,15 @@ export async function describeWorkflow(context: WorkflowReadContext): Promise<st
   return compileFailure ? `${listing}\n\nNo columns: compiling the workflow failed (${compileFailure}).` : listing;
 }
 
-/** The versions and the external resources the workflow reads, each by its id on the workflow. */
+/** The versions, the versions of kept results and the external resources the workflow reads, each by its id there. */
 function resourceLines(content: WorkflowContent): string[] {
   const lines = [
     ...content.versions.map(version => `- Version \`${version.id}\`: rid ${version.rid} vno ${version.vno}`),
+    ...content.resultVersions.map(
+      version =>
+        `- Version of a kept result \`${version.id}\`: result ${version.rid} vno ${version.vno}, read into a data ` +
+        `port as {"result": "${version.id}"}`
+    ),
     ...content.externalResources.map(
       resource =>
         `- External resource \`${resource.id}\`: rid ${resource.rid} (${resource.name}, revision ${resource.revision})`

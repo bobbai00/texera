@@ -22,7 +22,14 @@
 // each operation reads, what the batch makes needs to read, what nothing reads any more, and circles. A step that finds
 // a mistake says it and goes on, so that a batch's answer names every mistake it has.
 
-import type { ExternalResourceNode, OperationNode, Read, VersionNode, WorkflowContent } from "../../types/workflow";
+import type {
+  ExternalResourceNode,
+  OperationNode,
+  Read,
+  ResultVersionNode,
+  VersionNode,
+  WorkflowContent,
+} from "../../types/workflow";
 import { newOperation } from "../util/workflow-utils";
 import { newOperationId, resultIdOf } from "../util/workflow-ids";
 import { fileSetting, parameterPort, portsOf, settingPort, versionParametersOf } from "../util/operation-ports";
@@ -61,11 +68,12 @@ function mistaken(checking: Checking, id: string, why: string): void {
   checking.mistakes.push(`- ${id}: ${why}`);
 }
 
-/** What the batch deletes is an operation, a version or an external resource of the workflow. */
+/** What the batch deletes is an operation, a version, a version of a kept result or an external resource of the workflow. */
 export function checkDeleted(checking: Checking): void {
   const { next, deleting } = checking;
   for (const id of deleting) {
-    if (has(next.operations, id) || has(next.versions, id) || has(next.externalResources, id)) continue;
+    const { operations, versions, resultVersions, externalResources } = next;
+    if ([operations, versions, resultVersions, externalResources].some(nodes => has(nodes, id))) continue;
     const result = next.results.find(each => each.id === id);
     mistaken(
       checking,
@@ -83,9 +91,9 @@ export function checkDeleted(checking: Checking): void {
  */
 export function takeOperations(checking: Checking): void {
   const { next, written, deleting, batch } = checking;
-  const { operations, results, versions, externalResources, notes } = next;
+  const { operations, results, resultVersions, versions, externalResources, notes } = next;
   const onWorkflow = new Set(
-    [...operations, ...results, ...versions, ...externalResources, ...notes].map(node => node.id)
+    [...operations, ...results, ...resultVersions, ...versions, ...externalResources, ...notes].map(node => node.id)
   );
   const seen = new Set<string>();
   for (const each of written) {
@@ -205,6 +213,7 @@ export function deleteNodes(checking: Checking): { deleted: Set<string>; bereft:
     next.results = next.results.filter(result => result.operation !== id);
     next.operations = next.operations.filter(operation => operation.id !== id);
     next.versions = next.versions.filter(version => version.id !== id);
+    next.resultVersions = next.resultVersions.filter(version => version.id !== id);
     next.externalResources = next.externalResources.filter(resource => resource.id !== id);
     for (const each of gone) deleted.add(each);
   }
@@ -308,20 +317,21 @@ export function requireReads(checking: Checking): void {
 }
 
 /**
- * A version or an external resource that an operation read before the batch, and that nothing reads after it, is
- * taken off the workflow.
+ * A version, a version of a kept result or an external resource that an operation read before the batch, and that
+ * nothing reads after it, is taken off the workflow.
  *
  * @returns those taken off
  */
-export function takeOffUnread(checking: Checking): (VersionNode | ExternalResourceNode)[] {
+export function takeOffUnread(checking: Checking): (VersionNode | ResultVersionNode | ExternalResourceNode)[] {
   const { content, next } = checking;
   const readBefore = new Set(content.reads.map(read => read.resource));
   const readAfter = new Set(next.reads.map(read => read.resource));
-  const unread = [...next.versions, ...next.externalResources].filter(
+  const unread = [...next.versions, ...next.resultVersions, ...next.externalResources].filter(
     node => readBefore.has(node.id) && !readAfter.has(node.id)
   );
   const unreadIds = new Set(unread.map(node => node.id));
   next.versions = next.versions.filter(version => !unreadIds.has(version.id));
+  next.resultVersions = next.resultVersions.filter(version => !unreadIds.has(version.id));
   next.externalResources = next.externalResources.filter(resource => !unreadIds.has(resource.id));
   return unread;
 }
