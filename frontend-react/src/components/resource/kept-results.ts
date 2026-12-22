@@ -19,11 +19,79 @@
 
 // The results workflows keep (design/workflow-graph.md, "Step 3: A Result Is A Resource"). A result a workflow keeps is
 // a resource of its own, owned by whoever executed it first and read by whoever may read everything it was made from,
-// with a version for each execution that computed it anew. A workflow reads a version of one by its ids
-// (ResultVersionNode in api/workflow.tsp), which the catalog names.
+// with a version for each execution that computed it anew. The Result Service says which a workflow keeps, with their
+// versions; a workflow reads a version of one by its ids (ResultVersionNode in api/workflow.tsp), which the catalog
+// names.
 
 import { queryOptions } from "@tanstack/react-query";
+import { api } from "@/lib/api-client";
+import { resourceKey } from "./api";
 import { getResource, getVersion } from "./catalog";
+
+/** A version of a result a workflow keeps: what one execution computed. */
+export interface ResultVersion {
+  vno: number;
+  rowCount: number;
+  /** Whether it is a visualization, which an execution writes whole, rather than a table. */
+  visualization: boolean;
+  /** Who executed it. */
+  creatorName: string;
+  /** In epoch milliseconds. */
+  createdAt: number;
+  /** The execution that computed it, while the execution is there. */
+  executionId?: number;
+}
+
+/** A result a workflow keeps, with its versions, newest first. */
+export interface WorkflowResult {
+  /** Its rid in the catalog. */
+  id: number;
+  /** The result on the workflow it is kept for, by its id there. */
+  node: string;
+  name: string;
+  versions: ResultVersion[];
+}
+
+/** A result a workflow keeps as the Result Service answers it (ResultResource.WorkflowResult). */
+interface WorkflowResultAnswer {
+  rid: number;
+  node: string;
+  name: string;
+  versions: ResultVersionAnswer[];
+}
+
+/** A version as the Result Service answers it (ResultResource.ResultVersion). */
+interface ResultVersionAnswer {
+  vno: number;
+  rowCount: number;
+  outputMode: string | null;
+  creatorName: string;
+  creationTime: number;
+  executionId: number | null;
+}
+
+const fromResultVersion = (answer: ResultVersionAnswer): ResultVersion => ({
+  vno: answer.vno,
+  rowCount: answer.rowCount,
+  visualization: answer.outputMode === "SINGLE_SNAPSHOT",
+  creatorName: answer.creatorName,
+  createdAt: answer.creationTime,
+  ...(answer.executionId !== null && { executionId: answer.executionId }),
+});
+
+/** The results a workflow keeps that the user may read, by their nodes, each with its versions, newest first. */
+export function workflowResultsQuery(workflowId: number) {
+  return queryOptions({
+    queryKey: [...resourceKey({ kind: "workflow", id: workflowId }), "keptResults"],
+    queryFn: async (): Promise<WorkflowResult[]> =>
+      (await api<WorkflowResultAnswer[]>(`/results/workflows/${workflowId}/kept`)).map(answer => ({
+        id: answer.rid,
+        node: answer.node,
+        name: answer.name,
+        versions: answer.versions.map(fromResultVersion),
+      })),
+  });
+}
 
 /** A version of a result on a workflow as people name it: by the result's name and owner, and which version it is. */
 export interface NamedResultVersion {

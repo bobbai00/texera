@@ -174,12 +174,12 @@ describe("useGraphChanges", () => {
     );
     const under = underEverything(document.content());
 
-    act(() => result.current.put({ rid: 7, vno: 2 }));
+    act(() => result.current.put({ kind: "version", rid: 7, vno: 2 }));
     const put = document.content().versions.find(each => each.vno === 2);
     expect(put).toEqual({ id: someId, rid: 7, vno: 2, position: under });
     expect(onPut).toHaveBeenLastCalledWith(put?.id);
 
-    act(() => result.current.put({ rid: 7, vno: 1 }));
+    act(() => result.current.put({ kind: "version", rid: 7, vno: 1 }));
     expect(onPut).toHaveBeenLastCalledWith("penguins");
     expect(
       document
@@ -189,13 +189,31 @@ describe("useGraphChanges", () => {
     ).toEqual([1, 2]);
   });
 
+  it("puts a version of a result a workflow keeps on the workflow once, apart from a version of the same numbers", () => {
+    const { document, result, onPut } = renderChanges(workflowContent([scan], [], [penguins]));
+    const under = underEverything(document.content());
+
+    act(() => result.current.put({ kind: "result-version", rid: 7, vno: 1 }));
+    const [put] = document.content().resultVersions;
+    expect(put).toEqual({ id: someId, rid: 7, vno: 1, position: under });
+    expect(put.id).toMatch(/^result-version-/);
+    expect(onPut).toHaveBeenLastCalledWith(put.id);
+    // The version of a dataset with the same numbers is another node.
+    expect(document.content().versions).toEqual([penguins]);
+
+    act(() => result.current.put({ kind: "result-version", rid: 7, vno: 1 }));
+    expect(document.content().resultVersions).toEqual([put]);
+    expect(onPut).toHaveBeenLastCalledWith(put.id);
+  });
+
   it("puts an external resource at a commit on the workflow once", () => {
     const { document, result, onPut } = renderChanges(emptyContent);
-    const utils = { rid: 40, name: "brainglobe-utils", revision: "0123456789abcdef" };
+    const node = { rid: 40, name: "brainglobe-utils", revision: "0123456789abcdef" };
+    const utils = { kind: "external-resource" as const, ...node };
 
     act(() => result.current.put(utils));
     const [put] = document.content().externalResources;
-    expect(put).toEqual({ id: someId, ...utils, position: underEverything(emptyContent) });
+    expect(put).toEqual({ id: someId, ...node, position: underEverything(emptyContent) });
     expect(onPut).toHaveBeenLastCalledWith(put.id);
 
     act(() => result.current.put(utils));

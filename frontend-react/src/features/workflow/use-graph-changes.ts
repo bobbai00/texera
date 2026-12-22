@@ -29,7 +29,14 @@ import {
 import { resourceGraphOf } from "@/lib/resource-graph/graph";
 import { resourceGraphLayout } from "@/lib/resource-graph/layout";
 import type { WorkflowDocument } from "@/lib/workflow/document";
-import { newNodeId, placesOf, type VersionNode, type WorkflowContent, type WorkflowPiece } from "@/lib/workflow/model";
+import {
+  newNodeId,
+  type Point,
+  placesOf,
+  type VersionNode,
+  type WorkflowContent,
+  type WorkflowPiece,
+} from "@/lib/workflow/model";
 import { operatorName } from "@/lib/workflow/operator-name";
 import type { OperatorSchema } from "@/lib/workflow/operator-schema";
 import type { Collaborator } from "@/lib/workflow/room";
@@ -190,18 +197,10 @@ export function useGraphChanges({
       if (schema) addPiece(newOperationPiece(content, schema));
     },
     put: choice => {
-      const there =
-        "vno" in choice
-          ? content.versions.find(each => each.rid === choice.rid && each.vno === choice.vno)
-          : content.externalResources.find(each => each.rid === choice.rid && each.revision === choice.revision);
+      const there = putAlready(content, choice);
       if (there) return onPut(there.id);
-      const at = underEverything(content);
-      const id = newNodeId("vno" in choice ? "version" : "external-resource");
-      const problem = document.add(
-        "vno" in choice
-          ? { versions: [{ id, ...choice, position: at }] }
-          : { externalResources: [{ id, ...choice, position: at }] }
-      );
+      const id = newNodeId(choice.kind);
+      const problem = document.add(pieceOf(choice, id, underEverything(content)));
       if (problem === undefined) onPut(id);
       else onRefused(problem);
     },
@@ -227,6 +226,32 @@ export function useGraphChanges({
       setDrawn(undefined);
     },
   };
+}
+
+/** The node on the workflow that a choice of what to put on it is already, if one is. */
+function putAlready(content: WorkflowContent, choice: PutChoice): { id: string } | undefined {
+  switch (choice.kind) {
+    case "version":
+      return content.versions.find(each => each.rid === choice.rid && each.vno === choice.vno);
+    case "result-version":
+      return content.resultVersions.find(each => each.rid === choice.rid && each.vno === choice.vno);
+    case "external-resource":
+      return content.externalResources.find(each => each.rid === choice.rid && each.revision === choice.revision);
+  }
+}
+
+/** What a choice of what to put on a workflow adds to it: the node it chose, by `id`, at `at`. */
+function pieceOf(choice: PutChoice, id: string, at: Point): Partial<WorkflowPiece> {
+  switch (choice.kind) {
+    case "version":
+      return { versions: [{ id, rid: choice.rid, vno: choice.vno, position: at }] };
+    case "result-version":
+      return { resultVersions: [{ id, rid: choice.rid, vno: choice.vno, position: at }] };
+    case "external-resource":
+      return {
+        externalResources: [{ id, rid: choice.rid, name: choice.name, revision: choice.revision, position: at }],
+      };
+  }
 }
 
 /**

@@ -38,14 +38,32 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatDate } from "@/lib/format";
 import type { Resource } from "@/lib/resource";
-import type { ExternalResourceNode, VersionNode } from "@/lib/workflow/model";
+import type { ExternalResourceNode, ResultVersionNode, VersionNode } from "@/lib/workflow/model";
+import { KeptResults } from "./put-result";
 
-/** What is put on a workflow: a version of a dataset or of a model, by its ids, or an external resource at a commit. */
-export type PutChoice = Pick<VersionNode, "rid" | "vno"> | Pick<ExternalResourceNode, "rid" | "name" | "revision">;
+/**
+ * What is put on a workflow: a version of a dataset or of a model, or a version of a result a workflow keeps, by its
+ * ids, or an external resource at a commit.
+ */
+export type PutChoice =
+  | ({ kind: "version" } & Pick<VersionNode, "rid" | "vno">)
+  | ({ kind: "result-version" } & Pick<ResultVersionNode, "rid" | "vno">)
+  | ({ kind: "external-resource" } & Pick<ExternalResourceNode, "rid" | "name" | "revision">);
 
-/** The kinds of resource that are put on a workflow: a version of a dataset or of a model, or an external resource. */
-const kinds = ["dataset", "model", "external-resource"] as const;
+/**
+ * The kinds of resource whose lists a resource is put on a workflow from: a version of a dataset or of a model, an
+ * external resource, and the workflows whose kept results a version of one is chosen from.
+ */
+const kinds = ["dataset", "model", "external-resource", "workflow"] as const;
 type PutKind = (typeof kinds)[number];
+
+/** What each list is called in its tab: a workflow is opened for the results it keeps. */
+const tabNames: Record<PutKind, string> = {
+  dataset: resourceKinds.dataset.plural,
+  model: resourceKinds.model.plural,
+  "external-resource": resourceKinds["external-resource"].plural,
+  workflow: "Results",
+};
 
 export interface PutResourceProps {
   /** Puts the resource chosen on the workflow. */
@@ -54,8 +72,9 @@ export interface PutResourceProps {
 
 /**
  * The button that puts a resource on a workflow, and the dialog it opens: the user's datasets, models and external
- * resources, each kind in a tab, those they own and those shared with them. A dataset or a model opens its versions,
- * newest first, to choose one; an external resource is put on at the commit it is pinned at.
+ * resources, and the results of their workflows, each in a tab, those they own and those shared with them. A dataset or
+ * a model opens its versions, newest first, to choose one; an external resource is put on at the commit it is pinned
+ * at; a workflow opens the results it keeps, each with its versions.
  */
 export function PutResource({ onPut }: PutResourceProps) {
   const [open, setOpen] = useState(false);
@@ -82,7 +101,7 @@ export function PutResource({ onPut }: PutResourceProps) {
         <DialogHeader>
           <DialogTitle>Put a resource on this workflow</DialogTitle>
           <DialogDescription>
-            A version of a dataset or a model, or an external resource at its commit.
+            A version of a dataset, a model or a result a workflow keeps, or an external resource at its commit.
           </DialogDescription>
         </DialogHeader>
         <Tabs defaultValue="dataset">
@@ -91,7 +110,7 @@ export function PutResource({ onPut }: PutResourceProps) {
               <TabsTrigger
                 key={kind}
                 value={kind}>
-                {resourceKinds[kind].plural}
+                {tabNames[kind]}
               </TabsTrigger>
             ))}
           </TabsList>
@@ -118,7 +137,16 @@ function Chooser({ kind, onPut }: { kind: PutKind; onPut: (resource: PutChoice) 
   const listed = useInfiniteQuery(resourceListQuery({ kind, keywords: keywords.trim() }));
   const { plural, singular, icon: Icon } = resourceKinds[kind];
 
-  if (opened && kind !== "external-resource") {
+  if (opened && kind === "workflow") {
+    return (
+      <KeptResults
+        workflow={opened}
+        onBack={() => setOpened(undefined)}
+        onPut={choice => onPut({ kind: "result-version", ...choice })}
+      />
+    );
+  }
+  if (opened && (kind === "dataset" || kind === "model")) {
     return (
       <Versions
         kind={kind}
@@ -145,7 +173,11 @@ function Chooser({ kind, onPut }: { kind: PutKind; onPut: (resource: PutChoice) 
         <EmptyState
           icon={Icon}
           title={`No ${plural.toLowerCase()} found`}
-          description={`A ${singular.toLowerCase()} you own or that is shared with you is put on a workflow.`}
+          description={
+            kind === "workflow"
+              ? "The results a workflow you own or that is shared with you keeps are put on a workflow."
+              : `A ${singular.toLowerCase()} you own or that is shared with you is put on a workflow.`
+          }
         />
       ) : (
         <ul
@@ -158,7 +190,7 @@ function Chooser({ kind, onPut }: { kind: PutKind; onPut: (resource: PutChoice) 
                 className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted/60"
                 onClick={() =>
                   "revision" in each
-                    ? onPut({ rid: each.id, name: each.name, revision: each.revision })
+                    ? onPut({ kind: "external-resource", rid: each.id, name: each.name, revision: each.revision })
                     : setOpened(each)
                 }>
                 <Icon className="size-4 shrink-0 text-muted-foreground" />
@@ -227,7 +259,7 @@ function Versions({
               <button
                 type="button"
                 className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted/60"
-                onClick={() => onPut({ rid: resource.id, vno: version.vno })}>
+                onClick={() => onPut({ kind: "version", rid: resource.id, vno: version.vno })}>
                 <span className="truncate">{version.name}</span>
                 <span className="ml-auto shrink-0 text-muted-foreground">{formatDate(version.createdAt)}</span>
               </button>

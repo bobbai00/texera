@@ -27,6 +27,7 @@ import {
   resourceListQuery,
   versionListQuery,
 } from "@/components/resource/api";
+import { type WorkflowResult, workflowResultsQuery } from "@/components/resource/kept-results";
 import type { Resource } from "@/lib/resource";
 import { backendRequests, recordRequests, smallText } from "@/testing/stories";
 import { PutResource } from "./put-resource";
@@ -79,7 +80,27 @@ const utils: ExternalResource = {
   fileCount: 12,
 };
 
-/** What the dialog finds: the user's resources of each kind, and the versions of the survey. */
+/** A workflow of Bob's, shared with Alice, which keeps a count of the survey's rows by region. */
+const byRegion: Resource = {
+  kind: "workflow",
+  id: 34,
+  name: "Rows by region",
+  description: "",
+  owner: "Bob",
+  createdAt: created,
+  access: "view",
+};
+const counted: WorkflowResult = {
+  id: 81,
+  node: "count:output-0",
+  name: "Count by region",
+  versions: [
+    { vno: 2, rowCount: 4, visualization: false, creatorName: "Alice", createdAt: created + 2 * day },
+    { vno: 1, rowCount: 3, visualization: false, creatorName: "Bob", createdAt: created + day, executionId: 5 },
+  ],
+};
+
+/** What the dialog finds: the user's resources of each kind, the versions of the survey and what a workflow keeps. */
 function withResources(): Decorator {
   return Story => {
     const queryClient = useQueryClient();
@@ -90,6 +111,8 @@ function withResources(): Decorator {
     queryClient.setQueryData(resourceListQuery({ kind: "dataset", keywords: "" }).queryKey, list([nhanes, pima]));
     queryClient.setQueryData(resourceListQuery({ kind: "model", keywords: "" }).queryKey, list([finder]));
     queryClient.setQueryData(resourceListQuery({ kind: "external-resource", keywords: "" }).queryKey, list([utils]));
+    queryClient.setQueryData(resourceListQuery({ kind: "workflow", keywords: "" }).queryKey, list([byRegion]));
+    queryClient.setQueryData(workflowResultsQuery(byRegion.id).queryKey, [counted]);
     queryClient.setQueryData(versionListQuery({ kind: "dataset", id: nhanes.id }).queryKey, [
       { id: 72, vno: 2, name: "v2", createdAt: created + 2 * day },
       { id: 71, vno: 1, name: "v1", createdAt: created + day },
@@ -134,7 +157,7 @@ export const AVersion: Story = {
         .map(each => each.textContent)
     ).toEqual(["v2Nov 14, 2026", "v1Nov 13, 2026"]);
     await userEvent.click(within(versions).getByRole("button", { name: /^v1/ }));
-    await expect(args.onPut).toHaveBeenCalledWith({ rid: nhanes.id, vno: 1 });
+    await expect(args.onPut).toHaveBeenCalledWith({ kind: "version", rid: nhanes.id, vno: 1 });
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   },
 };
@@ -149,6 +172,35 @@ export const AnExternalResource: Story = {
     await expect(listed).toHaveTextContent("brainglobe-utils4c1f0a9");
 
     await userEvent.click(within(listed).getByRole("button", { name: /brainglobe-utils/ }));
-    await expect(args.onPut).toHaveBeenCalledWith({ rid: 60, name: "brainglobe-utils", revision: utils.revision });
+    await expect(args.onPut).toHaveBeenCalledWith({
+      kind: "external-resource",
+      rid: 60,
+      name: "brainglobe-utils",
+      revision: utils.revision,
+    });
+  },
+};
+
+/**
+ * A workflow opens the results it keeps, each with its versions, newest first: choosing one puts that version of the
+ * result on the workflow by its ids.
+ */
+export const AVersionOfAKeptResult: Story = {
+  play: async ({ canvas, args }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Put a resource on this workflow" }));
+    const dialog = await screen.findByRole("dialog", { name: "Put a resource on this workflow" });
+    await userEvent.click(within(dialog).getByRole("tab", { name: "Results" }));
+    const workflows = await within(dialog).findByRole("list", { name: "Workflows" });
+    await userEvent.click(within(workflows).getByRole("button", { name: /Rows by region/ }));
+
+    const versions = within(dialog).getByRole("list", { name: "Versions of Count by region" });
+    await expect(
+      within(versions)
+        .getAllByRole("button")
+        .map(each => each.textContent)
+    ).toEqual(["v24 rows · AliceNov 14, 2026", "v13 rows · BobNov 13, 2026"]);
+    await userEvent.click(within(versions).getByRole("button", { name: /^v1/ }));
+    await expect(args.onPut).toHaveBeenCalledWith({ kind: "result-version", rid: 81, vno: 1 });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   },
 };
