@@ -253,11 +253,6 @@ libraryDependencies += "junit" % "junit" % "4.13.2" % Test // JUnit dependency f
 libraryDependencies += "com.novocode" % "junit-interface" % "0.11" % Test // SBT interface for JUnit
 
 /////////////////////////////////////////////////////////////////////////////
-// Workflow version control related
-// https://mvnrepository.com/artifact/com.flipkart.zjsonpatch/zjsonpatch
-libraryDependencies += "com.flipkart.zjsonpatch" % "zjsonpatch" % "0.4.16"
-
-/////////////////////////////////////////////////////////////////////////////
 // Uncategorized
 
 // https://mvnrepository.com/artifact/io.reactivex.rxjava3/rxjava

@@ -239,7 +239,6 @@ Scala/Java jars:
   - com.fasterxml.jackson.module.jackson-module-parameter-names-2.9.10.jar
   - com.fasterxml.jackson.module.jackson-module-scala_2.13-2.18.8.jar
   - com.fasterxml.woodstox.woodstox-core-5.4.0.jar
-  - com.flipkart.zjsonpatch.zjsonpatch-0.4.16.jar
   - com.github.ben-manes.caffeine.caffeine-2.9.3.jar
   - com.github.nscala-time.nscala-time_2.13-2.34.0.jar
   - com.github.sisyphsu.dateparser-1.0.11.jar
