@@ -197,7 +197,7 @@ export function TileNode({
 }: NodeProps<TileNodeType>) {
   const { front, opened, onOpen, result: shows, executeUpTo } = useContext(GraphCanvasContext);
   const tile = useRef<HTMLButtonElement>(null);
-  const upTo = executeUpTo?.(result.operation);
+  const upTo = executeUpTo?.(result.operation, result.portID);
   const openable = opens && shows !== undefined;
   const open = openable && opened?.kind === "result" && opened.id === id;
 

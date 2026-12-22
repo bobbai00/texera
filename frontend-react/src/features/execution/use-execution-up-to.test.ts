@@ -135,7 +135,7 @@ describe("useExecutionUpTo", () => {
     expect(upTo("filter").problem).toBeUndefined();
   });
 
-  it("sends an operation's first result as the target, of an operation that makes several", () => {
+  it("sends the result of the port named as the target, or else the operation's first, of one that makes several", () => {
     const split = workflowContent(
       [operation("CSVFileScan", "scan"), operation("Split", "split", { k: 80, random: true, seed: 7 })],
       [readFile("penguins", "scan", "penguins.csv"), read("scan", "split")],
@@ -144,8 +144,12 @@ describe("useExecutionUpTo", () => {
     const { upTo, start } = executionUpTo({ content: split });
 
     upTo("split").start();
+    upTo("split", "output-1").start();
 
-    expect(start).toHaveBeenCalledExactlyOnceWith(sentWorkflow(split), 4, "split:output-0");
+    expect(start.mock.calls).toEqual([
+      [sentWorkflow(split), 4, "split:output-0"],
+      [sentWorkflow(split), 4, "split:output-1"],
+    ]);
   });
 
   it("executes nothing up to an operation that is left out of executions", () => {
@@ -185,7 +189,7 @@ describe("useExecutionUpTo", () => {
     expect(start).not.toHaveBeenCalled();
 
     const before = executionUpTo({ problems: { scan: "File is not set." } });
-    expect(before.upTo("filter").problem).toBe("An operator it needs cannot be executed as it is.");
+    expect(before.upTo("filter").problem).toBe("An operation it needs cannot be executed as it is.");
     const after = executionUpTo({ problems: { limit: "Limit is not set." } });
     expect(after.upTo("filter").problem).toBeUndefined();
   });

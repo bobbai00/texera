@@ -22,31 +22,35 @@ import type { WorkflowContent } from "@/lib/workflow/model";
 import { sentWorkflow, upstreamFirst } from "@/lib/workflow/graph";
 import { type Execution, unitProblem } from "./use-execution";
 
-/** Executing a workflow up to one of its operators: why it cannot be done now, or else how to start it. */
+/** Executing a workflow up to one of its results: why it cannot be done now, or else how to start it. */
 export interface ExecutionUpTo {
-  /** Why the workflow cannot be executed up to the operator now. */
+  /** Why the workflow cannot be executed up to the result now. */
   problem?: string;
   /** Starts the execution, if it can be started. */
   start: () => void;
 }
 
 /**
- * Executing the workflow up to an operator, as its card and the canvas's menu offer: the whole workflow is sent, with
- * the operator's result as the target, and the services execute the operator and what it needs, each of them that is
- * marked to keep its result keeping it. Gives, for an operator, whether it can be done now and how.
+ * Executing the workflow up to a result, as its tile and the canvas's menu offer: the whole workflow is sent, with the
+ * result as the target, and the services execute the operation that makes it and what that needs, each result that is
+ * marked to be kept being kept. A result is named by the operation that makes it and its output port: a tile names its
+ * own, and the menu, which offers it for an operation, leaves the port out for the operation's first. Gives whether it
+ * can be done now and how.
  */
 export function useExecutionUpTo(
   execution: Execution,
   content: WorkflowContent,
-  /** Why each operator that cannot be executed cannot, by its id. */
+  /** Why each operation that cannot be executed cannot, by its id. */
   problems: Record<string, string>
-): (operatorId: string) => ExecutionUpTo {
+): (operationId: string, port?: string) => ExecutionUpTo {
   const { client, snapshot, warehouse, warehouseMissing } = execution;
   return useCallback(
-    (operatorId: string) => {
+    (operationId: string, port?: string) => {
       const workflow = sentWorkflow(content);
-      const target = workflow.results.find(result => result.operation === operatorId);
-      const problem = problemOf({ client, snapshot, warehouseMissing }, workflow, operatorId, problems, target);
+      const target = workflow.results.find(
+        result => result.operation === operationId && (port === undefined || result.port === port)
+      );
+      const problem = problemOf({ client, snapshot, warehouseMissing }, workflow, operationId, problems, target);
       return {
         problem,
         start: () => {
@@ -58,21 +62,21 @@ export function useExecutionUpTo(
   );
 }
 
-/** What keeps the workflow from being executed up to an operator now: the unit, or what the workflow holds. */
+/** What keeps the workflow from being executed up to a result now: the unit, or what the workflow holds. */
 function problemOf(
   execution: Pick<Execution, "client" | "snapshot" | "warehouseMissing">,
   workflow: WorkflowContent,
-  operatorId: string,
+  operationId: string,
   problems: Record<string, string>,
   target: WorkflowContent["results"][number] | undefined
 ): string | undefined {
   const unit = unitProblem(execution);
   if (unit) return unit;
-  // An operator left out of executions is executed by nothing.
-  const needed = upstreamFirst(workflow, operatorId);
-  if (!needed.includes(operatorId)) return "It is left out of executions.";
+  // An operation left out of executions is executed by nothing.
+  const needed = upstreamFirst(workflow, operationId);
+  if (!needed.includes(operationId)) return "It is left out of executions.";
   if (target === undefined) return "It makes no result to execute up to.";
-  if (operatorId in problems) return problems[operatorId];
-  if (needed.some(id => id in problems)) return "An operator it needs cannot be executed as it is.";
+  if (operationId in problems) return problems[operationId];
+  if (needed.some(id => id in problems)) return "An operation it needs cannot be executed as it is.";
   return undefined;
 }

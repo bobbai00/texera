@@ -108,7 +108,7 @@ export interface WorkflowEditorProps {
    * Whether the workflow can be executed up to an operation now, and how, from the feature that executes it: a
    * result's card and the canvas's menu offer it. Without it, nothing does.
    */
-  executeUpTo?: (operationId: string) => ExecutionUpTo;
+  executeUpTo?: (operationId: string, port?: string) => ExecutionUpTo;
   /** The workflow's executions, from another feature, shown in the workspace panel beside its versions. */
   executions?: ReactNode;
   /** The version to show in place of the workflow, by its id, as the address names it. */

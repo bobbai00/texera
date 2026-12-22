@@ -106,8 +106,9 @@ export interface ResourcesShown {
   /** The items of the canvas's menu: none for a version. */
   menu?: (target: CanvasTarget) => ReactNode;
   onPoint?: (at: Point | undefined) => void;
-  /** Executing the workflow up to an operation, by its id: none for a version. */
-  executeUpTo?: (operationId: string) => ExecutionUpTo;
+  /** Executing the workflow up to a result, by the operation that makes it and, for any but its first, its port: none
+   * for a version. */
+  executeUpTo?: (operationId: string, port?: string) => ExecutionUpTo;
   /** Adds an operation that reads a version or a result, by its id on the canvas. */
   onAddFrom?: (id: string) => void;
   /** Removes an operation, by its id, with what it makes and what reads into it. */

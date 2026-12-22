@@ -49,8 +49,8 @@ export interface GraphChanges {
   onAddFrom?: (id: string) => void;
   /** Removes an operation, by its id, with what it makes and what reads into it. */
   onRemove?: (operationId: string) => void;
-  /** Executing the workflow up to an operation, by its id. */
-  executeUpTo?: (operationId: string) => ExecutionUpTo;
+  /** Executing the workflow up to a result, by the operation that makes it and, for any but its first, its port. */
+  executeUpTo?: (operationId: string, port?: string) => ExecutionUpTo;
 }
 
 /** What every node of a resource graph needs of the canvas, rather than of what it draws. */
