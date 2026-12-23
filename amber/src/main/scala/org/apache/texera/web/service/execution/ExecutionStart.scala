@@ -44,11 +44,12 @@ object ExecutionStart {
     * plan this unit reads, which names its execution and its workflow; writing into the default
     * warehouse or one of the user's own ([[UserWarehouse]]), which this deployment serves;
     * replaying and writing replay logs only where this unit keeps them; and reading saved
-    * results only where an earlier execution of its workflow stored them in its warehouse,
-    * which the plan's reader checks ([[PhysicalPlanCodec.decode]]), and only as a plan with no
-    * loop that neither replays nor writes a replay log. The files its operators read are not
-    * looked for here: an operator finds its file in the unit's folder of the file space, or
-    * fails saying it was not given it.
+    * results only where an earlier execution of its workflow stored them, in whichever warehouse
+    * that execution wrote into, which the plan's reader checks ([[PhysicalPlanCodec.decode]]),
+    * and only as a plan with no loop that neither replays nor writes a replay log. Which of
+    * those tables the execution may read is the catalog's to say, from what the Dashboard
+    * service granted it. The files its operators read are not looked for here: an operator finds
+    * its file in the unit's folder of the file space, or fails saying it was not given it.
     *
     * @param uid           the user who asks to start the execution
     * @param replayLogRoot what executions' replay logs are resolved against on this unit; None

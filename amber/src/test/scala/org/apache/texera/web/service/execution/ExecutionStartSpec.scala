@@ -344,15 +344,30 @@ class ExecutionStartSpec extends AnyFlatSpec with Matchers {
 
   // --- saved results ---
 
-  it should "pass a plan that reads what an earlier execution of its workflow saved, in the warehouse it writes into" in {
+  it should "pass a plan that reads what an earlier execution of its workflow saved, in whichever warehouse that execution wrote into" in {
     check(planText(saved = Map("lines" -> storedBy(eid - 1))))
       .map(_.context.matchedResults) shouldBe
       Right(Map(portOf("lines") -> CachedResult(storedBy(eid - 1), Some(3L))))
 
+    def readOf(warehouse: Option[String], saved: URI): Either[String, Seq[URI]] =
+      check(planText(warehouse = warehouse, saved = Map("lines" -> saved)))
+        .map(_.context.matchedResults.values.map(_.storageUri).toSeq)
     val inOwnWarehouse = storedBy(1, warehouse = Some(ownWarehouse))
-    check(planText(warehouse = Some(ownWarehouse), saved = Map("lines" -> inOwnWarehouse)))
-      .map(_.context.matchedResults.values.map(_.storageUri).toSeq) shouldBe
-      Right(Seq(inOwnWarehouse))
+    readOf(Some(ownWarehouse), inOwnWarehouse) shouldBe Right(Seq(inOwnWarehouse))
+    // A version of a result its workflow keeps is read by whoever runs the workflow, whichever
+    // warehouse the run that made it wrote into (design/workflow-graph.md, step 3): the user's
+    // own from the shared one, the shared one from the user's own, and another user's.
+    val inAnotherUsers = storedBy(eid - 1, warehouse = Some(s"user-${uid + 1}-1"))
+    Seq(
+      None -> inOwnWarehouse,
+      Some(ownWarehouse) -> storedBy(eid - 1),
+      Some(ownWarehouse) -> inAnotherUsers
+    ).foreach {
+      case (warehouse, saved) =>
+        withClue(s"$saved, read by a plan of $warehouse: ") {
+          readOf(warehouse, saved) shouldBe Right(Seq(saved))
+        }
+    }
   }
 
   it should "refuse a plan that reads a saved result anywhere but where an earlier execution of its workflow stored that port" in {
@@ -371,7 +386,6 @@ class ExecutionStartSpec extends AnyFlatSpec with Matchers {
       storedBy(eid), // the execution's own, which holds nothing yet
       storedBy(eid + 1), // a later execution's
       storedBy(0),
-      storedBy(eid - 1, warehouse = Some(ownWarehouse)), // another warehouse's
       storedBy(eid - 1, name = "other"), // another port's
       // more than the port's location: the result table itself, and a table beside it
       VFSURIFactory.resultURI(storedBy(eid - 1)),
@@ -401,18 +415,6 @@ class ExecutionStartSpec extends AnyFlatSpec with Matchers {
         refusalOf(location) shouldBe s"$what '$location', which is not the location of a port."
       }
     }
-    // In a warehouse, the refusal names it.
-    val inWarehouse = planText(
-      warehouse = Some(ownWarehouse),
-      saved = Map("lines" -> storedBy(eid - 1, warehouse = Some(ownWarehouse)))
-    )
-    val shared = storedBy(eid - 1).toString
-    check(
-      inWarehouse.replace(storedBy(eid - 1, warehouse = Some(ownWarehouse)).toString, shared)
-    ) shouldBe Left(
-      s"$what '$shared', which is not that port's location in an earlier execution of " +
-        s"workflow $wid, in warehouse '$ownWarehouse'."
-    )
   }
 
   it should "refuse a plan that reads saved results and has a loop, replays, or writes a replay log" in {
