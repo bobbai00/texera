@@ -62,7 +62,7 @@ describe("OperatorExecutions", () => {
     const items = within(list).getAllByRole("listitem");
     expect(items.map(item => item.textContent)).toEqual([
       expect.stringMatching(/^Execution #102Reused.* · Asked by Alice$/),
-      expect.stringMatching(/^Execution #101Completed.* · The agent, for Alice · Approved by Alice$/),
+      expect.stringMatching(/^Execution #101Completed.* · The agent, for AliceApproved by Alice$/),
       expect.stringMatching(/^Execution #100Failed.* · Asked by Alice$/),
     ]);
     expect(asked[0].searchParams.get("limit")).toBe("20");
@@ -74,7 +74,8 @@ describe("OperatorExecutions", () => {
 
     await user.click(await screen.findByRole("button", { name: /Execution #101/ }));
     expect(screen.getByText("Count the penguins on each island.")).toBeInTheDocument();
-    expect(screen.getByText("Approved by Alice")).toBeInTheDocument();
+    // The approval is said again beside the message it answered, under the summary that heads the record.
+    expect(screen.getByText("Approved by Alice", { selector: "p" })).toBeInTheDocument();
     expect(
       screen.getByText("Version 2 of the workflow on Big unit in penguin tools v2 (Python 3.12.8)")
     ).toBeInTheDocument();

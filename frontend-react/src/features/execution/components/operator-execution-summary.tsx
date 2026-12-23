@@ -33,8 +33,9 @@ export interface OperatorExecutionSummaryProps {
 }
 
 /**
- * One execution of an operation, in a few lines: which execution, how the operation ended, when, who asked and who
- * approved, and, where it is asked for, the resources it read.
+ * One execution of an operation, in a few lines: which execution, how the operation ended, when and who asked, who
+ * approved on a line of its own, so that a narrow card still shows it, and, where it is asked for, the resources it
+ * read.
  */
 export function OperatorExecutionSummary({ record, name, operatorNames, sources }: OperatorExecutionSummaryProps) {
   const { label, dot } = outcomeOf(record);
@@ -54,8 +55,8 @@ export function OperatorExecutionSummary({ record, name, operatorNames, sources 
       </span>
       <span className="truncate text-xs text-muted-foreground">
         {formatTime(record.startedAt)} · {askedWords(record)}
-        {approved && ` · ${approved}`}
       </span>
+      {approved && <span className="truncate text-xs text-muted-foreground">{approved}</span>}
       {read.length > 0 && (
         <span className="truncate text-xs text-muted-foreground">
           Read {read.map(each => readWords(each, operatorNames)).join("; ")}

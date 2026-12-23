@@ -135,7 +135,7 @@ describe("ResultVersions", () => {
         .map(item => item.textContent)
     ).toEqual([
       expect.stringMatching(/^Island chart · Execution #102Completed/),
-      expect.stringMatching(/^Count by island · Execution #101Completed.* · Approved by Alice$/),
+      expect.stringMatching(/^Count by island · Execution #101Completed.*Approved by Alice$/),
       expect.stringMatching(/^Penguins · Execution #101Completed.*Read penguins v2 · biscoe\.csv$/),
     ]);
     expect(histories).toEqual(["6"]);
