@@ -22,16 +22,9 @@
 // request, so nothing here knows a tool by its name.
 
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { Caller } from "./caller";
 import { createClient, createConfig } from "./gen/client";
 import type { Tool } from "./gen/tools.gen";
-
-/** Whose call it is: what the MCP request carried, which goes to the Texera API as it came. */
-export interface Caller {
-  /** The request's Authorization header. */
-  authorization: string;
-  /** The request's Texera-Conversation header, when it had one: the conversation the call is made for. */
-  conversation?: string;
-}
 
 export type TexeraApi = ReturnType<typeof createClient>;
 
@@ -64,10 +57,7 @@ export async function callTool(
     path: given(tool.pathParams),
     query: given(tool.queryParams),
     ...(tool.bodyParams.length > 0 ? { body: given(tool.bodyParams) } : {}),
-    headers: {
-      Authorization: caller.authorization,
-      ...(caller.conversation ? { "Texera-Conversation": caller.conversation } : {}),
-    },
+    headers: caller,
   });
 
   if (!response) return failure(`The Texera API could not be reached: ${reasonOf(error)}`);

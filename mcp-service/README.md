@@ -25,8 +25,10 @@ Protocol's streamable HTTP transport. Its tools are the operations that the cont
 (`list_access`, `share_resource`, `unshare_resource`, `find_user`), read what a chat made and read
 (`get_conversation_resources`), add and read external resources (`add_external_resource`,
 `list_external_resource_files`, `read_external_resource_file`), list, read and create Python environments
-(`list_environments`, `get_environment_version`, `create_environment`), and execute a workflow and read how it
-went (`execute_workflow`, `get_execution`, `read_execution_result`). It is laid out as
+(`list_environments`, `get_environment_version`, `create_environment`), read and change a workflow
+(`get_workflow`, `edit_workflow`, `list_operator_types`, `get_operator_schemas`), execute it and read how it went
+(`execute_workflow`, `get_execution`, `read_execution_result`), and read what executions recorded of an operation
+(`list_operator_executions`, `get_operator_execution_history`). It is laid out as
 [`bio-mcp-service/`](../bio-mcp-service) is.
 
 ## How A Call Is Made
@@ -38,12 +40,13 @@ went (`execute_workflow`, `get_execution`, `read_execution_result`). It is laid 
    client in `src/gen/`. A call that lacks an argument the tool needs, or has one the tool does not have, is
    answered as a tool error and asks nothing of the API.
 3. **The caller**: the server has no token of its own. The `Authorization` header of the MCP request goes to the
-   Texera API unchanged, and so does `Texera-Conversation`, the rid of the conversation the call is made for. A
+   Texera API unchanged, and so do the headers below, which say which agent calls and what for (`src/caller.ts`). A
    request without `Authorization` is refused with 401.
 4. **The answer**: what the API answers is the tool's result, as JSON text. An answer that is not 2xx is a tool
    error with the API's message, its status and its code, such as `No resource has the rid 7. (404, not_found)`.
-5. **No state**: every MCP request is answered on its own, with JSON. There is no session and no stream, so the
-   endpoint answers POST only, and any number of copies can stand behind one address.
+5. **No state**: every MCP request is answered on its own, with JSON. There is no stream, so the endpoint answers
+   POST only, and any number of copies can stand behind one address. The session id a client is given as it connects
+   holds the client's name and nothing else, so no copy has to remember it.
 
 ## Start Locally
 
@@ -84,9 +87,16 @@ The answer names the tools the service has. It needs no token.
 
 ## Agent Integration
 
-An MCP client connects to `http://<host>:9099/mcp` and sends two headers with every request: `Authorization`, the
-token of the user it works for, and in a chat `Texera-Conversation`, the rid of that chat's conversation. The Texera
-API checks the user's access by the token, and takes the conversation as the one the call is made for.
+An MCP client connects to `http://<host>:9099/mcp` and sends these headers with every request. All but the first can
+be left out.
+
+| Header | Holds |
+| --- | --- |
+| `Authorization` | The token of the user the agent works for, by which the Texera API checks what it may do. |
+| `Texera-Agent` | The agent's name, as people see it among those at work on a workflow and beside what it did. Left out, it is the name the MCP client gives as it connects. |
+| `Texera-Agent-Mode` | `manual`, the usual one, where a person approves each execution the agent asks for before it starts, or `auto`, where none is asked about. |
+| `Texera-Conversation` | In a chat, the rid of its conversation: the one the call is made for. |
+| `Texera-Message` | In a chat, the place of the message the agent answers. |
 
 ## An Agent Outside Texera
 
@@ -132,9 +142,15 @@ claude mcp add-json --scope user texera '{"type": "http", "url": "http://<host>/
 `claude mcp get texera` says whether it connects, a session started after that has the tools, and
 `claude mcp remove texera -s user` takes the server out again.
 
-To execute a workflow such an agent calls `execute_workflow` with the workflow and a computing unit. The call
-answers once the execution has ended, or after the wait it was given with the execution still under way, which
-`get_execution` then reads again. `read_execution_result` reads the rows an operator kept.
+Whoever has a workflow open sees such an agent at work on it by its name, as `Claude Code, for bob`, and sees each
+change as the agent makes it. `get_workflow` reads the workflow as it is being edited, and `edit_workflow` changes it
+with one batch: operations to add or change, each with its settings and with what it reads, and what to delete.
+
+`execute_workflow` takes the workflow and a computing unit. In manual mode the execution waits on the canvas until the
+person the agent works for approves it, or someone else who may change the workflow. To let the agent execute without
+asking, its entry in the client's configuration has the header `"Texera-Agent-Mode": "auto"` too. The call answers
+once the execution has ended, or after the wait it was given with the execution as it stands by then, which
+`get_execution` reads again. `read_execution_result` reads the rows of a result it kept.
 
 ## Tests
 

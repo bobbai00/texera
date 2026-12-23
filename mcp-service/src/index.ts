@@ -19,13 +19,14 @@
 
 // The Texera MCP Server: the operations of the Texera API that the contract marks as tools (x-mcp),
 // served over MCP's streamable HTTP. It has no token of its own and keeps nothing between requests:
-// each MCP request is answered on its own, and a tool call is made at the Texera API with the
-// Authorization and Texera-Conversation headers that the MCP request carried.
+// each MCP request is answered on its own, and a tool call is made at the Texera API as whoever the
+// MCP request says calls (caller.ts).
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError } from "@modelcontextprotocol/sdk/types.js";
-import { callTool, texeraApi, type Caller, type TexeraApi } from "./call";
+import { callTool, texeraApi, type TexeraApi } from "./call";
+import { callerOf, sessionHeader, sessionOf, type Caller } from "./caller";
 import { TOOLS, type Tool } from "./gen/tools.gen";
 
 export interface Settings {
@@ -100,26 +101,28 @@ export function createFetchHandler(settings: Settings): (request: Request) => Pr
     }
 
     // The caller's token is all that says who calls, and the Texera API is what checks it.
-    const authorization = request.headers.get("authorization")?.trim();
-    if (!authorization) {
+    if (!request.headers.get("authorization")?.trim()) {
       return refused(401, "Unauthorized: the request has no Authorization header", { "WWW-Authenticate": "Bearer" });
     }
 
-    // Nothing is kept between requests: there is no stream to open with GET, and no session to end with DELETE.
+    // Nothing is kept between requests: there is no stream to open with GET, and nothing to end with DELETE.
     if (request.method !== "POST") {
       return refused(405, "Method not allowed: the Texera MCP Server answers POST only", { Allow: "POST" });
     }
 
-    const conversation = request.headers.get("texera-conversation")?.trim() || undefined;
-    const server = createMcpServer(api, { authorization, conversation });
+    const server = createMcpServer(api, callerOf(request.headers));
     const transport = new WebStandardStreamableHTTPServerTransport({
-      // No session: every request is answered on its own, with JSON rather than a stream.
+      // No session of the transport's: every request is answered on its own, with JSON rather than a stream.
       sessionIdGenerator: undefined,
       enableJsonResponse: true,
     });
     try {
       await server.connect(transport);
-      return await transport.handleRequest(request);
+      const response = await transport.handleRequest(request);
+      // A client says who it is as it connects, and then alone.
+      const client = server.getClientVersion();
+      if (client) response.headers.set(sessionHeader, sessionOf(client));
+      return response;
     } finally {
       await server.close();
     }

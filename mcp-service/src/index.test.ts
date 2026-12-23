@@ -20,6 +20,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { Implementation } from "@modelcontextprotocol/sdk/types.js";
 import { TOOLS } from "./gen/tools.gen";
 import { createFetchHandler } from "./index";
 
@@ -27,6 +28,8 @@ import { createFetchHandler } from "./index";
 interface Asked {
   method: string;
   path: string;
+  /** What the address says after its path, as it was sent. */
+  search: string;
   query: Record<string, string>;
   headers: Headers;
   /** The JSON body, or undefined when the request had none. */
@@ -45,6 +48,7 @@ const api = Bun.serve({
     asked.push({
       method: request.method,
       path: url.pathname,
+      search: url.search,
       query: Object.fromEntries(url.searchParams),
       headers: request.headers,
       body: text === "" ? undefined : JSON.parse(text),
@@ -63,8 +67,11 @@ const mcpUrl = `http://localhost:${service.port}/mcp`;
 const clients: Client[] = [];
 
 /** An MCP client of the server whose every request carries these headers, as an agent's does. */
-async function connect(headers: Record<string, string> = { Authorization: "Bearer token-of-bob" }): Promise<Client> {
-  const client = new Client({ name: "mcp-service-test", version: "0.1.0" }, { capabilities: {} });
+async function connect(
+  headers: Record<string, string> = { Authorization: "Bearer token-of-bob" },
+  clientInfo: Implementation = { name: "mcp-service-test", version: "0.1.0" }
+): Promise<Client> {
+  const client = new Client(clientInfo, { capabilities: {} });
   await client.connect(new StreamableHTTPClientTransport(new URL(mcpUrl), { requestInit: { headers } }));
   clients.push(client);
   return client;
@@ -220,12 +227,26 @@ describe("a tool call", () => {
     }
   });
 
-  test("goes to the API with the caller's Authorization and Texera-Conversation headers, unchanged", async () => {
-    const client = await connect({ Authorization: "Bearer token-of-bob", "Texera-Conversation": "12" });
+  test("puts each of a list into the query by itself", async () => {
+    const client = await connect();
+    await call(client, "get_operator_schemas", { operatorTypes: ["Limit", "Sort"] });
+
+    expect(asked[0]!.search).toBe("?operatorTypes=Limit&operatorTypes=Sort");
+  });
+
+  test("goes to the API with what the caller's headers say of who calls and what for, unchanged", async () => {
+    const said = {
+      authorization: "Bearer token-of-bob",
+      "texera-agent": "Texera Agent",
+      "texera-agent-mode": "auto",
+      "texera-conversation": "12",
+      "texera-message": "4",
+    };
+    const client = await connect({ ...said, "x-other": "kept here" });
     await call(client, "get_resource", { rid: 7 });
 
-    expect(asked[0]!.headers.get("authorization")).toBe("Bearer token-of-bob");
-    expect(asked[0]!.headers.get("texera-conversation")).toBe("12");
+    expect(asked[0]!.headers.toJSON()).toMatchObject(said);
+    expect(asked[0]!.headers.get("x-other")).toBeNull();
   });
 
   test("carries no Texera-Conversation header when the caller sent none", async () => {
@@ -254,6 +275,20 @@ describe("a tool call", () => {
       ["/api/v1/resources/2", "Bearer token-of-alice", null],
       ["/api/v1/resources/3", "Bearer token-of-bob", "12"],
     ]);
+  });
+
+  test("goes to the API with the name of the agent's client, where no header names the agent", async () => {
+    const named = async (clientInfo: Implementation) => {
+      asked = [];
+      await call(await connect(undefined, clientInfo), "get_resource", { rid: 7 });
+      return asked[0]!.headers.get("texera-agent");
+    };
+
+    expect(await named({ name: "claude-code", title: "Claude Code", version: "2.1.0" })).toBe("Claude Code");
+    expect(await named({ name: "cursor", version: "1.0.0" })).toBe("cursor");
+    // A header holds printable ASCII alone.
+    expect(await named({ name: "Caf\u00e9 \u2728 agent\n", version: "1.0.0" })).toBe("Cafe  agent");
+    expect(await named({ name: "\u5de5\u4f5c\u6d41", version: "1.0.0" })).toBe("MCP client");
   });
 
   test("answers with what the API answered", async () => {
@@ -374,7 +409,7 @@ describe("the endpoint", () => {
     expect(asked).toHaveLength(0);
   });
 
-  test("answers a request on its own, with no session and no stream", async () => {
+  test("answers a request on its own, with no stream and whether or not the client connected before", async () => {
     const response = await rpc("tools/list", { Authorization: "Bearer token-of-bob" });
     const body = (await response.json()) as { result: { tools: { name: string }[] } };
 
