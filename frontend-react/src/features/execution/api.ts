@@ -54,11 +54,12 @@ export function warehouseListQuery() {
 }
 
 /**
- * How an execution ended, or where it stands, as its history keeps it. One that is "Created" was created by the
- * Dashboard service and not started by any unit yet, and may never be.
+ * How an execution ended, or where it stands, as its history keeps it. One that is "Waiting" was asked for by an agent
+ * and waits for a person to approve it. One that is "Created" was created by the Dashboard service and not started by
+ * any unit yet, and may never be.
  */
 export type PastExecutionStatus =
-  "Created" | "Initializing" | "Running" | "Paused" | "Completed" | "Failed" | "Killed" | "Unknown";
+  "Waiting" | "Created" | "Initializing" | "Running" | "Paused" | "Completed" | "Failed" | "Killed" | "Unknown";
 
 /** An execution of a workflow, as its history keeps it. */
 export interface PastExecution {
@@ -67,8 +68,17 @@ export interface PastExecution {
   versionId: number;
   unitId: number | null;
   name: string;
-  /** Who started it. */
+  /** Who started it, and their id. An agent starts one as the person it works for. */
   by: string;
+  userId: number;
+  /** The agent that asked for it, when one did. */
+  agent?: string;
+  /** The chat in which it was asked for, when the agent answered a message of one. */
+  chatId?: number;
+  /** The result it executes up to, by its id on the workflow: without one it executes the whole workflow. */
+  target?: string;
+  /** Who approved it, when the agent had to ask. */
+  approvedBy?: string;
   status: PastExecutionStatus;
   /** Why it is in its status, when the service says, such as "unit lost" or "replaced by execution 12". */
   reason?: string;
@@ -84,6 +94,7 @@ export interface PastExecution {
  * that has no code of its own, such as pausing. Any other code is unknown too.
  */
 const statuses: Record<number, PastExecutionStatus> = {
+  7: "Waiting",
   6: "Created",
   0: "Initializing",
   1: "Running",
@@ -99,7 +110,12 @@ interface PastExecutionAnswer {
   eId: number;
   vId: number;
   cuId: number | null;
+  uId: number;
   userName: string;
+  agent: string | null;
+  cId: number | null;
+  target: string | null;
+  approvedBy: string | null;
   status: number;
   /** Null when there is none, and for someone who may not read what the execution recorded. */
   reason: string | null;
@@ -114,6 +130,9 @@ export const executionsKey = (workflowId: number) => ["executions", workflowId] 
 
 /** Where an ended execution stands: its history holds one of these once the Dashboard service has closed it. */
 const endings: ReadonlySet<PastExecutionStatus> = new Set(["Completed", "Failed", "Killed"]);
+
+/** Whether an execution has started, or is about to, and has not ended. One that waits to be approved has not. */
+export const isUnderWay = ({ status }: PastExecution) => !endings.has(status) && status !== "Waiting";
 
 /** How often a workflow's executions are asked for again while one of them has not ended. */
 export const openExecutionPollMs = 2_000;
@@ -140,6 +159,11 @@ export function executionHistoryQuery(workflowId: number) {
         unitId: answer.cuId,
         name: answer.name,
         by: answer.userName,
+        userId: answer.uId,
+        agent: answer.agent ?? undefined,
+        chatId: answer.cId ?? undefined,
+        target: answer.target ?? undefined,
+        approvedBy: answer.approvedBy ?? undefined,
         status: statuses[answer.status] ?? "Unknown",
         reason: answer.reason || undefined,
         startedAt: answer.startingTime,
@@ -147,6 +171,14 @@ export function executionHistoryQuery(workflowId: number) {
         bookmarked: answer.bookmarked,
       })),
   });
+}
+
+/**
+ * Approves an execution that waits for it, which starts it, or declines it, which ends it. That is up to the person it
+ * was asked for and to whoever may change the workflow.
+ */
+export function decideExecution(executionId: number, approved: boolean): Promise<void> {
+  return api(`/executions/${executionId}/approval`, { method: "POST", json: { approved }, responseType: "void" });
 }
 
 export function renameExecution(workflowId: number, executionId: number, name: string): Promise<void> {

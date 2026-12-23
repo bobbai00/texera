@@ -89,6 +89,11 @@ export interface ChatBodyProps {
    */
   about?: OperatorReference;
   onAbout?: (about: OperatorReference | undefined) => void;
+  /**
+   * What the answer under way waits on a person for outside the chat, as an execution that is to be approved, from the
+   * feature that knows of it: it stands at the end of the answer.
+   */
+  waiting?: ReactNode;
   /** Selects an operator that a message is about on the canvas, where the page has one. */
   onShowOperator?: (operator: OperatorReference) => void;
   /**
@@ -123,6 +128,7 @@ export function ChatBody({
   attach,
   about,
   onAbout,
+  waiting,
   onShowOperator,
   onReplay,
 }: ChatBodyProps) {
@@ -201,6 +207,7 @@ export function ChatBody({
           onAnswer={working || !chat.connected || reading || replay ? undefined : say}
           asking={asking}
           onDecide={asking && chat.connected && !reading ? option => chat.decide(asking.id, option) : undefined}
+          waiting={waiting}
           onShowOperator={onShowOperator}
           replayed={replay?.step}
           // An answer under way is followed as it comes, not replayed.

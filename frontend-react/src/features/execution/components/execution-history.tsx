@@ -74,6 +74,7 @@ const filters = {
 type Filter = keyof typeof filters;
 
 const statusClassNames: Record<PastExecutionStatus, string> = {
+  Waiting: "bg-primary",
   Created: "bg-muted-foreground",
   Initializing: "bg-warning",
   Running: "bg-warning",
@@ -179,7 +180,9 @@ function ExecutionItem({
   onBookmark: (bookmarked: boolean) => void;
   onDelete: () => void;
 }) {
-  const { name, status, reason, by, startedAt, updatedAt, bookmarked, versionId } = execution;
+  const { name, status, reason, by, agent, approvedBy, startedAt, updatedAt, bookmarked, versionId } = execution;
+  const waiting = status === "Waiting";
+  const standing = waiting ? "Waiting for approval" : status;
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [showStatistics, setShowStatistics] = useState(false);
@@ -221,8 +224,10 @@ function ExecutionItem({
           )}
           <p className="text-xs text-muted-foreground">
             {/* Why it ended as it did, when the service says, is where a past execution is looked at for it. */}
-            {reason ? `${status}: ${reason}` : status} · by {by} · {formatTime(startedAt)}
+            {reason ? `${standing}: ${reason}` : standing} · by {agent ? `${agent}, for ${by}` : by} ·{" "}
+            {formatTime(startedAt)}
             {ended && ` · took ${formatDuration(updatedAt - startedAt)}`}
+            {approvedBy && ` · approved by ${approvedBy}`}
           </p>
         </div>
         {canChange && (
@@ -261,13 +266,16 @@ function ExecutionItem({
               onClick={() => setRenaming(true)}>
               Rename
             </Button>
-            <Button
-              variant="link"
-              size="xs"
-              className="h-auto p-0 text-destructive"
-              onClick={() => setDeleting(true)}>
-              Delete
-            </Button>
+            {/* One that waits for approval is declined, not deleted. */}
+            {!waiting && (
+              <Button
+                variant="link"
+                size="xs"
+                className="h-auto p-0 text-destructive"
+                onClick={() => setDeleting(true)}>
+                Delete
+              </Button>
+            )}
           </>
         )}
       </div>

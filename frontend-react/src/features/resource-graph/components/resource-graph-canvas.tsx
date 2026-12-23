@@ -46,6 +46,7 @@ import {
 import { CommentNode } from "@/components/canvas/comment-node";
 import { typing } from "@/components/canvas/keys";
 import { operatorDragType } from "@/components/canvas/operator-drag";
+import { ClosableAlert } from "@/components/feedback/closable-alert";
 import { useFloatingInsets } from "@/components/floating/area-context";
 import { FloatingFront } from "@/components/floating/floating-front";
 import type { Insets } from "@/components/floating/geometry";
@@ -68,7 +69,6 @@ import { useHandlesMeasured } from "../use-handles-measured";
 import { CanvasPointers } from "./canvas-pointers";
 import { GraphCanvasContext, type NodeActions } from "./graph-canvas";
 import { CapsuleNode, MarkNode, TileNode } from "./graph-nodes";
-import { RefusalNotice } from "./refusal-notice";
 
 export interface ResourceGraphCanvasProps extends NodeActions {
   /** The workflow, as it is now: the canvas follows it as anyone changes it. */
@@ -110,6 +110,8 @@ export interface ResourceGraphCanvasProps extends NodeActions {
   shown?: readonly string[];
   /** Where a note that is being written goes: it is drawn there before it is on the workflow. */
   draftNote?: Point;
+  /** What another feature says over the canvas, as that an execution waits for a person's approval. */
+  notice?: ReactNode;
   /** A change that was refused, said over the canvas, why it was, until it is closed. */
   refused?: Refusal;
   onDismissRefusal?: () => void;
@@ -180,6 +182,7 @@ function Canvas({
   selection = none,
   shown,
   draftNote,
+  notice,
   refused,
   onDismissRefusal,
   onSelect,
@@ -475,13 +478,21 @@ function Canvas({
             {empty}
           </p>
         )}
-        {refused && (
-          <RefusalNotice
-            refused={refused}
-            insets={insets}
-            onDismiss={onDismissRefusal}
-          />
-        )}
+        {/* What is said over the canvas stands at its top, between the panels, and lets the pointer through beside it. */}
+        <div
+          aria-live="polite"
+          className="pointer-events-none absolute inset-x-0 top-3 flex flex-col items-center gap-2 *:pointer-events-auto"
+          style={{ paddingLeft: insets.left, paddingRight: insets.right }}>
+          {notice}
+          {refused && (
+            <ClosableAlert
+              // Another refusal is said anew, as an alert.
+              key={refused.at}
+              message={refused.message}
+              onClose={onDismissRefusal}
+            />
+          )}
+        </div>
         <FloatingFront ref={setFront} />
       </div>
     </GraphCanvasContext>

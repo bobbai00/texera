@@ -19,7 +19,7 @@
 
 import { keepPreviousData, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { attachToChat } from "@/app/attach-to-chat";
 import { requireUser } from "@/app/require-user";
 import { useMainNavigation } from "@/app/use-main-navigation";
@@ -33,12 +33,14 @@ import { agentName, type OperatorReference } from "@/features/agent/protocol";
 import type { ReplayPoint } from "@/features/agent/replay";
 import { EnvironmentPicker } from "@/features/environment/components/environment-picker";
 import { useMissingEnvironments } from "@/features/environment/use-missing-environments";
+import { ExecutionApproval, ExecutionApprovalNotice } from "@/features/execution/components/execution-approval";
 import { ExecutionControls } from "@/features/execution/components/execution-controls";
 import { ExecutionHistory } from "@/features/execution/components/execution-history";
 import { ExecutionPanel } from "@/features/execution/components/execution-panel";
 import { OperatorExecutions } from "@/features/execution/components/operator-executions";
 import { ResultVersions } from "@/features/execution/components/result-versions";
 import { useResultsShown } from "@/features/execution/earlier-results";
+import { useAgentExecutions } from "@/features/execution/use-agent-executions";
 import { useExecution } from "@/features/execution/use-execution";
 import { useExecutionUpTo } from "@/features/execution/use-execution-up-to";
 import { ResourceGraphCanvas } from "@/features/resource-graph/components/resource-graph-canvas";
@@ -230,6 +232,19 @@ function Editor({
     ),
     [workflowId, executionShown, operatorNames]
   );
+  // An execution that an agent asked for waits until a person approves it: over the canvas, for everyone who has the
+  // workflow open, and in the chat it was asked for in.
+  const agents = useAgentExecutions(workflowId, editing.execution, signedIn.userId, !workflow.readonly);
+  const approvalNames = {
+    operatorNames,
+    unitNames: Object.fromEntries(execution.units.map(unit => [unit.id, unit.name])),
+  };
+  // Once it executes, on a unit of this user's if they are whom it was asked for, the page follows it there.
+  const { chooseUnit } = execution;
+  const { id: agentExecution, unitId: agentUnit = null } = agents.underWay ?? {};
+  useEffect(() => {
+    if (agentUnit !== null) chooseUnit(agentUnit);
+  }, [agentExecution, agentUnit, chooseUnit]);
   // The operator the user asked the agent about from the canvas, which goes with their next message, and the operator a
   // message of the chat is about, which they clicked there to see on the canvas.
   const [about, setAbout] = useState<OperatorReference>();
@@ -281,6 +296,12 @@ function Editor({
             executable={Object.keys(problems).length === 0}
           />
         }
+        notice={
+          <ExecutionApprovalNotice
+            agents={agents}
+            {...approvalNames}
+          />
+        }
         // While the agent works it is in the workflow's room, and the canvas follows it to each operator it adds.
         guide={agentName}
         agent={
@@ -289,13 +310,23 @@ function Editor({
             userId={signedIn.userId}
             chatId={chat}
             warehouseId={execution.warehouse?.id}
-            // The agent executes on a unit of whoever it answers: the page follows it onto a unit of this user's own.
-            onUnit={unitId => {
-              if (execution.units.some(unit => unit.id === unitId)) execution.chooseUnit(unitId);
-            }}
             attach={file => attachToChat(file, working?.id)}
             about={about}
             onAbout={setAbout}
+            waiting={(chatId, roomy) => {
+              const asked = agents.waiting.find(waiting => waiting.chatId === chatId);
+              return (
+                asked && (
+                  <ExecutionApproval
+                    execution={asked}
+                    agents={agents}
+                    roomy={roomy}
+                    className="bg-muted/40"
+                    {...approvalNames}
+                  />
+                )
+              );
+            }}
             onShowOperator={operatorId => setShownOperator({ operatorId })}
             onReplay={setReplayed}
           />

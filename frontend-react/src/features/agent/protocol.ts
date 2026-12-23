@@ -150,8 +150,6 @@ export interface ChatInfo {
   state: "UNAVAILABLE" | "AVAILABLE" | "GENERATING" | "STOPPING";
   /** Whose message the agent is answering, while it is. */
   turnOf?: ChatAuthor;
-  /** The computing unit the agent executes on, once one is chosen. */
-  computingUnitId?: number;
   /** What the agent waits on a person for before it goes on, while it does. */
   asking?: Approval;
   /**

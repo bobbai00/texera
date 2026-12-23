@@ -87,11 +87,12 @@ export function updateMember({ id, name, email, role, comment }: Member): Promis
 }
 
 /**
- * Where the latest execution of a workflow stands, as the administration list names it: CREATED for one the
- * Dashboard service created and no computing unit has started yet.
+ * Where the latest execution of a workflow stands, as the administration list names it: WAITING for one an agent asked
+ * for that no person has approved yet, and CREATED for one the Dashboard service created and no computing unit has
+ * started yet.
  */
 export type AdminExecutionStatus =
-  "CREATED" | "READY" | "RUNNING" | "PAUSED" | "COMPLETED" | "FAILED" | "KILLED" | "UNKNOWN";
+  "WAITING" | "CREATED" | "READY" | "RUNNING" | "PAUSED" | "COMPLETED" | "FAILED" | "KILLED" | "UNKNOWN";
 
 /** The latest execution of one workflow. */
 export interface AdminExecution {
@@ -124,7 +125,7 @@ interface AdminExecutionAnswer {
   reason: string | null;
 }
 
-const statuses = new Set<string>(["CREATED", "READY", "RUNNING", "PAUSED", "COMPLETED", "FAILED", "KILLED"]);
+const statuses = new Set<string>(["WAITING", "CREATED", "READY", "RUNNING", "PAUSED", "COMPLETED", "FAILED", "KILLED"]);
 const executionPageSize = 20;
 /** The states of an execution on a unit that has ended, which a stop leaves as they are. */
 const endedStates = new Set<ExecutionState>(["Completed", "Failed", "Killed"]);

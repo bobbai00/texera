@@ -62,8 +62,6 @@ export interface MockChat {
   state: ChatInfo["state"];
   /** Whose message the agent is answering, while it is. */
   turnOf?: ChatAuthor;
-  /** The computing unit the agent executes on, once one is chosen. */
-  computingUnitId?: number;
   /** The mode of the answer under way, or of the last: its message's, until someone who may write changes it. */
   mode?: AgentMode;
   /** What the agent waits on a person for, and what takes their pick of it. */
@@ -86,8 +84,6 @@ export interface MockAgent {
   answer: (said: { content: string; references: Reference[]; by: TestUser }) => AnswerStep[];
   /** How long each step of an answer takes. 0 tells them all at once. */
   stepMs: number;
-  /** The computing unit the agent chooses with its first answer in a chat, if it is to choose one. */
-  choosesUnit?: number;
   /** The name of the workflow the agent starts, in a chat that has none, before the first step of its answer. */
   startsWorkflow?: string;
   /** What the agent asks the person before the first step of an answer in manual mode, if it is to ask. */
@@ -205,7 +201,6 @@ export function chatInfo(db: MockDb, chat: MockChat, accessLevel: ChatInfo["acce
     createdAt: conversation.creationTime,
     state: chat.state,
     ...(chat.turnOf && { turnOf: chat.turnOf }),
-    ...(chat.computingUnitId !== undefined && { computingUnitId: chat.computingUnitId }),
     ...(chat.asking && { asking: chat.asking.approval }),
     accessLevel,
   };
@@ -334,7 +329,6 @@ export function agentHandlers(db: MockDb) {
     }
     chat.turnOf = undefined;
     chat.state = "AVAILABLE";
-    if (db.agent.choosesUnit !== undefined) chat.computingUnitId = db.agent.choosesUnit;
     if (db.agent.stopsWith !== undefined) {
       // An answer that stopped without an end: everyone is told why, and then the whole chat anew, as it is kept,
       // which shows the answer as cut off (tellEnd in chat.ts).

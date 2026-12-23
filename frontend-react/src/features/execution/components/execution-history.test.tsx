@@ -41,6 +41,30 @@ const sampled = (operatorId: string, inputTupleCount: number, outputTupleCount: 
 });
 
 describe("ExecutionHistory", () => {
+  it("says which agent asked for an execution, for whom and who approved it, and declines, not deletes, one that waits", async () => {
+    const { wid } = addWorkflow(db, { name: "Heavy penguins" });
+    addExecutionRecord(db, { wid, name: "First", agent: "Texera Agent", approvedBy: "Alice" });
+    addExecutionRecord(db, { wid, name: "Second", agent: "Claude Code", status: 7 });
+    renderWithProviders(
+      <ExecutionHistory
+        workflowId={wid}
+        canChange
+        operatorNames={{}}
+        state="Uninitialized"
+        onOpenVersion={() => {}}
+      />,
+      { signedIn: signedInUserFor(admin) }
+    );
+
+    const ended = await screen.findByRole("listitem", { name: "First" });
+    expect(ended).toHaveTextContent(/Completed · by Texera Agent, for texera · .* · took 12 s · approved by Alice/);
+    expect(within(ended).getByRole("button", { name: "Delete" })).toBeVisible();
+    const waiting = screen.getByRole("listitem", { name: "Second" });
+    expect(waiting).toHaveTextContent("Waiting for approval · by Claude Code, for texera");
+    expect(waiting).not.toHaveTextContent("approved by");
+    expect(within(waiting).queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
+  });
+
   it("says what each operator of an execution did: the rows it took and put out, and its time", async () => {
     const { wid } = addWorkflow(db, { name: "Heavy penguins" });
     addExecutionRecord(db, {

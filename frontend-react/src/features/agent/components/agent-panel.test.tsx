@@ -82,7 +82,6 @@ const finds = (resources: ResourceReference[], words: string, recommended: Resou
  */
 async function open(
   user: TestUser = admin,
-  onUnit?: (unit: number) => void,
   attach?: (file: File) => Promise<ResourceReference>,
   chatOf?: (workflowId: number) => number | undefined
 ) {
@@ -100,7 +99,6 @@ async function open(
           workflowId={wid}
           userId={user.uid}
           chatId={chatId}
-          onUnit={onUnit}
           attach={attach}
         />
       }>
@@ -351,7 +349,7 @@ describe("AgentPanel", () => {
           brought = resolve;
         })
     );
-    const { user } = await open(admin, undefined, attach);
+    const { user } = await open(admin, attach);
     const file = new File(["a,b\n1,2\n"], "cohort.csv", { type: "text/csv" });
 
     await user.upload(screen.getByLabelText("File to attach"), file);
@@ -596,6 +594,29 @@ describe("AgentPanel", () => {
     expect(mode()).toHaveAccessibleName("Mode: Auto");
   });
 
+  it("shows what the answer under way waits on a person for outside the chat, in place of what the agent is at", async () => {
+    const { wid } = addWorkflow(db, { name: "Screening", content: workflowContent([]) });
+    const chat = addChat(db, { workflowId: wid, by: admin, title: "Plot it", steps: [said(admin, "Plot it", "m1")] });
+    chat.state = "GENERATING";
+    renderWithProviders(
+      <FloatingArea
+        panels={
+          <AgentPanel
+            workflowId={wid}
+            userId={admin.uid}
+            waiting={chatId => <p>Chat {chatId} waits</p>}
+          />
+        }>
+        <div />
+      </FloatingArea>,
+      { signedIn: signedInUserFor(admin) }
+    );
+
+    const answer = await screen.findByRole("region", { name: "Texera Agent answered" });
+    expect(await within(answer).findByText(`Chat ${chat.id} waits`)).toBeVisible();
+    expect(within(answer).queryByText(/Working|Thinking/)).not.toBeInTheDocument();
+  });
+
   it("opens the chat about the workflow that is shared with the user, with what others said in it, and names who said what", async () => {
     const { wid } = addWorkflow(db, {
       name: "Shared",
@@ -772,7 +793,7 @@ describe("AgentPanel", () => {
   it("says that the service cannot open the chat while it cannot, and opens it once it can", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
     db.agent.catalogDown = true;
-    await open(admin, undefined, undefined, wid => {
+    await open(admin, undefined, wid => {
       return addChat(db, { workflowId: wid, by: admin, title: "Earlier", steps: [said(admin, "From before")] }).id;
     });
 
@@ -809,7 +830,7 @@ describe("AgentPanel", () => {
 
   it("opens the chat the page was opened with, as one that moved here from the start page, before the newest", async () => {
     let moved = 0;
-    await open(admin, undefined, undefined, wid => {
+    await open(admin, undefined, wid => {
       moved = addChat(db, {
         workflowId: wid,
         by: admin,
@@ -831,7 +852,7 @@ describe("AgentPanel", () => {
   });
 
   it("opens the chat written in last where the page was opened with none, and another when it is chosen", async () => {
-    const { user } = await open(admin, undefined, undefined, wid => {
+    const { user } = await open(admin, undefined, wid => {
       addChat(db, {
         workflowId: wid,
         by: admin,
@@ -852,7 +873,7 @@ describe("AgentPanel", () => {
 
   it("opens the workflow's own chat in place of another workflow's that the page was opened with", async () => {
     const { wid: elsewhere } = addWorkflow(db, { name: "Elsewhere", content: workflowContent([]) });
-    await open(admin, undefined, undefined, wid => {
+    await open(admin, undefined, wid => {
       addChat(db, { workflowId: wid, by: admin, title: "This one's", steps: [said(admin, "Hello here", "s2")] });
       return addChat(db, { workflowId: elsewhere, by: admin, title: "Elsewhere's" }).id;
     });
@@ -920,15 +941,11 @@ describe("AgentPanel", () => {
     expect(screen.queryByText("Three")).not.toBeInTheDocument();
   });
 
-  it("tells the page the computing unit the agent chose, and starts a new chat when asked", async () => {
-    db.agent.choosesUnit = 4;
-    const onUnit = vi.fn();
-    const { user } = await open(admin, onUnit);
-
+  it("starts a new chat when asked", async () => {
+    const { user } = await open();
     await user.type(box(), "Run it{Enter}");
-    await waitFor(() => expect(onUnit).toHaveBeenCalledWith(4));
 
-    await user.click(screen.getByRole("button", { name: "New chat" }));
+    await user.click(await screen.findByRole("button", { name: "New chat" }));
     expect(screen.getByText("Ask the agent about this workflow")).toBeVisible();
     await user.type(box(), "Another question{Enter}");
     await waitFor(() => expect(db.conversations).toHaveLength(2));

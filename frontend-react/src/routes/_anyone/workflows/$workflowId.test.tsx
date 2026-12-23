@@ -23,7 +23,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { UserEvent } from "@testing-library/user-event";
 import { http, HttpResponse, ws } from "msw";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import type { Reference } from "@/features/agent/protocol";
+import type { AgentMode, Reference } from "@/features/agent/protocol";
 import { signOut } from "@/lib/sign-in";
 import { readPiece } from "@/lib/workflow/clipboard";
 import { codeProperty } from "@/lib/workflow/code";
@@ -2070,6 +2070,68 @@ describe("the workflow's executions", () => {
     ).toBeInTheDocument();
     await screen.findByLabelText("Workflow canvas");
     await waitFor(() => expect(operationsOnCanvas()).toEqual(["CSV File Scan", "Filter", "Limit"]));
+  });
+});
+
+describe("an execution that an agent asks for", () => {
+  /** Asks for an execution of a workflow, as an agent of the admin's: in manual mode a person has to approve it. */
+  const askForExecution = (wid: number, asked: object = {}, mode: AgentMode = "manual") =>
+    askSharedEditing({
+      method: "POST",
+      path: `/rooms/${wid}/executions`,
+      authorization: `Bearer ${signedInUserFor(admin).token}`,
+      agent: { name: "Claude Code", mode },
+      body: JSON.stringify({ computingUnit: db.computingUnits[0].cuid, waitSeconds: 0, ...asked }),
+    });
+  const waiting = () => screen.findByRole("group", { name: "An execution waits for approval" });
+
+  it("is shown over the canvas at once, and is executed as it was asked for once it is approved", async () => {
+    const { wid } = addPenguinWorkflow();
+    const { user } = await openEditor(wid);
+
+    expect((await askForExecution(wid, { result: "filter:output-0" })).body).toMatchObject({ state: "waiting" });
+
+    expect(await waiting()).toHaveTextContent("Claude Code asks to execute this workflow");
+    expect(await waiting()).toHaveTextContent("For texera, up to the result of Filter, on Small unit.");
+    await user.click(within(await waiting()).getByRole("button", { name: "Approve" }));
+
+    // Up to the filter, as was asked: the limit is not executed.
+    expect(await keptTile("Filter", "2 rows")).toBeVisible();
+    expect(tileOf("Limit")).toHaveTextContent("Result of Limit, not executed yet:");
+    expect(screen.queryByRole("group", { name: "An execution waits for approval" })).not.toBeInTheDocument();
+  });
+
+  it("is followed onto the unit it runs on, where the page executes from then on", async () => {
+    const { wid } = addPenguinWorkflow();
+    const other = addComputingUnit(db, { name: "Large unit" });
+    await openEditor(wid);
+    expect(await screen.findByRole("combobox", { name: "Computing unit" })).toHaveTextContent("Small unit");
+    // It runs long enough for the page to find it under way.
+    db.executionMs = 300;
+
+    await askForExecution(wid, { computingUnit: other.cuid }, "auto");
+
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Computing unit" })).toHaveTextContent("Large unit")
+    );
+    expect(await keptTile("Limit", "2 rows")).toBeVisible();
+  });
+
+  it("is not executed once it is declined, which the workflow's history says", async () => {
+    const { wid } = addPenguinWorkflow();
+    const { user } = await openEditor(wid);
+    await askForExecution(wid);
+
+    await user.click(within(await waiting()).getByRole("button", { name: "Decline" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("group", { name: "An execution waits for approval" })).not.toBeInTheDocument()
+    );
+    await user.click(screen.getByRole("tab", { name: "Executions" }));
+    expect(await screen.findByRole("listitem", { name: "Untitled Execution" })).toHaveTextContent(
+      "Killed: declined by texera · by Claude Code, for texera"
+    );
+    expect(tileOf("Limit")).toHaveTextContent("Result of Limit, not executed yet:");
   });
 });
 

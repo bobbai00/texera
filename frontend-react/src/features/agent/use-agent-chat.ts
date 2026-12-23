@@ -18,7 +18,7 @@
  */
 
 import { type InfiniteData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useWorkingProject } from "@/components/resource/working-project";
 import { can, type Resource } from "@/lib/resource";
 import {
@@ -85,15 +85,9 @@ const listEveryMs = 15_000;
  * opened another or asked for a new one. The chat's socket stays open while the page is.
  *
  * @param warehouseId the warehouse the page chose for the user's executions, which the agent's go into too
- * @param onUnit told the computing unit the agent executes on, once it has chosen one, for the page to follow
  * @param openWith the chat to open first, by its id
  */
-export function useAgentChat(
-  workflowId: number,
-  warehouseId: number | undefined,
-  onUnit?: (computingUnitId: number) => void,
-  openWith?: number
-): AgentChat {
+export function useAgentChat(workflowId: number, warehouseId: number | undefined, openWith?: number): AgentChat {
   const queryClient = useQueryClient();
   // A chat started here goes into the project the user works in, as whatever they make on a page does.
   const working = useWorkingProject();
@@ -152,12 +146,6 @@ export function useAgentChat(
       setOpened({ chatId: chat.id });
     },
   });
-
-  // The page executes where the agent does, so that the execution the agent starts is the one on the canvas.
-  const unit = snapshot.chat?.computingUnitId;
-  useEffect(() => {
-    if (unit !== undefined) onUnit?.(unit);
-  }, [unit, onUnit]);
 
   const chat = chatId === undefined ? undefined : snapshot.chat;
   const resource = chats.find(each => each.id === chatId) ?? (chat && chatResource(chat));

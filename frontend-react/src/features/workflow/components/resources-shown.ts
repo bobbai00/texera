@@ -64,6 +64,8 @@ export interface ResourcesShown {
   shown?: readonly string[];
   /** Where a note that is being written goes. */
   draftNote?: Point;
+  /** What another feature says over the canvas: none for a version. */
+  notice?: ReactNode;
   refused?: Refusal;
   onDismissRefusal?: () => void;
   onSelect?: (ids: string[]) => void;

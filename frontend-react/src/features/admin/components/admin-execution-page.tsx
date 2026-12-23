@@ -42,6 +42,7 @@ const filters: { label: string; statuses: AdminExecutionStatus[] }[] = [
 ];
 
 const statusNames: Record<AdminExecutionStatus, string> = {
+  WAITING: "Waiting for approval",
   CREATED: "Created",
   READY: "Initializing",
   RUNNING: "Running",

@@ -28,6 +28,7 @@ import type { MockDb } from "./index";
 
 /** The status codes as the administration list names them (AdminExecutionResource.scala); any other is UNKNOWN. */
 const statusNames: Record<number, string> = {
+  7: "WAITING",
   6: "CREATED",
   0: "READY",
   1: "RUNNING",

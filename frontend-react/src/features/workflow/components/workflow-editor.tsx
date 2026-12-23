@@ -92,6 +92,11 @@ export interface WorkflowEditorProps {
    * printed: a `FloatingPanel`. */
   panel?: ReactNode;
   /**
+   * What another feature says over the canvas, at its top, as that an execution waits for a person's approval. It is
+   * about the workflow as it is now, so it goes while a version is shown.
+   */
+  notice?: ReactNode;
+  /**
    * The workflow's chat with the agent, from another feature: a `FloatingPanel` too. Unlike the execution's panel it
    * stays while a version is shown: the chat is about the workflow, whichever of its versions is looked at.
    */
@@ -176,6 +181,7 @@ export function WorkflowEditor({
   resources,
   toolbar,
   panel,
+  notice,
   agent,
   guide,
   propertyControls,
@@ -541,6 +547,7 @@ export function WorkflowEditor({
     selection,
     shown: followed && !viewing ? followed.selection : revealed,
     draftNote: viewing ? undefined : draftNote,
+    notice: viewing ? undefined : notice,
     refused: viewing ? undefined : refusal,
     onDismissRefusal: () => setRefusal(undefined),
     onSelect: handleSelect,

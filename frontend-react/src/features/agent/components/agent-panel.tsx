@@ -18,7 +18,7 @@
  */
 
 import { MessageSquarePlusIcon, SparklesIcon } from "lucide-react";
-import { useEffect } from "react";
+import { type ReactNode, useEffect } from "react";
 import { FloatingPanel } from "@/components/floating/floating-panel";
 import { useFloatingPanel } from "@/components/floating/use-floating-panel";
 import { Button } from "@/components/ui/button";
@@ -43,8 +43,6 @@ export interface AgentPanelProps {
   chatId?: number;
   /** The warehouse the page chose for the user's executions, where the deployment has them. */
   warehouseId?: number;
-  /** Told the computing unit the agent executes on, once it has chosen one, for the page to execute there too. */
-  onUnit?: (computingUnitId: number) => void;
   /**
    * Makes of a file something the agent and a workflow can read, from the feature that keeps data: a dataset of the
    * user's. With it the chat takes a file, which then goes with the next message. Without it, it takes none.
@@ -57,6 +55,11 @@ export interface AgentPanelProps {
    */
   about?: OperatorReference;
   onAbout?: (about: OperatorReference | undefined) => void;
+  /**
+   * What a chat, by its id, waits on a person for outside of it, as an execution its agent asked for, from the feature
+   * that knows of it, and undefined while there is nothing: drawn at the size of a page's text when it is `roomy`.
+   */
+  waiting?: (chatId: number, roomy: boolean) => ReactNode;
   /** Selects an operator of the workflow on the canvas, as one a message is about, by its id. */
   onShowOperator?: (operatorId: string) => void;
   /**
@@ -79,10 +82,10 @@ export function AgentPanel({
   userId,
   chatId,
   warehouseId,
-  onUnit,
   attach,
   about,
   onAbout,
+  waiting,
   onShowOperator,
   onReplay,
 }: AgentPanelProps) {
@@ -93,7 +96,7 @@ export function AgentPanel({
     fullHeight: true,
     maximizable: true,
   });
-  const chat = useAgentChat(workflowId, warehouseId, onUnit, chatId);
+  const chat = useAgentChat(workflowId, warehouseId, chatId);
   const starting = chat.chatId === undefined;
 
   // A chat that the page was opened with is the one the user is in, and an operator they ask about is theirs to write
@@ -146,6 +149,7 @@ export function AgentPanel({
           attach={attach}
           about={about}
           onAbout={onAbout}
+          waiting={chat.chatId !== undefined && waiting?.(chat.chatId, panel.maximized)}
           onReplay={onReplay}
           size={panel.maximized ? "page" : "panel"}
           // Only an operator of this workflow is on this canvas, which a maximized chat covers: it is restored first,

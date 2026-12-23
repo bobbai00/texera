@@ -148,6 +148,8 @@ export interface MockExecutionRecord {
   target: string | null;
   /** Whether an agent asked for it and nobody approved it, so that it never started. */
   awaitsApproval: boolean;
+  /** Who approved it, by name; null for one nobody was asked about, or that nobody has approved. */
+  approvedBy: string | null;
   /** Starts it, once a person approves it. */
   start?: () => void;
   startingTime: number;
@@ -305,6 +307,7 @@ export function addExecutionRecord(
     cid: null,
     target: null,
     awaitsApproval: seed.status === waitingStatus,
+    approvedBy: null,
     startingTime: Date.UTC(2026, 10, 18, 10, 0),
     lastUpdateTime: Date.UTC(2026, 10, 18, 10, 0, 12),
     bookmarked: false,
@@ -817,7 +820,12 @@ export function executionHandlers(db: MockDb) {
         return errorResponse(409, `Execution ${params.eid} does not wait for approval.`);
       const { approved } = (await request.json()) as { approved: boolean };
       if (approved) {
-        Object.assign(record, { status: createdStatus, awaitsApproval: false, startingTime: Date.now() });
+        Object.assign(record, {
+          status: createdStatus,
+          awaitsApproval: false,
+          approvedBy: user.name,
+          startingTime: Date.now(),
+        });
         record.start?.();
       } else closeUnapproved(record, `declined by ${user.name}`);
       return HttpResponse.json({ eid: record.eid });
@@ -897,6 +905,7 @@ export function executionHandlers(db: MockDb) {
             agent: record.agent,
             cId: record.cid,
             target: record.target,
+            approvedBy: record.approvedBy,
             status: record.status,
             reason: record.reason,
             startingTime: record.startingTime,

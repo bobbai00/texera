@@ -30,6 +30,7 @@ import {
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { ApprovalCard } from "@/components/feedback/approval-card";
 import { PageLink } from "@/components/layout/page-link";
 import { resourcePage } from "@/components/resource/kinds";
 import { Button } from "@/components/ui/button";
@@ -67,6 +68,11 @@ export interface ChatThreadProps {
   asking?: Approval;
   /** Takes the person's pick of it, by its place among the options. Without it, as for someone who only reads, none is. */
   onDecide?: (option: number) => void;
+  /**
+   * What the answer under way waits on a person for outside the chat, as an execution that is to be approved, from the
+   * feature that knows of it.
+   */
+  waiting?: ReactNode;
   /** Selects an operator a message is about on the canvas. Without it, as where there is no canvas, none is. */
   onShowOperator?: (operator: OperatorReference) => void;
   /**
@@ -159,6 +165,7 @@ export function ChatThread({
   onAnswer,
   asking,
   onDecide,
+  waiting,
   onShowOperator,
   replayed,
   onReplay,
@@ -213,10 +220,11 @@ export function ChatThread({
                   // The agent waits in the answer it is at, which is the last.
                   asking={last ? asking : undefined}
                   onDecide={onDecide}
+                  waiting={last ? waiting : undefined}
                   // A replay stands in the last answer it shows.
                   replayed={last ? replayed : undefined}
                   onReplay={onReplay}
-                  look={look}
+                  size={size}
                 />
               </li>
             );
@@ -302,9 +310,10 @@ function Answer({
   onAnswer,
   asking,
   onDecide,
+  waiting,
   replayed,
   onReplay,
-  look,
+  size,
 }: {
   turn: Turn;
   resources: Map<string, LinkedResource>;
@@ -315,10 +324,12 @@ function Answer({
   onAnswer?: (choice: string) => void;
   asking?: Approval;
   onDecide?: (option: number) => void;
+  waiting?: ReactNode;
   replayed?: string;
   onReplay?: (turnId: string) => void;
-  look: ThreadLook;
+  size: ChatSize;
 }) {
+  const look = looks[size];
   // The agent is at work on an answer that is not over, unless the chat is replayed: then nothing is under way.
   const unfinished = !turn.done;
   const working = unfinished && replayed === undefined;
@@ -370,13 +381,24 @@ function Answer({
         )}
         {working && asking && (
           <ApprovalCard
-            asking={asking}
+            label="The agent asks before it goes on"
+            question={asking.question}
+            options={asking.options}
             onDecide={onDecide}
-            look={look}
-          />
+            roomy={size === "page"}
+            className="bg-muted/40">
+            {asking.details && asking.details.length > 0 && (
+              <ul className="list-disc space-y-0.5 pl-5 text-muted-foreground">
+                {asking.details.map((line, index) => (
+                  <li key={index}>{line}</li>
+                ))}
+              </ul>
+            )}
+          </ApprovalCard>
         )}
+        {working && waiting}
         {/* While the agent waits on the person, it is at nothing. */}
-        {working && !asking && (
+        {working && !asking && !waiting && (
           <WorkingLine
             activity={turn.activities.findLast(activity => activity.state === "running")}
             since={turn.message?.timestamp}
@@ -743,58 +765,6 @@ function QuestionCard({
               disabled={!onAnswer}
               className={cn("h-auto w-full flex-col items-start gap-0 py-1.5 text-left whitespace-normal", look.choice)}
               onClick={() => onAnswer?.(option.label)}>
-              <span>{option.label}</span>
-              {option.description && (
-                <span className={cn("font-normal opacity-80", look.small)}>{option.description}</span>
-              )}
-            </Button>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-/**
- * What the agent waits on the person for before it makes or changes something, in manual mode: what it is about to do,
- * a line each, and the choices. The first choice is what the agent would do itself, and is drawn as the one to take.
- * Choices that say more of themselves, as the units to execute on, stand one under the other; plain ones side by side.
- */
-function ApprovalCard({
-  asking,
-  onDecide,
-  look,
-}: {
-  asking: Approval;
-  onDecide?: (option: number) => void;
-  look: ThreadLook;
-}) {
-  const described = asking.options.some(option => option.description);
-  return (
-    <div
-      role="group"
-      aria-label="The agent asks before it goes on"
-      className={cn("rounded-lg border border-primary/40 bg-muted/40", look.question)}>
-      <p className="font-medium">{asking.question}</p>
-      {asking.details && asking.details.length > 0 && (
-        <ul className="list-disc space-y-0.5 pl-5 text-muted-foreground">
-          {asking.details.map((line, index) => (
-            <li key={index}>{line}</li>
-          ))}
-        </ul>
-      )}
-      <ul className={described ? "space-y-1.5" : "flex flex-wrap gap-2"}>
-        {asking.options.map((option, index) => (
-          <li key={option.label}>
-            <Button
-              variant={index === 0 ? "default" : "outline"}
-              size="sm"
-              disabled={!onDecide}
-              className={cn(
-                described && "h-auto w-full flex-col items-start gap-0 py-1.5 text-left whitespace-normal",
-                look.choice
-              )}
-              onClick={() => onDecide?.(index)}>
               <span>{option.label}</span>
               {option.description && (
                 <span className={cn("font-normal opacity-80", look.small)}>{option.description}</span>
