@@ -22,76 +22,13 @@ import { env } from "../config/env";
 interface BackendConfig {
   apiEndpoint: string;
   modelsEndpoint: string;
-  compileEndpoint: string;
-  executionEndpoint: string;
 }
 
 const currentConfig: BackendConfig = {
   apiEndpoint: env.TEXERA_DASHBOARD_SERVICE_ENDPOINT,
   modelsEndpoint: env.LLM_ENDPOINT,
-  compileEndpoint: env.WORKFLOW_COMPILING_SERVICE_ENDPOINT,
-  executionEndpoint: env.WORKFLOW_EXECUTION_SERVICE_ENDPOINT,
 };
 
 export function getBackendConfig(): BackendConfig {
   return { ...currentConfig };
-}
-
-export interface InputPortInfo {
-  displayName?: string;
-  disallowMultiLinks?: boolean;
-  dependencies?: { id: number; internal: boolean }[];
-}
-
-export interface OutputPortInfo {
-  displayName?: string;
-}
-
-export interface OperatorAdditionalMetadata {
-  userFriendlyName: string;
-  operatorGroupName: string;
-  operatorDescription?: string;
-  inputPorts: InputPortInfo[];
-  outputPorts: OutputPortInfo[];
-  dynamicInputPorts?: boolean;
-  dynamicOutputPorts?: boolean;
-  supportReconfiguration?: boolean;
-  allowPortCustomization?: boolean;
-}
-
-/** An operator type's JSON schema of its settings: draft-07, with a few keywords of Texera's own. */
-export interface OperatorJsonSchema {
-  $id?: string;
-  properties?: Record<string, unknown>;
-  required?: string[];
-  definitions?: Record<string, unknown>;
-  [keyword: string]: unknown;
-}
-
-export interface OperatorSchema {
-  operatorType: string;
-  jsonSchema: OperatorJsonSchema;
-  additionalMetadata: OperatorAdditionalMetadata;
-  operatorVersion: string;
-}
-
-interface GroupInfo {
-  groupName: string;
-  children?: GroupInfo[] | null;
-}
-
-export interface OperatorMetadata {
-  operators: OperatorSchema[];
-  groups: GroupInfo[];
-}
-
-export async function fetchOperatorMetadata(): Promise<OperatorMetadata> {
-  const url = `${currentConfig.apiEndpoint}/api/resources/operator-metadata`;
-  const response = await fetch(url);
-
-  if (!response.ok) {
-    throw new Error(`Failed to fetch operator metadata: ${response.status} ${response.statusText}`);
-  }
-
-  return (await response.json()) as OperatorMetadata;
 }

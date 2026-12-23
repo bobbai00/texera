@@ -138,12 +138,11 @@ export class ChatClient {
    * the agent to answer in the mode the person works in. Said before the service has told this socket the chat, as
    * right after the chat was started, it is sent once it has: the service hears nothing from a socket before that.
    */
-  say(content: string, references: Reference[] = [], warehouseId?: number): void {
+  say(content: string, references: Reference[] = []): void {
     const prompt: ChatCommand = {
       type: "prompt",
       content,
       ...(references.length > 0 && { references }),
-      ...(warehouseId !== undefined && { warehouseId }),
       mode: agentMode(),
     };
     if (this.told) this.send(prompt);

@@ -19,8 +19,8 @@
 
 // The chats, over their socket. A chat is a conversation of the Resource Catalog Service, which a stand-in serves
 // here over HTTP with the catalog's own rules (testing/stub-catalog.ts): the chats are started and shared there, as
-// the app does, and the service under test asks it through the real chat store. The Dashboard Service and the File
-// Service are faked, and so is the Texera MCP Server where a test has one (testing/stub-mcp-server.ts).
+// the app does, and the service under test asks it through the real chat store. The Dashboard Service, the File Service
+// and the Texera MCP Server are faked too, the last by testing/stub-mcp-server.ts.
 //
 // In the first parts the agent's own work is stubbed, so that what is tested is the chat: who is let in, who may do
 // what, who is told what, and in whose name the agent is asked to answer. In the later parts the agent answers for
@@ -28,17 +28,19 @@
 // what the people in the chat are told, and how a chat goes on after the service restarts.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { MockLanguageModelV4 } from "ai/test";
+import type { MockLanguageModelV4 } from "ai/test";
 import { CUT_OFF, cutOffStep } from "../agent/conversation";
-import type { TurnOptions } from "../agent/texera-agent";
+import type { DelegateConfig, TurnOptions } from "../agent/texera-agent";
 import { env } from "../config/env";
 import { buildApp } from "../server";
+import { promptsTo, requestsTo, scripted, toolsTo } from "../testing/scripted-model";
 import { StubCatalog, tokenOf } from "../testing/stub-catalog";
-import { StubMcpServer, stubTool } from "../testing/stub-mcp-server";
-import { AgentState, type ReActStep } from "../types/agent";
+import { StubMcpServer } from "../testing/stub-mcp-server";
+import { AgentState } from "../types/agent";
 import type { ChatEvent, ChatStep } from "../types/chat";
 import { _closeChatsForTests, _useChatModelForTests, chatOf } from "./chat";
 import { chatSocket } from "./chat-routes";
+import type { ChatMessage } from "./chat-store";
 
 const API = env.API_PREFIX;
 const WORKFLOW = 7;
@@ -54,18 +56,13 @@ const reach = globalThis.fetch;
 let app: ReturnType<typeof buildApp>;
 let port: number;
 let catalog: StubCatalog;
+let texera: StubMcpServer;
 let fetchSpy: ReturnType<typeof spyOn>;
 const sockets: WebSocket[] = [];
 /** The workflows the Dashboard Service was asked to make: each by name, with the conversation the request named. */
 let made: { name: string; token: string; conversation: string | null }[];
-/** The origins a test's own servers are at: what is asked of them is asked for real. */
-const real = new Set<string>();
-const settings = env as {
-  TEXERA_GATEWAY_ENDPOINT: string;
-  TEXERA_MCP_ENDPOINT?: string;
-  AGENT_EXTERNAL_RESOURCES: boolean;
-};
-const gateway = settings.TEXERA_GATEWAY_ENDPOINT;
+const settings = env as { TEXERA_GATEWAY_ENDPOINT: string; TEXERA_MCP_ENDPOINT: string };
+const deployed = { ...settings };
 
 beforeAll(() => {
   app = buildApp().listen(0);
@@ -78,23 +75,22 @@ beforeEach(() => {
   made = [];
   catalog = new StubCatalog();
   settings.TEXERA_GATEWAY_ENDPOINT = catalog.url;
+  texera = new StubMcpServer(undefined, call => ({
+    text: call.name === "find_user" ? '{"uid":5,"name":"Carol"}' : `${call.name} done`,
+  }));
+  settings.TEXERA_MCP_ENDPOINT = texera.url;
   // The service's calls to the other services. Those to the Texera API under the gateway, where the catalog is, and
-  // those to a test's MCP server go to the servers that stand in for them. The rest are answered here.
+  // those to the MCP server go to the servers that stand in for them. The rest are answered here.
   fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (
     input: Request | URL | string,
     init?: RequestInit
   ) => {
     const asked = input instanceof Request ? input : new Request(String(input), init);
     const { origin, pathname } = new URL(asked.url);
-    if (real.has(origin) || (origin === catalog.url && pathname.startsWith("/api/v1/"))) {
+    if (asked.url === texera.url || (origin === catalog.url && pathname.startsWith("/api/v1/"))) {
       return reach(input as Request, init);
     }
     const token = (asked.headers.get("authorization") ?? "").replace("Bearer ", "");
-    if (pathname === `/api/workflow/${WORKFLOW}`) {
-      return new Response(JSON.stringify({ wid: WORKFLOW, name: "Screening", content: "{}" }));
-    }
-    if (pathname === "/api/resources/operator-metadata")
-      return new Response(JSON.stringify({ operators: [], groups: [] }));
     // What the File Service lists of the person's datasets, for an agent that looks for their data.
     if (pathname === "/api/dataset/list") {
       const cohort = { did: 5, name: "Cohort", description: "New patients" };
@@ -117,11 +113,9 @@ afterEach(async () => {
   _useChatModelForTests();
   // What the service still does for a socket that just closed is done before the servers it asks are gone.
   await new Promise(resolve => setTimeout(resolve, 20));
-  settings.TEXERA_GATEWAY_ENDPOINT = gateway;
-  settings.TEXERA_MCP_ENDPOINT = undefined;
-  settings.AGENT_EXTERNAL_RESOURCES = false;
-  real.clear();
+  Object.assign(settings, deployed);
   catalog.stop();
+  texera.stop();
   fetchSpy.mockRestore();
 });
 
@@ -185,14 +179,24 @@ function open(chatId: number | string, token: string | undefined) {
 /** Lets what the service does for what a socket just sent be done, where nothing it is told says so. */
 const settled = (ms = 50) => new Promise(resolve => setTimeout(resolve, ms));
 
+/** What of the agent a scripted answer stands in for, or sets as an answer of its own would. */
+interface Answering {
+  sendMessage: (content: string, turn: TurnOptions) => Promise<void>;
+  record: (turnId: string, messages: Pick<ChatMessage, "message" | "sender" | "shown">[]) => Promise<ChatMessage[]>;
+  delegateConfig: DelegateConfig;
+  state: AgentState;
+  turnInProgress: string | undefined;
+}
+
 /**
- * Stands in for the agent's answer, in a chat that is open: it records in whose name it was asked, records the steps
- * a real answer would, each with the message it adds to the chat, and is over once `finish` is called, whether that
- * is before the answer has come that far or after.
+ * Stands in for the agent's answer, in a chat that is open: it records in whose name it was asked, adds the message
+ * and then its answer to the chat as a real answer would, and is over once `finish` is called, whether that is before
+ * the answer has come that far or after.
  */
 function scriptAnswer(chatId: number) {
-  const agent = chatOf(chatId)!.agent;
-  const asked: { content: string; turn?: TurnOptions }[] = [];
+  const { agent } = chatOf(chatId)!;
+  const answering = agent as unknown as Answering;
+  const asked: { content: string; turn: TurnOptions }[] = [];
   let finished = false;
   let waiting: (() => void) | undefined;
   const finish = () => {
@@ -209,92 +213,28 @@ function scriptAnswer(chatId: number) {
       if (finished) go();
       else waiting = go;
     });
-  let steps = 0;
-  const step = (more: Partial<ReActStep>): ReActStep => ({
-    id: `step-${++steps}`,
-    messageId: `message-${asked.length}`,
-    stepId: steps,
-    timestamp: Date.now(),
-    role: "agent",
-    content: "",
-    isBegin: false,
-    isEnd: false,
-    ...more,
-  });
-  (agent as any).sendMessage = async (content: string, _source: unknown, turn?: TurnOptions) => {
+  answering.sendMessage = async (content, turn) => {
     asked.push({ content, turn });
-    // As the agent itself does: everything a turn does, it does in the name of whoever it is for.
-    agent.setDelegateConfig({ ...agent.getDelegateConfig()!, userToken: turn!.token, userInfo: turn!.author });
-    (agent as any).state = AgentState.GENERATING;
-    (agent as any).currentMessageId = `message-${asked.length}`;
+    const turnId = `turn-${asked.length}`;
+    answering.delegateConfig = { ...answering.delegateConfig, userToken: turn.token };
+    answering.state = AgentState.GENERATING;
+    answering.turnInProgress = turnId;
     try {
-      await (agent as any).record(step({ role: "user", content, isEnd: true }), [
+      await answering.record(turnId, [
         {
           message: { role: "user", content },
-          ...(turn?.references?.length && { shown: { references: turn.references } }),
+          sender: { uid: turn.author.uid, name: turn.author.name },
+          ...(turn.references?.length && { shown: { references: turn.references } }),
         },
       ]);
       await untilFinished();
-      const last = step({ content: `Answer to: ${content}` });
-      await (agent as any).record(last, [{ message: { role: "assistant", content: last.content } }]);
-      return { response: last.content, messages: [], usage: {}, stopped: false };
+      await answering.record(turnId, [{ message: { role: "assistant", content: `Answer to: ${content}` } }]);
     } finally {
-      (agent as any).currentMessageId = undefined;
-      (agent as any).state = AgentState.AVAILABLE;
+      answering.turnInProgress = undefined;
+      answering.state = AgentState.AVAILABLE;
     }
   };
   return { agent, asked, finish };
-}
-
-/** A model that answers each request in turn from the given list: a call to a tool, or words that end the answer. */
-function scriptedModel(...replies: ({ tool: string; input: unknown } | string)[]) {
-  let at = 0;
-  const usage = {
-    inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
-    outputTokens: { total: 1, text: 1, reasoning: 0 },
-  };
-  return new MockLanguageModelV4({
-    doGenerate: async () => {
-      const reply = replies[Math.min(at++, replies.length - 1)];
-      return typeof reply === "string"
-        ? ({
-            content: [{ type: "text", text: reply }],
-            finishReason: { unified: "stop", raw: undefined },
-            usage,
-            warnings: [],
-          } as any)
-        : ({
-            content: [
-              { type: "tool-call", toolCallId: `call-${at}`, toolName: reply.tool, input: JSON.stringify(reply.input) },
-            ],
-            finishReason: { unified: "tool-calls", raw: undefined },
-            usage,
-            warnings: [],
-          } as any);
-    },
-  });
-}
-
-/**
- * What the model was asked with, in each of its requests, without the system prompt: each person's message, what the
- * agent said and called, and each tool's result as the model reads it.
- */
-function requestsTo(model: MockLanguageModelV4): any[][] {
-  return (model as any).doGenerateCalls.map((request: any) =>
-    request.prompt
-      .filter((message: any) => message.role !== "system")
-      .map((message: any) => {
-        if (message.role === "user") return { user: message.content.map((part: any) => part.text).join("") };
-        if (message.role === "assistant") {
-          return {
-            assistant: message.content.map((part: any) =>
-              part.type === "text" ? part.text : { call: part.toolName, input: part.input }
-            ),
-          };
-        }
-        return { tool: message.content.map((part: any) => ({ result: part.toolName, output: part.output })) };
-      })
-  );
 }
 
 /**
@@ -302,20 +242,10 @@ function requestsTo(model: MockLanguageModelV4): any[][] {
  * request must match to the letter to serve the next.
  */
 const sentTo = (model: MockLanguageModelV4): string[] =>
-  (model as any).doGenerateCalls.map((request: any) => JSON.stringify(request.prompt));
+  model.doGenerateCalls.map(({ prompt }) => JSON.stringify(prompt));
 
 /** What a later request begins with when it begins with this one: its text, without the bracket that ends its list. */
 const beginningOf = (sent: string): string => sent.slice(0, -1);
-
-/** The system prompt the model was given, in each of its requests. */
-const promptsTo = (model: MockLanguageModelV4): string[] =>
-  (model as any).doGenerateCalls.map(
-    (request: any) => request.prompt.find((message: any) => message.role === "system").content
-  );
-
-/** The tools the model was given, by name, in each of its requests. */
-const toolsTo = (model: MockLanguageModelV4): string[][] =>
-  (model as any).doGenerateCalls.map((request: any) => request.tools.map((tool: any) => tool.name));
 
 /** The steps a socket was told, each as it was told last. */
 function stepsTold(told: ChatEvent[]): ChatStep[] {
@@ -635,7 +565,6 @@ describe("an answer, as everyone who has the chat open follows it", () => {
       type: "prompt",
       content: "  Apply this model\nplease  ",
       references: [model, { kind: "virus" }],
-      warehouseId: 5,
     });
 
     // Everyone is told whose message the agent is answering, and the message itself, as his.
@@ -770,20 +699,6 @@ describe("an answer, as everyone who has the chat open follows it", () => {
     expect(asked.map(each => each.content)).toEqual(["First"]);
   });
 
-  test("tells everyone the computing unit the agent chose, for their pages to follow", async () => {
-    const id = startChat();
-    const hers = open(id, alice);
-    await hers.next("snapshot");
-    const { agent, finish } = scriptAnswer(id);
-
-    hers.say({ type: "prompt", content: "Execute it" });
-    await hers.next("chat", event => event.chat.state === "GENERATING");
-    agent.setDelegateComputingUnit(4);
-    finish();
-
-    expect((await hers.next("chat", event => event.chat.computingUnitId === 4)).chat.computingUnitId).toBe(4);
-  });
-
   test("turns away what is not a message, and words that are none", async () => {
     const id = startChat();
     const hers = open(id, alice);
@@ -806,7 +721,7 @@ describe("an answer, as everyone who has the chat open follows it", () => {
 
 describe("a chat that several people write in, with the agent answering", () => {
   test("keeps each person's message at the catalog under their own token, and has the model read who wrote it", async () => {
-    const model = scriptedModel("Hello, Alice.", "Hello, Bob.");
+    const model = scripted("Hello, Alice.", "Hello, Bob.");
     const keys: string[] = [];
     _useChatModelForTests((_modelType, token) => {
       keys.push(token);
@@ -869,7 +784,7 @@ describe("a chat that several people write in, with the agent answering", () => 
   });
 
   test("asks the catalog in the name of whoever opens the chat or sends the message that is answered, and of no one else", async () => {
-    const model = scriptedModel("Hello, Alice.", "Hello, Bob.");
+    const model = scripted("Hello, Alice.", "Hello, Bob.");
     _useChatModelForTests(() => model);
     const id = startChat();
     const hers = open(id, alice);
@@ -904,7 +819,7 @@ describe("a chat that several people write in, with the agent answering", () => 
 
 describe("a chat, after the service restarts", () => {
   test("goes on from what the catalog holds: the model reads the earlier turns again, and the chat shows them", async () => {
-    const model = scriptedModel(
+    const model = scripted(
       { tool: "list_resources", input: { kind: "dataset", query: "patients" } },
       "You have one dataset.",
       "It holds new patients.",
@@ -982,12 +897,9 @@ describe("a chat, after the service restarts", () => {
         tool: [
           {
             result: "list_resources",
-            output: {
-              type: "text",
-              value:
-                '1 of the 1 datasets match "patients":\n' +
-                "- Cohort (rid 5, owner: alice@example.com)\n  New patients\n  no version yet\n  link: /datasets/5",
-            },
+            output:
+              '1 of the 1 datasets match "patients":\n' +
+              "- Cohort (rid 5, owner: alice@example.com)\n  New patients\n  no version yet\n  link: /datasets/5",
           },
         ],
       },
@@ -1036,7 +948,7 @@ describe("a chat, after the service restarts", () => {
       question: "Where should this be executed?",
       options: [{ label: "Unit 4" }, { label: "A new unit" }],
     };
-    const model = scriptedModel({ tool: "ask_user", input: question }, "On unit 4, then.");
+    const model = scripted({ tool: "ask_user", input: question }, "On unit 4, then.");
     _useChatModelForTests(() => model);
     const id = startChat(undefined, { workflow: WORKFLOW });
     const hers = open(id, alice);
@@ -1067,7 +979,7 @@ describe("a chat, after the service restarts", () => {
         tool: [
           {
             result: "ask_user",
-            output: { type: "text", value: "The person was asked. Their answer is their next message." },
+            output: "The person was asked. Their answer is their next message.",
           },
         ],
       },
@@ -1083,7 +995,7 @@ describe("a chat, after the service restarts", () => {
   });
 
   test("shows an answer that was cut off as ended so without writing in the chat, and writes it with the next message", async () => {
-    const model = scriptedModel("Here I am again.");
+    const model = scripted("Here I am again.");
     _useChatModelForTests(() => model);
     const id = startChat();
     // As the catalog holds a chat when the service stopped under an answer: a message nothing answers.
@@ -1166,7 +1078,7 @@ describe("a chat, after the service restarts", () => {
 
 describe("a chat nobody has open", () => {
   test("is dropped here when the last person leaves, and made again from the catalog when someone opens it", async () => {
-    const model = scriptedModel("Hello.", "Hello again.");
+    const model = scripted("Hello.", "Hello again.");
     _useChatModelForTests(() => model);
     const id = startChat();
     const hers = open(id, alice);
@@ -1255,7 +1167,7 @@ describe("a chat nobody has open", () => {
 
 describe("a chat whose agent starts a workflow", () => {
   test("makes it for the chat: the request names the conversation, which is the workflow's from then on, and everyone is told", async () => {
-    const model = scriptedModel({ tool: "start_workflow", input: { name: "High-risk new patients" } }, "Started.");
+    const model = scripted({ tool: "start_workflow", input: { name: "High-risk new patients" } }, "Started.");
     _useChatModelForTests(() => model);
     const id = startChat();
     const hers = open(id, alice);
@@ -1283,41 +1195,18 @@ describe("a chat whose agent starts a workflow", () => {
       workflowName: "High-risk new patients",
     });
   });
-
-  test("has an agent that starts one workflow at most, and changes nothing before it has one", async () => {
-    const id = startChat();
-    await open(id, alice).next("snapshot");
-    const agent = chatOf(id)!.agent;
-    const tools = (agent as any).getEnabledTools() as Record<
-      string,
-      { execute: (input: unknown, options: unknown) => unknown }
-    >;
-
-    const writing = { operations: [{ id: "op1", operatorType: "CSVFileScan" }] };
-    expect(await tools.edit_workflow.execute(writing, {})).toBe(
-      "[ERROR] This chat has no workflow yet. Call start_workflow with a short name for it first, then write its operations."
-    );
-    expect(String(await tools.execute_workflow.execute({ result: "x" }, {}))).toContain("no workflow yet");
-
-    await agent.startWorkflow("Mine");
-
-    expect(String(await tools.start_workflow.execute({ name: "Another" }, {}))).toContain(
-      `This chat builds the workflow Mine (id ${WORKFLOW}) already`
-    );
-    expect(made.map(each => each.name)).toEqual(["Mine"]);
-  });
 });
 
 describe("what a chat read", () => {
   const model = { kind: "model", id: 26, name: "Onset-risk", ownerEmail: "alice@example.com" };
 
   test("is recorded at the catalog: what a person picked to go with their message, and what the agent opened", async () => {
-    const scripted = scriptedModel(
+    const describing = scripted(
       { tool: "list_resources", input: { kind: "dataset" } },
       { tool: "describe_resource", input: { kind: "dataset", name: "Cohort" } },
       "It has no version yet."
     );
-    _useChatModelForTests(() => scripted);
+    _useChatModelForTests(() => describing);
     const id = startChat();
     const his = open(id, bob);
     await his.next("snapshot");
@@ -1333,7 +1222,7 @@ describe("what a chat read", () => {
     ]);
     expect(catalog.asked("POST", "/reads")).toEqual(["Bob", "Bob"]);
     // The model reads what he picked under his message, with its id.
-    expect(requestsTo(scripted)[0]).toEqual([
+    expect(requestsTo(describing)[0]).toEqual([
       {
         user:
           "Bob: Apply this model to the cohort\n\nPicked to go with this message:\n" +
@@ -1348,8 +1237,8 @@ describe("what a chat read", () => {
   });
 
   test("is recorded as far as the catalog lets it be: a read it does not record fails nothing", async () => {
-    const scripted = scriptedModel({ tool: "describe_resource", input: { kind: "dataset", name: "Cohort" } }, "Done.");
-    _useChatModelForTests(() => scripted);
+    const describing = scripted({ tool: "describe_resource", input: { kind: "dataset", name: "Cohort" } }, "Done.");
+    _useChatModelForTests(() => describing);
     const id = startChat();
     const his = open(id, bob);
     await his.next("snapshot");
@@ -1386,7 +1275,7 @@ describe("an operator a person picks to go with their message", () => {
   const feedback = "Also give the density of both sides together.";
 
   test("goes with the message when it is of the chat's workflow: the model reads it, the chat keeps it, and no read is recorded", async () => {
-    const model = scriptedModel("I will add it.");
+    const model = scripted("I will add it.");
     _useChatModelForTests(() => model);
     const id = startChat(undefined, { workflow: WORKFLOW });
     const his = open(id, bob);
@@ -1453,79 +1342,8 @@ describe("an operator a person picks to go with their message", () => {
 });
 
 describe("a chat's agent and the Texera MCP Server", () => {
-  /** What the server lists: every tool the contract of the Texera API marks as one. */
-  const listed = [
-    "add_external_resource",
-    "find_user",
-    "get_conversation_resources",
-    "get_resource",
-    "list_access",
-    "list_external_resource_files",
-    "list_versions",
-    "read_external_resource_file",
-    "search_resources",
-    "share_resource",
-    "unshare_resource",
-  ];
-  const offered = [
-    "add_external_resource",
-    "find_user",
-    "get_conversation_resources",
-    "list_access",
-    "list_external_resource_files",
-    "list_versions",
-    "read_external_resource_file",
-    "share_resource",
-    "unshare_resource",
-  ];
-  let texera: StubMcpServer;
-
-  beforeEach(() => {
-    texera = new StubMcpServer(
-      listed.map(name => stubTool(name)),
-      call => ({ text: call.name === "find_user" ? '{"uid":5,"name":"Carol"}' : `${call.name} done` })
-    );
-    real.add(new URL(texera.url).origin);
-    settings.TEXERA_MCP_ENDPOINT = texera.url;
-    // These tests are of a deployment whose agent works with external resources.
-    settings.AGENT_EXTERNAL_RESOURCES = true;
-  });
-  afterEach(() => {
-    texera.stop();
-  });
-
-  test("gives the agent the server's tools that it is offered, besides its own, and what it needs to use them", async () => {
-    const model = scriptedModel("Hello.");
-    _useChatModelForTests(() => model);
-    const id = startChat();
-    const hers = open(id, alice);
-    await hers.next("snapshot");
-
-    hers.say({ type: "prompt", content: "Hello" });
-    await hers.next("step", event => event.step.content === "Hello." && event.step.isEnd);
-
-    const [given] = toolsTo(model);
-    // The nine it is offered, after its own.
-    expect(given.filter(name => listed.includes(name)).sort()).toEqual(offered);
-    expect(given.slice(-offered.length).sort()).toEqual(offered);
-    // Not the two its own tools cover: finding a resource and describing one are done one way.
-    expect(given).not.toContain("search_resources");
-    expect(given).not.toContain("get_resource");
-    expect(given).toEqual(expect.arrayContaining(["list_resources", "describe_resource"]));
-    // It is told which conversation its own chat is, and has the skills that say how to share and how to turn a
-    // repository into a workflow.
-    const [prompt] = promptsTo(model);
-    expect(prompt).toContain(`This chat is a resource of its own: the conversation with rid ${id}.`);
-    expect(prompt).toContain("- sharing: Who a chat, a workflow, a dataset or a model is shared with");
-    expect(prompt).toContain("- repositories: Turn a repository on GitHub into a workflow");
-    // The server's tools are Texera's own: they are not said to look things up outside it.
-    expect(prompt).not.toContain("Outside Texera");
-    // The tools were asked of the server in the name of whoever opened the chat.
-    expect(texera.listedBy).toEqual([`Bearer ${alice}`]);
-  });
-
   test("calls the server as the person whose message is being answered, for the chat: the next person's turn carries theirs", async () => {
-    const model = scriptedModel(
+    const model = scripted(
       { tool: "find_user", input: { email: "carol@example.com" } },
       { tool: "share_resource", input: { kind: "conversations", rid: 0, uid: 5, privilege: "READ" } },
       "Shared with Carol.",
@@ -1558,7 +1376,7 @@ describe("a chat's agent and the Texera MCP Server", () => {
       { toolCallId: "call-1", output: '{"uid":5,"name":"Carol"}', isError: false },
     ]);
     expect(requestsTo(model)[2].at(-1)).toEqual({
-      tool: [{ result: "share_resource", output: { type: "text", value: "share_resource done" } }],
+      tool: [{ result: "share_resource", output: "share_resource done" }],
     });
     // Each request begins with the one before it, byte for byte, within her turn and from her turn to his: the
     // arguments of a call, which are in an order of the model's own, are read from the catalog as they were sent.
@@ -1572,7 +1390,7 @@ describe("a chat's agent and the Texera MCP Server", () => {
   });
 
   test("has a chat that is opened anew send the model a request that begins, byte for byte, with the last one before", async () => {
-    const model = scriptedModel(
+    const model = scripted(
       // The arguments in an order of the model's own, which is not the order of the alphabet, nor by length.
       { tool: "share_resource", input: { privilege: "READ", kind: "conversations", uid: 5, rid: 0 } },
       "Shared with Carol.",
@@ -1611,63 +1429,36 @@ describe("a chat's agent and the Texera MCP Server", () => {
     expect(Object.keys(called.meta!).sort()).toEqual(["sentAt", "step", "turn"]);
   });
 
-  test("works without the server when it cannot be reached: the agent has its own tools, and no skill it cannot use", async () => {
+  test("opens while the server is away: its answer says so, and the next message is answered once it is back", async () => {
     texera.stop();
-    const model = scriptedModel("Hello.");
+    const model = scripted("Hello.");
     _useChatModelForTests(() => model);
     const id = startChat();
     const hers = open(id, alice);
     await hers.next("snapshot");
 
     hers.say({ type: "prompt", content: "Hello" });
+    await hers.next("step", event => event.step.isEnd && event.step.role === "agent");
+    await hers.next("chat", event => event.chat.state === "AVAILABLE" && event.chat.turnOf === undefined);
+    expect(keptAt(id)).toEqual([
+      ["user", "Alice", "Hello"],
+      [
+        "assistant",
+        undefined,
+        "Error: The Texera MCP Server could not be reached, which the agent works on workflows with.",
+      ],
+    ]);
+
+    texera = new StubMcpServer();
+    settings.TEXERA_MCP_ENDPOINT = texera.url;
+    hers.say({ type: "prompt", content: "Hello?" });
     await hers.next("step", event => event.step.content === "Hello." && event.step.isEnd);
-
-    expect(toolsTo(model)[0].filter(name => listed.includes(name))).toEqual([]);
-    expect(toolsTo(model)[0]).toEqual(expect.arrayContaining(["list_resources", "start_workflow", "ask_user"]));
-    expect(promptsTo(model)[0]).not.toContain("- sharing:");
-    expect(promptsTo(model)[0]).not.toContain("- repositories:");
-    expect(promptsTo(model)[0]).not.toContain("conversation with rid");
-  });
-});
-
-describe("a chat's agent where the deployment names no Texera MCP Server", () => {
-  test("has the tools of a chat: finding data and models, asking, starting a workflow, and choosing where to execute", async () => {
-    const model = scriptedModel("Hello.");
-    _useChatModelForTests(() => model);
-    const id = startChat();
-    const hers = open(id, alice);
-    await hers.next("snapshot");
-
-    hers.say({ type: "prompt", content: "Hello" });
-    await hers.next("step", event => event.step.content === "Hello." && event.step.isEnd);
-
-    const [tools] = toolsTo(model);
-    expect(tools).toEqual(
-      expect.arrayContaining([
-        "list_resources",
-        "describe_resource",
-        "read_file",
-        "ask_user",
-        "start_workflow",
-        "list_computing_units",
-        "load_skill",
-        // No list of allowed operator types stands between a chat's agent and the operators that bring a model
-        // into a workflow: it finds every type with the operator tools.
-        "list_operator_types",
-        "get_operator_schema",
-      ])
-    );
-    // None of the Texera MCP Server's, and so neither the skill that needs them nor the chat's rid in the prompt:
-    // the prompt is then the same for every chat.
-    expect(tools).not.toContain("share_resource");
-    expect(promptsTo(model)[0]).not.toContain("- sharing:");
-    expect(promptsTo(model)[0]).not.toContain("conversation with rid");
   });
 });
 
 describe("an answer that stops without an end", () => {
   test("is shown to everyone as cut off when the catalog would keep neither its step nor how it ended", async () => {
-    const model = scriptedModel("never kept", "Here I am again.");
+    const model = scripted("never kept", "Here I am again.");
     _useChatModelForTests(() => model);
     const id = startChat();
     const hers = open(id, alice);
@@ -1709,11 +1500,7 @@ describe("an answer that stops without an end", () => {
   });
 
   test("stops where someone else wrote in the chat meanwhile: nothing of it is added after theirs, and everyone is shown what was added", async () => {
-    const model = scriptedModel(
-      { tool: "list_resources", input: { kind: "dataset" } },
-      "never said",
-      "Here I am again."
-    );
+    const model = scripted({ tool: "list_resources", input: { kind: "dataset" } }, "never said", "Here I am again.");
     _useChatModelForTests(() => model);
     const id = startChat();
     const hers = open(id, alice);

@@ -74,7 +74,7 @@ services:
     container_name: texera-react-workflow-runtime-coordinator-service
     # The unit has no healthcheck of its own; with this one, `up --wait` returns once it takes executions.
     healthcheck:
-      test: ["CMD", "curl", "-sf", "http://localhost:8085/api/execution/health"]
+      test: ["CMD", "curl", "-sf", "http://localhost:8085/api/healthcheck"]
       interval: 5s
       timeout: 3s
       retries: 60
@@ -134,9 +134,8 @@ services:
     container_name: texera-react-litellm
     volumes: !override
       - ../../frontend-react/e2e/stack/litellm-config.yaml:/app/config.yaml:ro
-  # Built from the checkout, as the shared editing service is: on this branch an agent starts its executions
-  # through the Dashboard Service and waits for them on the unit, which the published image does not. It edits a
-  # workflow in its room on the shared editing service, where whoever has the workflow open sees each change.
+  # Built from the checkout, as the shared editing service is: on this branch an agent reads, changes and executes a
+  # workflow with the tools of the Texera MCP Server, which the published image does not.
   # It also has the tools of the Bio MCP service, to say what is published on what it finds.
   # Where the Texera MCP Server and the gateway are, it is told as in single-node, by bin/single-node/.env
   # (TEXERA_MCP_ENDPOINT, TEXERA_GATEWAY_ENDPOINT).

@@ -17,9 +17,6 @@
  * under the License.
  */
 
-import type { WorkflowContent } from "./workflow";
-import type { Reference } from "./chat";
-
 export enum AgentState {
   UNAVAILABLE = "UNAVAILABLE",
   AVAILABLE = "AVAILABLE",
@@ -27,83 +24,10 @@ export enum AgentState {
   STOPPING = "STOPPING",
 }
 
-export interface TokenUsage {
-  inputTokens?: number;
-  outputTokens?: number;
-  totalTokens?: number;
-  cachedInputTokens?: number;
-}
-
-export const INITIAL_STEP_ID = "step-initial";
-
-export interface ReActStep {
-  id: string;
-  parentId?: string;
-  messageId: string;
-  stepId: number;
-  timestamp: number;
-  role: "user" | "agent";
-  content: string;
-  isBegin: boolean;
-  isEnd: boolean;
-  toolCalls?: Array<{
-    toolName: string;
-    toolCallId: string;
-    input: any;
-  }>;
-  toolResults?: Array<{
-    toolCallId: string;
-    output: any;
-    isError?: boolean;
-  }>;
-  usage?: TokenUsage;
-  inputMessages?: any[];
-  messageSource?: "chat" | "feedback";
-  /** Who wrote a user's message, in a chat that several people write in. */
-  author?: UserInfo;
-  /** The datasets and models its author picked to go with a user's message, and the operators it is about. */
-  references?: Reference[];
-  beforeWorkflowContent?: WorkflowContent;
-  afterWorkflowContent?: WorkflowContent;
-}
-
-export enum OperatorResultSerializationMode {
-  TSV = "tsv",
-}
-
-export interface AgentSettings {
-  systemPrompt: string;
-  disabledTools: Set<string>;
-  maxOperatorResultCharLimit: number;
-  maxOperatorResultCellCharLimit: number;
-  operatorResultSerializationMode: OperatorResultSerializationMode;
-  toolTimeoutMs: number;
-  executionTimeoutMs: number;
-  maxSteps: number;
-}
-
 /**
- * The highest step limit the API accepts, the same as the settings dialog's maximum. A looping
- * agent stops only at its step limit, so this bounds what one message can cost.
- */
-export const MAX_STEPS_LIMIT = 50;
-
-export const DEFAULT_AGENT_SETTINGS: Omit<AgentSettings, "systemPrompt"> = {
-  disabledTools: new Set(),
-  maxOperatorResultCharLimit: 2000,
-  maxOperatorResultCellCharLimit: 2000,
-  operatorResultSerializationMode: OperatorResultSerializationMode.TSV,
-  toolTimeoutMs: 240000,
-  executionTimeoutMs: 240000,
-  // Model calls allowed per user message. Real turns take about 3 and the largest measured took
-  // 13, while a looping agent stops only at this limit, so it stays close to real use.
-  maxSteps: 25,
-};
-
-/**
- * The step limit of a chat's agent. One message in a chat is a whole task, such as building a workflow from a
- * repository and executing it, which took up to 38 model calls in the demos: so a chat keeps the limit it had,
- * where an agent of the agents API stops at the default.
+ * The most model calls the agent makes to answer one message. A message in a chat is a whole task, such as building a
+ * workflow from a repository and executing it, which took up to 38 calls in the demos, while an agent that goes round
+ * in circles stops only here.
  */
 export const CHAT_MAX_STEPS = 100;
 
@@ -112,55 +36,4 @@ export interface UserInfo {
   name: string;
   email: string;
   role: string;
-}
-
-export interface AgentDelegateConfig {
-  userToken: string;
-  userInfo?: UserInfo;
-  workflowId?: number;
-  workflowName?: string;
-  computingUnitId?: number;
-  // The warehouse the delegating user has picked in the workspace. Unlike the
-  // rest of this config it is not fixed at creation: each prompt carries the
-  // current pick, so a run always writes into what the user has selected now
-  // (#7751).
-  warehouseId?: number;
-}
-
-export interface AgentSettingsApi {
-  maxOperatorResultCharLimit?: number;
-  maxOperatorResultCellCharLimit?: number;
-  operatorResultSerializationMode?: "tsv";
-  toolTimeoutSeconds?: number;
-  executionTimeoutMinutes?: number;
-  disabledTools?: string[];
-  maxSteps?: number;
-}
-
-export interface AgentInfo {
-  id: string;
-  name: string;
-  modelType: string;
-  state: AgentState;
-  createdAt: Date;
-  delegate?: AgentDelegateConfig;
-  settings?: AgentSettingsApi;
-}
-
-export interface CreateAgentRequest {
-  modelType: string;
-  name?: string;
-  workflowId?: number;
-  computingUnitId?: number;
-  settings?: AgentSettingsApi;
-}
-
-export interface UpdateAgentSettingsRequest {
-  maxOperatorResultCharLimit?: number;
-  maxOperatorResultCellCharLimit?: number;
-  operatorResultSerializationMode?: "tsv";
-  toolTimeoutSeconds?: number;
-  executionTimeoutMinutes?: number;
-  disabledTools?: string[];
-  maxSteps?: number;
 }

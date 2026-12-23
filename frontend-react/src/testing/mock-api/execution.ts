@@ -157,8 +157,8 @@ export interface MockExecutionRecord {
   bookmarked: boolean;
   /** Its runtime statistics: each operator's running totals, sampled while it ran. */
   statistics: MockStatistics[];
-  /** What it failed with, as its log says it: each error with the operator that failed. */
-  errors: { operatorId?: string; message: string }[];
+  /** What it failed with, as its log says it: each error with the operator that failed, and where it was raised. */
+  errors: { operatorId?: string; message: string; details?: string }[];
   /** What its operators said on their consoles, each message in a line. */
   console: { operatorId: string; title: string }[];
   /**

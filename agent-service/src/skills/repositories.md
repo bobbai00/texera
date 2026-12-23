@@ -43,7 +43,7 @@ Before you build, plan the steps and say them in a few lines: for each step, the
 - When the person's data already holds what the repository computes from other inputs, such as each cell's brain region where the repository looks regions up in an atlas, use that column, and say so at the end.
 - Keep the repository's names where they still fit: what the function does, in its words, as the operation's name, and the names of the columns it makes.
 - Read the code into the `code` port of every operation that does a step of the repository's code, a Texera operator as well as a UDF: `{"code": [{"rid": <its rid>, "file": "<the file's path>", "symbol": "<the function>"}]}`. An operation that does the work of two functions reads both. One that only loads the person's data reads none.
-- Write the operations in batches, as the `texera-workflows` skill says: a batch up to where you can check what the code gives, then the next. A batch is executed once it is written: read the line of each operation and the records of the last, and check them before you write on, such as that the counts add up to the rows that went in.
+- Write the operations in batches, as the `texera-workflows` skill says: a batch up to where you can check what the code gives, then the next. Execute up to the last operation of a batch once it is written: read the counts of each operation and the rows of the last, and check them before you write on, such as that the counts add up to the rows that went in.
 
 ## Answering
 

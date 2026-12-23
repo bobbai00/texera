@@ -537,31 +537,6 @@ class WorkflowServiceSpec extends AnyFlatSpec with Matchers with BeforeAndAfterA
     service.lifecycle.reportedStates.last shouldBe Some(COMPLETED)
   }
 
-  it should "count a request among those watching the workflow while it runs, and let go of it as of a session" in {
-    val service = new TestWorkflowService(6L)
-    val execution = newExecution()
-    service.executionService.onNext(execution)
-    execution.executionStateStore.metadataStore.updateState(_.withState(RUNNING))
-
-    service.watching {
-      // Counted before the request does anything, and until it is over.
-      service.lifecycle.increaseCount shouldBe 1
-      service.lifecycle.reportedStates shouldBe empty
-      "answered"
-    } shouldBe "answered"
-    // Let go of as a session that disconnects is, with the state its run is in: a run still
-    // running is what keeps the clean-up from being armed for a workflow nobody watches.
-    service.lifecycle.increaseCount shouldBe 1
-    service.lifecycle.reportedStates shouldBe Seq(Some(RUNNING))
-
-    // A request that fails is let go of too, and its failure is its caller's.
-    val failure = new IllegalStateException("the request failed")
-    (the[IllegalStateException] thrownBy service.watching[Unit](throw failure)) should
-      be theSameInstanceAs failure
-    service.lifecycle.increaseCount shouldBe 2
-    service.lifecycle.reportedStates shouldBe Seq(Some(RUNNING), Some(RUNNING))
-  }
-
   it should "dispose its own, the execution's and the result service's subscriptions" in {
     val service = new TestWorkflowService(5L)
     val ownSubscription = new TrackingDisposable

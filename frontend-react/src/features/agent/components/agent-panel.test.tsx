@@ -471,15 +471,18 @@ describe("AgentPanel", () => {
         toolResults: [
           {
             toolCallId: "c1",
-            output: JSON.stringify({
-              rid: 21,
-              kind: "external-resource",
-              name: "brainglobe-utils",
-              description: "Shared general purpose tools for the BrainGlobe project",
-              url: "https://github.com/brainglobe/brainglobe-utils",
-              revision: "9f3b2c1d8e7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c",
-              fileCount: 87,
-            }),
+            output: {
+              text: "{}",
+              resource: {
+                rid: 21,
+                kind: "external-resource",
+                name: "brainglobe-utils",
+                description: "Shared general purpose tools for the BrainGlobe project",
+                url: "https://github.com/brainglobe/brainglobe-utils",
+                revision: "9f3b2c1d8e7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c",
+                fileCount: 87,
+              },
+            },
           },
         ],
       },
@@ -559,8 +562,8 @@ describe("AgentPanel", () => {
 
   it("asks before it goes on in manual mode, takes the pick, and asks nothing more once Auto is chosen", async () => {
     db.agent.asks = {
-      question: "Add 2 operators to the workflow?",
-      details: ["Add CSV File Scan", "Add Limit"],
+      question: "Share the workflow Heavy penguins?",
+      details: ["Alice may view it", "Bob may edit it"],
       options: [{ label: "Approve" }, { label: "Decline" }],
     };
     db.agent.answer = ({ content }) => [{ content: `Answered: ${content}` }];
@@ -572,8 +575,8 @@ describe("AgentPanel", () => {
     expect(mode()).toHaveAccessibleName("Mode: Manual");
 
     await user.type(box(), "Build it{Enter}");
-    expect(within(await asked()).getByText("Add 2 operators to the workflow?")).toBeVisible();
-    expect(within(await asked()).getByText("Add Limit")).toBeVisible();
+    expect(within(await asked()).getByText("Share the workflow Heavy penguins?")).toBeVisible();
+    expect(within(await asked()).getByText("Bob may edit it")).toBeVisible();
     await user.click(within(await asked()).getByRole("button", { name: "Decline" }));
 
     expect(await screen.findByText("Answered: Build it")).toBeInTheDocument();

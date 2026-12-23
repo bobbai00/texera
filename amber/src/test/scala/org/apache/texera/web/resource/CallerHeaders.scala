@@ -30,10 +30,7 @@ import javax.ws.rs.core.HttpHeaders
   */
 object CallerHeaders {
 
-  /**
-    * The headers of a request for user `uid`, as the Dashboard service and the agent service
-    * send them.
-    */
+  /** The headers of a request for user `uid`, as the Dashboard service sends them. */
   def of(uid: Int): HttpHeaders = holding(Map(HeaderField.UserId -> uid.toString))
 
   /** The headers of a request that names no user. */

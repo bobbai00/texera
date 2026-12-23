@@ -25,7 +25,7 @@ import type { Execution, ExecutionOperator, ExecutionResult, ExecutionState } fr
 import { nameOf } from "@/lib/workflow/diff";
 import { upstreamFirst } from "@/lib/workflow/graph";
 import { resultIdOf, type ResultNode, resultsOf, type WorkflowContent } from "@/lib/workflow/model";
-import type { Backend, ExecutionEntry, KeptResult, StatisticsSample } from "./backend";
+import type { Backend, ExecutionEntry, KeptResult, LoggedError, StatisticsSample } from "./backend";
 import { Refusal } from "./http";
 import { columnsOf, isChart } from "./workflow-graph";
 
@@ -99,6 +99,12 @@ export async function executionOf(
   };
 }
 
+/** An operator's error as it is told: with the traceback of Python code, which says the line it was raised at. */
+function saidOf({ message, details = "" }: LoggedError): string {
+  const traceback = details.trimEnd();
+  return traceback.endsWith(message) ? traceback : message;
+}
+
 /**
  * What each operator of an execution did, in the order the rows go through them. What was not recorded, or what this
  * user may not read, is left out: where the execution stands is told all the same.
@@ -122,8 +128,8 @@ async function operatorsOf(
     last.set(sample.operatorId, sample);
   }
   const failedWith = new Map(Object.entries(problems));
-  for (const { operatorId, message } of errors) {
-    if (operatorId && !failedWith.has(operatorId)) failedWith.set(operatorId, message);
+  for (const error of errors) {
+    if (error.operatorId && !failedWith.has(error.operatorId)) failedWith.set(error.operatorId, saidOf(error));
   }
   const names = new Map(content.operations.map(operation => [operation.id, nameOf(operation)]));
   const operators = [...new Set([...last.keys(), ...failedWith.keys()])].map((operatorId): ExecutionOperator => {
@@ -182,10 +188,10 @@ export async function resultPage(
   const result = idOf(kept);
   if (isChart(kept)) {
     const notDrawn = await whyNotDrawn(executionId, kept, backend, token);
-    return { result, columns: [], rows: [], totalRows: 0, chart: true, ...(notDrawn !== undefined && { notDrawn }) };
+    return { result, columns: [], totalRows: 0, chart: true, ...(notDrawn !== undefined && { notDrawn }), rows: [] };
   }
   const { table, schema, rowCount } = await backend.resultPage(executionId, kept, page, rows, token);
-  return { result, columns: columnsOf(schema), rows: table, totalRows: rowCount };
+  return { result, columns: columnsOf(schema), totalRows: rowCount, rows: table };
 }
 
 /** The id a result an execution keeps has on its workflow. */

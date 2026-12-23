@@ -23,7 +23,7 @@ description: Write the code of an R UDF operator - the table API and the tuple A
 
 # R UDF operators
 
-An R UDF operator (`RUDF`) executes R code you write. Prefer an operator that does the task without code when there is one: `list_operator_types` names them. Read the type's settings with `get_operator_schema` before you add one.
+An R UDF operator (`RUDF`) executes R code you write. Prefer an operator that does the task without code when there is one: `list_operator_types` names them. Read the type's settings with `get_operator_schemas` before you add one.
 
 There are two APIs.
 

@@ -73,8 +73,6 @@ case class AskingAgent(
   *                      the whole workflow.
   * @param agent         the agent that asks for the run for its user; None for a run a person
   *                      asks for themselves
-  * @param approverUid   who approved the run before it was asked for, when the agent asked
-  *                      someone in the chat
   */
 case class CreateExecutionRequest(
     wid: Long,
@@ -86,7 +84,5 @@ case class CreateExecutionRequest(
     warehouseId: Option[Int],
     replayFromExecution: Option[ReplayExecutionInfo],
     target: Option[String] = None,
-    agent: Option[AskingAgent] = None,
-    @JsonDeserialize(contentAs = classOf[java.lang.Integer])
-    approverUid: Option[Int] = None
+    agent: Option[AskingAgent] = None
 )

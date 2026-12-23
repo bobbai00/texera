@@ -309,7 +309,6 @@ function Editor({
             workflowId={workflowId}
             userId={signedIn.userId}
             chatId={chat}
-            warehouseId={execution.warehouse?.id}
             attach={file => attachToChat(file, working?.id)}
             about={about}
             onAbout={setAbout}

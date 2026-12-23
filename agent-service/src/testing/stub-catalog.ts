@@ -31,12 +31,7 @@
 //   - the first message a person sends names a conversation that is still called "New chat";
 //   - a message's content is stored as it was sent and answered so, with the keys of every object in the order they
 //     came in. What is kept beside it, `meta`, is kept as PostgreSQL's jsonb keeps a value: an object comes back with
-//     its keys in jsonb's order, by length and then by letter, whatever order they were sent in;
-//   - an external resource is read by its rid as a resource of any kind is (ResourceAccess.check, then
-//     ResourcesResource.require): one that is not there, or that the caller may not read, is "No resource <rid>.",
-//     and a rid of another kind, such as a conversation the caller reads, is "No external resource <rid>.", both 404;
-//   - a dataset or a model is read the same way, by its rid alone or with its kind, and so is a version of one, which
-//     its resource not having is "The <kind> <name> has no version <vno>.", 404.
+//     its keys in jsonb's order, by length and then by letter, whatever order they were sent in.
 
 import { extractUserFromToken, validateToken } from "../api/auth-api";
 
@@ -80,33 +75,6 @@ export interface StubConversation {
   messages: StubMessage[];
   /** What it read: each resource's rid, with the uid of whoever recorded it. */
   reads: { rid: number; by: number }[];
-}
-
-/** An external resource as the catalog keeps it: a repository on GitHub, pinned at one commit. */
-export interface StubExternalResource {
-  rid: number;
-  name: string;
-  description?: string;
-  owner: Person;
-  creationTime: string;
-  url: string;
-  revision: string;
-  fileCount: number;
-  /** Who it is shared with, by uid. */
-  access: Map<number, "READ" | "WRITE">;
-}
-
-/** A dataset or a model, as far as the catalog's routes for it go: its versions by their numbers. */
-export interface StubVersioned {
-  rid: number;
-  kind: "dataset" | "model";
-  name: string;
-  owner: Person;
-  creationTime: string;
-  /** The numbers of its versions, from 1. */
-  vnos: number[];
-  /** Who it is shared with, by uid. */
-  access: Map<number, "READ" | "WRITE">;
 }
 
 /** A request the catalog was sent, as far as tests look at one. */
@@ -162,8 +130,6 @@ const refusal = (status: number, code: string, message: string) => answer(status
 
 export class StubCatalog {
   readonly conversations = new Map<number, StubConversation>();
-  readonly externalResources = new Map<number, StubExternalResource>();
-  readonly versioned = new Map<number, StubVersioned>();
   /** The names of the workflows the catalog knows, by rid. One it does not know is called "Workflow <rid>". */
   readonly workflows = new Map<number, string>();
   /** The resources nobody may read, by rid: recording that a conversation read one is refused. */
@@ -213,68 +179,13 @@ export class StubCatalog {
     return rid;
   }
 
-  /**
-   * Adds a repository as an external resource of someone's, as `add_external_resource` does at the catalog.
-   * @returns its rid
-   */
-  addExternalResource(
-    owner: string,
-    {
-      name,
-      url,
-      revision,
-      description,
-      fileCount = 1,
-    }: Pick<StubExternalResource, "name" | "url" | "revision"> &
-      Partial<Pick<StubExternalResource, "description" | "fileCount">>
-  ): number {
-    const rid = this.nextRid++;
-    this.externalResources.set(rid, {
-      rid,
-      name,
-      ...(description && { description }),
-      owner: personOf(owner),
-      creationTime: new Date().toISOString(),
-      url,
-      revision,
-      fileCount,
-      access: new Map(),
-    });
-    return rid;
-  }
-
-  /** Adds a dataset or a model of someone's with as many versions as asked, numbered from 1. @returns its rid */
-  addVersioned(
-    owner: string,
-    { kind, name, versions }: Pick<StubVersioned, "kind" | "name"> & { versions: number }
-  ): number {
-    const rid = this.nextRid++;
-    this.versioned.set(rid, {
-      rid,
-      kind,
-      name,
-      owner: personOf(owner),
-      creationTime: new Date().toISOString(),
-      vnos: Array.from({ length: versions }, (_, index) => index + 1),
-      access: new Map(),
-    });
-    return rid;
-  }
-
-  /**
-   * Shares a conversation, an external resource, a dataset or a model with someone, as its owner does at the
-   * catalog, or changes what they were given.
-   */
+  /** Shares a conversation with someone, as its owner does at the catalog, or changes what they were given. */
   share(rid: number, withToken: string, privilege: "READ" | "WRITE"): void {
-    this.shared(rid).access.set(personOf(withToken).uid, privilege);
+    this.conversations.get(rid)!.access.set(personOf(withToken).uid, privilege);
   }
 
   unshare(rid: number, withToken: string): void {
-    this.shared(rid).access.delete(personOf(withToken).uid);
-  }
-
-  private shared(rid: number): { access: Map<number, "READ" | "WRITE"> } {
-    return (this.conversations.get(rid) ?? this.externalResources.get(rid) ?? this.versioned.get(rid))!;
+    this.conversations.get(rid)!.access.delete(personOf(withToken).uid);
   }
 
   /** Appends messages as someone, whatever the conversation holds by then: as another client of the catalog would. */
@@ -343,16 +254,7 @@ export class StubCatalog {
     if (!url.pathname.startsWith("/api/v1/")) return refusal(404, "404", "HTTP 404 Not Found");
     if (!caller) return refusal(401, "401", "Credentials are required to access this resource.");
 
-    const [, collection, id, part, vno] = path.split("/");
-    if (collection === "external-resources" && part === undefined && request.method === "GET") {
-      return this.externalResource(Number(id), caller);
-    }
-    if (collection === "resources" && part === undefined && request.method === "GET") {
-      return this.resource(Number(id), caller);
-    }
-    if ((collection === "datasets" || collection === "models") && part === "versions" && request.method === "GET") {
-      return this.version(collection === "datasets" ? "dataset" : "model", Number(id), Number(vno), caller);
-    }
+    const [, collection, id, part] = path.split("/");
     const conversation = collection === "conversations" ? this.conversations.get(Number(id)) : undefined;
     const level = !conversation
       ? "NONE"
@@ -420,60 +322,6 @@ export class StubCatalog {
 
     return refusal(404, "404", "HTTP 404 Not Found");
   }
-
-  /** A resource of any kind as the catalog answers one by its rid alone, to someone who may read it. */
-  private resource(rid: number, caller: Person): Response {
-    const found = this.versioned.get(rid) ?? this.externalResources.get(rid) ?? this.conversations.get(rid);
-    const level = levelOf(found, caller);
-    if (!found || level === "NONE") return refusal(404, "not_found", `No resource ${rid}.`);
-    const kind = "kind" in found ? found.kind : this.externalResources.has(rid) ? "external-resource" : "conversation";
-    const { name, creationTime, owner } = found;
-    return answer(200, { rid, kind, name, creationTime, owner, isPublic: false, accessLevel: level });
-  }
-
-  /** A version of a dataset or a model, as the catalog answers it to someone who may read its resource. */
-  private version(kind: StubVersioned["kind"], rid: number, vno: number, caller: Person): Response {
-    const resource = this.versioned.get(rid) ?? this.externalResources.get(rid) ?? this.conversations.get(rid);
-    if (!resource || levelOf(resource, caller) === "NONE") return refusal(404, "not_found", `No resource ${rid}.`);
-    if (!("kind" in resource) || resource.kind !== kind) return refusal(404, "not_found", `No ${kind} ${rid}.`);
-    if (resource.kind !== kind) return refusal(404, "not_found", `No ${kind} ${rid}.`);
-    if (!resource.vnos.includes(vno)) {
-      return refusal(404, "not_found", `The ${kind} ${resource.name} has no version ${vno}.`);
-    }
-    return answer(200, { rid, vno, creationTime: resource.creationTime, name: `v${vno}` });
-  }
-
-  /** An external resource as the catalog answers it to someone who may read it. */
-  private externalResource(rid: number, caller: Person): Response {
-    const resource = this.externalResources.get(rid);
-    const level = levelOf(resource ?? this.conversations.get(rid) ?? this.versioned.get(rid), caller);
-    if (level === "NONE") return refusal(404, "not_found", `No resource ${rid}.`);
-    if (!resource) return refusal(404, "not_found", `No external resource ${rid}.`);
-    const { name, description, owner, creationTime, url, revision, fileCount } = resource;
-    return answer(200, {
-      rid,
-      kind: "external-resource",
-      name,
-      ...(description && { description }),
-      creationTime,
-      owner,
-      isPublic: false,
-      accessLevel: level,
-      provider: "github",
-      url,
-      revision,
-      fileCount,
-    });
-  }
-}
-
-/** What someone may do with a resource: none with one that is not there. */
-function levelOf(
-  resource: { owner: Person; access: Map<number, "READ" | "WRITE"> } | undefined,
-  caller: Person
-): "OWN" | "READ" | "WRITE" | "NONE" {
-  if (!resource) return "NONE";
-  return resource.owner.uid === caller.uid ? "OWN" : (resource.access.get(caller.uid) ?? "NONE");
 }
 
 function personOf(token: string): Person {

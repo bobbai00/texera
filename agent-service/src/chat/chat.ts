@@ -21,8 +21,8 @@
 // starts, lists, names, shares and ends chats there, and the catalog says who may read a chat and who may write in
 // it. What this service adds is the chat while people have it open: everyone who has it open sees each message and
 // each step of the agent's answer as it comes, and the agent answers one message at a time, in the name of the
-// person who wrote it. With their token it reads their datasets and models, changes the workflow, executes it, and
-// keeps the chat's messages.
+// person who wrote it. With their token it reads their datasets and models, changes the workflow, asks for its
+// executions, and keeps the chat's messages.
 //
 // What a chat is, and every message of it, is kept in the chat store (chat-store.ts) and nowhere else. A Chat here
 // is a chat that someone has open in this process: the people who have it open, the answer under way, and the agent,
@@ -316,8 +316,8 @@ export class Chat {
   private taken: ChatAuthor | undefined;
   /** Whose message the agent is answering, as everyone is told: once the catalog said that they may write here. */
   private turnOf: ChatAuthor | undefined;
-  /** What everyone was last told the chat is called, builds and executes on. */
-  private told: { title: string; workflowId?: number; computingUnitId?: number };
+  /** What everyone was last told the chat is called and builds. */
+  private told: { title: string; workflowId?: number };
   private destroyed = false;
 
   constructor(stored: StoredChat, agent: TexeraAgent, messages: ChatMessages) {
@@ -326,11 +326,7 @@ export class Chat {
     this.kept = kept;
     this.agent = agent;
     this.messages = messages;
-    this.told = {
-      title: kept.title,
-      workflowId: kept.workflowId,
-      computingUnitId: agent.getDelegateConfig()?.computingUnitId,
-    };
+    this.told = { title: kept.title, workflowId: kept.workflowId };
   }
 
   /** Whether the chat is of any use here still: someone has it open, or a message of it is being answered. */
@@ -351,7 +347,6 @@ export class Chat {
   /** The chat as one person who has it open is told it: with what they may do with it. */
   info({ accessLevel }: Pick<ChatMember, "accessLevel">): ChatInfo {
     const { id, workflowId, title, modelType, createdBy, createdAt } = this.kept;
-    const { computingUnitId } = this.agent.getDelegateConfig() ?? {};
     const asking = this.agent.getAsking();
     return {
       id,
@@ -362,7 +357,6 @@ export class Chat {
       createdAt,
       state: this.turnOf ? AgentState.GENERATING : this.agent.getState(),
       ...(this.turnOf && { turnOf: this.turnOf }),
-      ...(computingUnitId !== undefined && { computingUnitId }),
       ...(asking && { asking }),
       accessLevel,
     };
@@ -408,7 +402,7 @@ export class Chat {
       if (!(await this.mayWrite(key, member))) return;
       if (command.type === "mode") {
         if (command.mode === "manual" || command.mode === "auto") this.agent.setMode(command.mode);
-      } else if (!this.agent.decide(String(command.id), Number(command.option), member.user.uid)) {
+      } else if (!this.agent.decide(String(command.id), Number(command.option))) {
         this.tell(key, { type: "error", message: "The agent is not waiting for that any more." });
       }
       return;
@@ -434,7 +428,7 @@ export class Chat {
     }
     const references = referencesOf(command.references, this.kept.workflowId);
     const mode = command.mode === "manual" ? "manual" : "auto";
-    await this.answer(key, member, content, references, command.warehouseId, mode);
+    await this.answer(key, member, content, references, mode);
   }
 
   /**
@@ -476,7 +470,6 @@ export class Chat {
     member: ChatMember,
     content: string,
     references: Reference[],
-    warehouseId: unknown,
     mode: AgentMode
   ): Promise<void> {
     this.taken = authorOf(member.user);
@@ -491,22 +484,18 @@ export class Chat {
       this.turnOf = this.taken;
       // The catalog calls a chat nobody has named after the first thing a person says in it.
       const first = this.messages.none;
-      // What the person's page chose as the warehouse of their executions, which each message says anew.
-      this.agent.setDelegateWarehouse(typeof warehouseId === "number" ? warehouseId : undefined);
       // A step is told once the messages it adds to the chat are kept: what everyone is told is what the store holds.
-      this.agent.setStepCallback((_step, messages) => {
+      this.agent.setStepCallback(messages => {
         if (messages.length === 0) return;
         // The first message is in the chat: everyone is told the chat again, as it is called now.
         if (first && last === undefined) naming = this.renew(member.token);
         last = messages;
         this.broadcast({ type: "step", step: chatStepOf(messages, false) });
-        // A step may have chosen where the agent executes: everyone's page then follows.
-        if (this.agent.getDelegateConfig()?.computingUnitId !== this.told.computingUnitId) this.tellChat();
       });
       // What the agent waits on the person for is part of the chat as everyone is told it.
       this.agent.setAskingCallback(() => this.tellChat());
       this.tellChat();
-      await this.agent.sendMessage(content, "chat", { token: member.token, author: member.user, references, mode });
+      await this.agent.sendMessage(content, { token: member.token, author: member.user, references, mode });
     } catch (error) {
       log.error({ chatId: this.id, err: error }, "a turn failed");
       movedOn = error instanceof ConversationMovedOn;
@@ -556,11 +545,7 @@ export class Chat {
   }
 
   private tellChat(): void {
-    this.told = {
-      title: this.kept.title,
-      workflowId: this.kept.workflowId,
-      computingUnitId: this.agent.getDelegateConfig()?.computingUnitId,
-    };
+    this.told = { title: this.kept.title, workflowId: this.kept.workflowId };
     for (const [key, member] of [...this.members]) this.tell(key, { type: "chat", chat: this.info(member) });
   }
 
@@ -584,7 +569,6 @@ export class Chat {
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
-    this.agent.stop();
     this.agent.destroy();
     this.members.clear();
   }
@@ -612,36 +596,22 @@ let modelOf = gatewayModel;
 //     taken as cut off (turnCutOffIn), and its next message ends that answer. An answer under way at another
 //     replica looks the same from here.
 //
-// Besides these, a process holds only what it can read or make again: its copy of the chat's messages
-// (ChatMessages), and the results of the executions the agent made, which the agent keeps to read again without
-// executing (the agent's WorkflowResultState). A chat that is opened anew has none of those results, and
-// `get_operator_result` says so. Everything else is the store's, and is read from it whenever a chat is opened.
+// Besides these, a process holds only what it can read or make again: its copy of the chat's messages (ChatMessages)
+// and the agent's tools. Everything else is the store's, and is read from it whenever a chat is opened.
 
 /** The chats that are open here, by id. Each is made from what the store holds, and made again once it is gone. */
 const open = new Map<number, Chat>();
-/** The chats being opened, so that two people who open one at the same moment are given the same. */
-const opening = new Map<number, Promise<Chat>>();
 
 /**
  * Opens a chat here that is not open yet, for someone who may read it: made from what the store holds, with an agent
- * that goes on from the chat's messages. It is made once for however many people open it at the same moment.
+ * that goes on from the chat's messages.
  */
-function opened(stored: StoredChat, token: string, user: UserInfo): Promise<Chat> {
-  let making = opening.get(stored.id);
-  if (!making) {
-    making = make(stored, token, user).finally(() => opening.delete(stored.id));
-    opening.set(stored.id, making);
-  }
-  return making;
-}
-
-async function make(stored: StoredChat, token: string, user: UserInfo): Promise<Chat> {
+function opened(stored: StoredChat, token: string): Chat {
   const { id, modelType, workflowId, workflowName } = stored;
   const messages = new ChatMessages(id);
-  let chat: Chat | undefined;
   // The store is asked in the name of whoever the agent works for now: the person whose message it answers, and
   // before the first of them, whoever opened the chat.
-  const asking = () => agent.getDelegateConfig()?.userToken ?? token;
+  const asking = () => agent.getDelegateConfig().userToken;
   // The agent's conversation is the chat's messages in the store: it reads them there, and adds to them there.
   const conversation: Conversation = {
     rid: id,
@@ -657,36 +627,17 @@ async function make(stored: StoredChat, token: string, user: UserInfo): Promise<
         throw new ConversationMovedOn();
       }
     },
-    setWorkflow: async startedId => {
-      const kept = await chatStore(asking()).setWorkflow(id, startedId);
-      chat?.keptAs(kept);
-    },
+    setWorkflow: async startedId => chat.keptAs(await chatStore(asking()).setWorkflow(id, startedId)),
     recordRead: resourceId => chatStore(asking()).recordRead(id, resourceId),
   };
-  const agent: TexeraAgent = new TexeraAgent({
-    model: modelOf(modelType, token),
-    modelType,
+  const agent = new TexeraAgent({
     agentId: String(id),
     agentName: chatAgentName,
-    userToken: token,
-    // The model is reached in the name of whoever a turn is for.
     modelFor: userToken => modelOf(modelType, userToken),
-    conversational: true,
     conversation,
+    delegate: { userToken: token, workflowId, workflowName },
   });
-  try {
-    await agent.initialize();
-    agent.setDelegateConfig({
-      userToken: token,
-      userInfo: user,
-      ...(workflowId !== undefined && { workflowId, ...(workflowName && { workflowName }) }),
-    });
-    await agent.resume();
-  } catch (error) {
-    agent.destroy();
-    throw error;
-  }
-  chat = new Chat(stored, agent, messages);
+  const chat = new Chat(stored, agent, messages);
   open.set(id, chat);
   return chat;
 }
@@ -714,9 +665,7 @@ export async function joinChat(
   const user = userOf(token);
   const stored = Number.isInteger(id) ? await chatStore(token!).load(id) : undefined;
   if (!stored) throw new ChatRefusal(404, NO_SUCH_CHAT);
-  // A chat that is open is joined in the same breath as it is found, and one that is made now as soon as it is
-  // made: so it is not dropped in between as a chat nobody has open.
-  const chat = open.get(stored.id) ?? (await opened(stored, token!, user));
+  const chat = open.get(stored.id) ?? opened(stored, token!);
   await chat.join(key, { user, token: token!, accessLevel: stored.accessLevel, ...link }, stored);
   return chat;
 }
@@ -732,7 +681,6 @@ export function chatOf(id: number): Chat | undefined {
  */
 export function _closeChatsForTests(): void {
   for (const chat of [...open.values()]) drop(chat);
-  opening.clear();
 }
 
 /** Has the chats' agents think with another model than the gateway's. Used by tests, which script one. */

@@ -20,11 +20,14 @@
 // For tests only. A stand-in for the Texera MCP Server (mcp-service), served over MCP's streamable HTTP as that
 // server is: it keeps nothing between requests, answers POST only, refuses a request without an Authorization
 // header, and makes each call as whoever the request's headers say. What a test reads of it is which tool was
-// called, with which arguments, and with which Authorization and Texera-Conversation headers.
+// called, with which arguments, and what the request's headers said of who asks.
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { YAML } from "bun";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 /** A tool as the server lists it. */
 export interface StubTool {
@@ -35,13 +38,42 @@ export interface StubTool {
   annotations?: { readOnlyHint: boolean };
 }
 
+/** What a request says of who asks, by its headers: only those it had. */
+interface Asking {
+  agent?: string;
+  mode?: string;
+  conversation?: string;
+  message?: string;
+}
+
 /** A call the server was sent, with what its request carried. */
-export interface StubCall {
+export interface StubCall extends Asking {
   name: string;
   arguments: Record<string, unknown>;
   authorization: string;
-  /** The request's Texera-Conversation header, when it had one. */
-  conversation?: string;
+}
+
+/** What a call is answered with: the words of its result, and whether it failed. */
+export interface StubAnswer {
+  text: string;
+  isError?: boolean;
+}
+
+/** The headers a request may carry of who asks (core.tsp in api/catalog). */
+const askingHeaders: Record<keyof Asking, string> = {
+  agent: "Texera-Agent",
+  mode: "Texera-Agent-Mode",
+  conversation: "Texera-Conversation",
+  message: "Texera-Message",
+};
+
+function askingOf(headers: Headers): Asking {
+  return Object.fromEntries(
+    Object.entries(askingHeaders).flatMap(([key, header]) => {
+      const value = headers.get(header)?.trim();
+      return value ? [[key, value]] : [];
+    })
+  );
 }
 
 /** A tool that takes anything, as a test needs no more of one. */
@@ -51,6 +83,24 @@ export const stubTool = (name: string, description = `What ${name} does.`, readO
   inputSchema: { type: "object", properties: {}, additionalProperties: true },
   ...(readOnly !== undefined && { annotations: { readOnlyHint: readOnly } }),
 });
+
+/** As much of the contract of the Texera API as says which of its operations are tools. */
+interface Contract {
+  paths: Record<string, Record<string, { "x-mcp"?: { tool: string; description: string; readOnlyHint: boolean } }>>;
+}
+
+/** The tools the Texera MCP Server lists: the operations that the contract of the Texera API marks as tools. */
+export const texeraTools: StubTool[] = Object.values(
+  (
+    YAML.parse(
+      readFileSync(resolve(import.meta.dir, "../../../api/gen/openapi/texera.openapi.yaml"), "utf-8")
+    ) as Contract
+  ).paths
+).flatMap(operations =>
+  Object.values(operations).flatMap(({ "x-mcp": tool }) =>
+    tool ? [stubTool(tool.tool, tool.description, tool.readOnlyHint)] : []
+  )
+);
 
 export class StubMcpServer {
   /** Every call it was sent, in order. */
@@ -63,12 +113,12 @@ export class StubMcpServer {
   private readonly server: ReturnType<typeof Bun.serve>;
 
   /**
-   * @param tools  the tools it lists
-   * @param answer what a call is answered with: the words of its result, and whether it failed
+   * @param tools  the tools it lists: those of the Texera MCP Server, where none are given
+   * @param answer what a call is answered with
    */
   constructor(
-    private readonly tools: StubTool[],
-    private readonly answer: (call: StubCall) => { text: string; isError?: boolean } = call => ({
+    private readonly tools: StubTool[] = texeraTools,
+    private readonly answer: (call: StubCall) => StubAnswer | Promise<StubAnswer> = call => ({
       text: `${call.name} done`,
     })
   ) {
@@ -95,7 +145,6 @@ export class StubMcpServer {
     const authorization = request.headers.get("authorization")?.trim();
     if (!authorization) return refuse(401, "Unauthorized: the request has no Authorization header");
     if (request.method !== "POST") return refuse(405, "Method not allowed: the Texera MCP Server answers POST only");
-    const conversation = request.headers.get("texera-conversation")?.trim() || undefined;
 
     const server = new Server({ name: "stub-texera-mcp", version: "0.1.0" }, { capabilities: { tools: {} } });
     server.setRequestHandler(ListToolsRequestSchema, async () => {
@@ -107,10 +156,10 @@ export class StubMcpServer {
         name: params.name,
         arguments: params.arguments ?? {},
         authorization,
-        ...(conversation && { conversation }),
+        ...askingOf(request.headers),
       };
       this.calls.push(call);
-      const { text, isError } = this.answer(call);
+      const { text, isError } = await this.answer(call);
       return { content: [{ type: "text", text }], ...(isError && { isError: true }) };
     });
     const transport = new WebStandardStreamableHTTPServerTransport({

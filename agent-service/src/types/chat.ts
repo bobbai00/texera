@@ -91,15 +91,17 @@ export interface ChatStep {
 export type ChatAccess = "READ" | "WRITE" | "OWN";
 
 /**
- * How the agent goes about what makes or changes something of the person's, a workflow, its operators, a computing
- * unit, a dataset: in "manual" it asks them first and waits, and in "auto" it goes on by itself. Looking things up
- * and executing the workflow are never asked.
+ * How the agent goes about what the person may want a say in: in "manual" it asks them before it starts a workflow,
+ * chooses or makes a computing unit, keeps a dataset or shares something, and what it asks to execute waits until a
+ * person approves it; in "auto" it goes on by itself. Looking things up and changing the workflow are never asked: a
+ * change is a draft that everyone who has the workflow open sees at once.
  */
 export type AgentMode = "manual" | "auto";
 
 /**
- * What the agent waits on the person for, in manual mode, before it makes or changes something. The first option is
- * what the agent would do by itself: it is what switching to auto picks.
+ * What the agent waits on the person for, in manual mode, before it makes or shares something. The first option is what
+ * the agent would do by itself: it is what switching to auto picks. An execution that waits is not among these: the
+ * page finds it among the workflow's executions, by the conversation it was asked for in.
  */
 export interface Approval {
   /** What names it, for the answer to name back. */
@@ -126,8 +128,6 @@ export interface ChatInfo {
   state: AgentState;
   /** Whose message the agent is answering, while it is. */
   turnOf?: ChatAuthor;
-  /** The computing unit the agent executes on, once one is chosen. */
-  computingUnitId?: number;
   /** What the agent waits on the person for now, while it does: whoever may write in the chat answers it. */
   asking?: Approval;
   /** What the person who is told this may do with the chat. With READ they watch; they may not send a message. */
@@ -143,8 +143,8 @@ export interface ChatInfo {
  *             with one that says the answer was cut off.
  *   step      one step, as it is kept: a step that was told before is told again, by its id, once it is known to be
  *             the answer's last.
- *   chat      the chat again, when something of it changed: the answer under way, its name, its workflow, the unit
- *             it executes on, what the agent waits on the person for, or what the person told may do with it.
+ *   chat      the chat again, when something of it changed: the answer under way, its name, its workflow, what the
+ *             agent waits on the person for, or what the person told may do with it.
  *   error     what was refused or failed, in words. One that ends the socket is followed by its close: with code
  *             1008 when the person was refused, as one who may not read the chat, and with 1011 when the chat could
  *             not be opened for another reason, as while the catalog cannot be reached.
@@ -167,11 +167,6 @@ export type ChatCommand =
       content: string;
       /** What the person picked: datasets and models, and operators of the chat's workflow the message is about. */
       references?: Reference[];
-      /**
-       * The warehouse the person's page has chosen for their executions, where the deployment has them. Where to
-       * execute is the agent's to find and the person's to pick in the chat, so no unit is sent.
-       */
-      warehouseId?: number;
       /** How the agent goes about answering it. Without one, by itself. */
       mode?: AgentMode;
     }

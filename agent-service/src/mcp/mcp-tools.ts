@@ -24,18 +24,18 @@
 // The deployment names its servers in AGENT_MCP_SERVERS, as JSON: {"<name>": {"url": "http://...", "headers": {...}}}.
 //
 // The Texera MCP Server is reached the same way (texera-mcp.ts), with what a server from outside does not need: each
-// request to it carries the token of whoever the agent works for at that moment, and only some of its tools are
-// offered.
+// request to it carries the token of whoever the agent works for at that moment, only some of its tools are offered,
+// and the chat draws from what some of them answer.
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { dynamicTool, jsonSchema } from "ai";
+import { dynamicTool, jsonSchema, type ToolSet } from "ai";
 import { createLogger } from "../logger";
-import { createErrorResult } from "../agent/tools/tools-utility";
+import { createErrorResult, wordsForModel } from "../agent/tools/tools-utility";
 
 const log = createLogger("McpTools");
 
-/** How long a call to a server may take: a search of the literature is not quick. */
+/** How long a call to a server may take: a search of the literature, or a wait for an execution, is not quick. */
 const callTimeoutMs = 120_000;
 
 /**
@@ -44,14 +44,11 @@ const callTimeoutMs = 120_000;
  */
 export const mostAnswerChars = 8000;
 
-/**
- * The tools whose answers are read further than that: a file of a repository is read whole, up to what a module
- * usually holds, as a step is built from the code of the whole function and of what it calls.
- */
-export const mostAnswerCharsOf: Readonly<Record<string, number>> = { read_external_resource_file: 48_000 };
+/** How much of an answer is read of a tool whose answers are of use whole. */
+const mostWholeAnswerChars = 48_000;
 
-function upToTheMost(tool: string, text: string): string {
-  const most = mostAnswerCharsOf[tool] ?? mostAnswerChars;
+function upToTheMost(text: string, whole: boolean): string {
+  const most = whole ? mostWholeAnswerChars : mostAnswerChars;
   return text.length > most
     ? `${text.slice(0, most)}\n… (cut here: the answer was longer. Ask for less at a time.)`
     : text;
@@ -67,6 +64,13 @@ export interface McpServerConfig {
   headers?: Record<string, string> | (() => Record<string, string>);
   /** The only tools of the server that the agent is offered, by name. Every tool it lists, when none are named. */
   only?: readonly string[];
+  /** The tools whose answers are of use whole, by name, as a file of a repository is: they are read further. */
+  whole?: readonly string[];
+  /**
+   * What the chat draws from the answers of some of its tools, by the tool's name: each is given the answer, which is
+   * JSON, and gives what is kept beside the answer's words.
+   */
+  drawn?: Readonly<Record<string, (answer: never) => Record<string, unknown>>>;
 }
 
 /** A tool as a server lists it. */
@@ -81,10 +85,11 @@ interface ListedTool {
 /** What is asked of a server that is connected. */
 export interface McpConnection {
   listTools(): Promise<{ tools: ListedTool[] }>;
-  callTool(call: {
-    name: string;
-    arguments: Record<string, unknown>;
-  }): Promise<{ content?: unknown; isError?: boolean }>;
+  /** @param signal ends the call, as when the answer it is part of is stopped */
+  callTool(
+    call: { name: string; arguments: Record<string, unknown> },
+    signal?: AbortSignal
+  ): Promise<{ content?: unknown; isError?: boolean }>;
   /** Ends the connection, where there is one to end. */
   close?(): Promise<void>;
 }
@@ -122,8 +127,11 @@ async function connectTo(name: string, { url, headers }: McpServerConfig): Promi
   log.info({ server: name, url }, "connected to an MCP server");
   return {
     listTools: () => client.listTools() as Promise<{ tools: ListedTool[] }>,
-    callTool: call =>
-      client.callTool(call, undefined, { timeout: callTimeoutMs }) as Promise<{ content?: unknown; isError?: boolean }>,
+    callTool: (call, signal) =>
+      client.callTool(call, undefined, { timeout: callTimeoutMs, signal }) as Promise<{
+        content?: unknown;
+        isError?: boolean;
+      }>,
     close: () => client.close(),
   };
 }
@@ -136,9 +144,18 @@ function textOf(content: unknown): string {
     .join("\n");
 }
 
+/** What an answer says as JSON, or nothing for one that is not JSON. */
+function jsonIn(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
 export interface OutsideTools {
   /** The tools, by the names the agent calls them by. */
-  tools: Record<string, any>;
+  tools: ToolSet;
   /** Which server each tool is of. */
   serverOf: Record<string, string>;
   /**
@@ -150,6 +167,35 @@ export interface OutsideTools {
   unreachable: string[];
   /** Ends the connections to the servers: their tools answer nothing after it. */
   close(): Promise<void>;
+}
+
+/** A tool of a server, as the agent calls it: a call goes to the server, and its answer is the server's words. */
+function toolOf({ name, description, inputSchema }: ListedTool, config: McpServerConfig, connection: McpConnection) {
+  const whole = config.whole?.includes(name) ?? false;
+  const drawn = config.drawn?.[name];
+  return dynamicTool({
+    description: description ?? name,
+    inputSchema: jsonSchema(inputSchema),
+    toModelOutput: wordsForModel,
+    execute: async (input, { abortSignal }) => {
+      try {
+        const answered = await connection.callTool(
+          { name, arguments: (input ?? {}) as Record<string, unknown> },
+          abortSignal
+        );
+        const said = textOf(answered.content);
+        const text = upToTheMost(said, whole);
+        if (answered.isError) return createErrorResult(text);
+        // What the chat draws is of the whole answer, not of what the model reads of it.
+        const answer = drawn && jsonIn(said);
+        return drawn && answer ? { ...drawn(answer as never), text } : text;
+      } catch (error) {
+        // A call of an answer that was stopped ends with the answer.
+        abortSignal?.throwIfAborted();
+        return createErrorResult(error instanceof Error ? error.message : String(error));
+      }
+    },
+  });
 }
 
 /**
@@ -187,22 +233,7 @@ export async function loadOutsideTools(
         names.add(listed.name);
         outside.serverOf[listed.name] = server;
         if (listed.annotations?.readOnlyHint === true) outside.lookups.add(listed.name);
-        outside.tools[listed.name] = dynamicTool({
-          description: listed.description ?? listed.name,
-          inputSchema: jsonSchema(listed.inputSchema),
-          execute: async input => {
-            try {
-              const answer = await connection.callTool({
-                name: listed.name,
-                arguments: (input ?? {}) as Record<string, unknown>,
-              });
-              const text = upToTheMost(listed.name, textOf(answer.content));
-              return answer.isError ? createErrorResult(text) : text;
-            } catch (error) {
-              return createErrorResult(error instanceof Error ? error.message : String(error));
-            }
-          },
-        });
+        outside.tools[listed.name] = toolOf(listed, config, connection);
       }
     } catch (error) {
       log.warn({ server, err: error }, "an MCP server could not be reached: the agent works without it");

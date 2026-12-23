@@ -42,7 +42,6 @@ import {
   lineageOf,
   progressOf,
   readContent,
-  refusalOf,
   WorkflowDocument,
   writeContent,
 } from "./document";
@@ -972,45 +971,6 @@ describe("applyChanges", () => {
     applyChanges(mine.doc, base, next);
 
     expect(mine.content().notes[0]?.comments).toEqual([{ ...fromAda, content: "Use mm" }, fromGrace]);
-  });
-});
-
-describe("refusalOf", () => {
-  it("says why the room would refuse changes, and changes nothing", () => {
-    const mine = pipeline();
-    const before = progressOf(mine.doc);
-    const { base, next } = edited(mine.content(), copy => ({
-      ...copy,
-      reads: [...copy.reads, read("limit", "filter")],
-    }));
-
-    expect(refusalOf(mine.doc, base, next)).toBe("That would close a cycle: Filter → Limit → Filter.");
-
-    expect(isAt(mine.doc, before)).toBe(true);
-  });
-
-  it("finds nothing wrong with changes that keep the rules", () => {
-    const mine = pipeline();
-    const { base, next } = edited(mine.content(), copy => ({
-      ...copy,
-      operations: copy.operations.map(each => ({ ...each, name: `${each.name} again` })),
-    }));
-
-    expect(refusalOf(mine.doc, base, next)).toBeUndefined();
-  });
-
-  it("judges changes against the room as it is now, with what others changed since they were read", () => {
-    const mine = new WorkflowDocument(writtenAs(sampledContent()));
-    const { base, next } = edited(mine.content(), copy => ({
-      ...copy,
-      reads: [...copy.reads, read("sample", "filter")],
-    }));
-    expect(refusalOf(mine.doc, base, next)).toBeUndefined();
-
-    // Meanwhile, in the room: the sample reads the limit's result too, which closes a cycle with the change.
-    mine.read(read("limit", "sample"));
-
-    expect(refusalOf(mine.doc, base, next)).toBe("That would close a cycle: Filter → Limit → Sample → Filter.");
   });
 });
 

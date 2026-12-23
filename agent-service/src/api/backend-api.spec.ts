@@ -17,62 +17,14 @@
  * under the License.
  */
 
-import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
-import { fetchOperatorMetadata, getBackendConfig, type OperatorMetadata } from "./backend-api";
+import { expect, test } from "bun:test";
+import { getBackendConfig } from "./backend-api";
 
-const metadata: OperatorMetadata = { operators: [], groups: [] };
+test("getBackendConfig hands out a copy, so a caller cannot repoint the service endpoints", () => {
+  // The config is module-level state shared by every API client; returning the live object would
+  // let one caller's edit silently redirect everyone else's requests.
+  const first = getBackendConfig();
+  first.apiEndpoint = "http://evil.example.com";
 
-describe("getBackendConfig", () => {
-  test("exposes the four service endpoints", () => {
-    const config = getBackendConfig();
-
-    expect(Object.keys(config).sort()).toEqual([
-      "apiEndpoint",
-      "compileEndpoint",
-      "executionEndpoint",
-      "modelsEndpoint",
-    ]);
-  });
-
-  test("hands out a copy, so a caller cannot repoint the service endpoints", () => {
-    // The config is module-level state shared by every API client; returning the live object would
-    // let one caller's edit silently redirect everyone else's requests.
-    const first = getBackendConfig();
-    first.apiEndpoint = "http://evil.example.com";
-
-    expect(getBackendConfig().apiEndpoint).not.toBe("http://evil.example.com");
-  });
-});
-
-describe("fetchOperatorMetadata", () => {
-  afterEach(() => {
-    mock.restore();
-  });
-
-  test("reads the metadata from the dashboard service", async () => {
-    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify(metadata), { status: 200 })
-    );
-
-    const result = await fetchOperatorMetadata();
-
-    expect(result).toEqual(metadata);
-    const [url] = fetchSpy.mock.calls[0] as [string];
-    expect(url).toBe(`${getBackendConfig().apiEndpoint}/api/resources/operator-metadata`);
-  });
-
-  test("throws with the status when the metadata cannot be fetched", async () => {
-    spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response("down", { status: 503, statusText: "Service Unavailable" })
-    );
-
-    await expect(fetchOperatorMetadata()).rejects.toThrow(/Failed to fetch operator metadata: 503 Service Unavailable/);
-  });
-
-  test("lets a network failure surface rather than returning empty metadata", async () => {
-    // A silent empty result here would leave the agent believing the cluster has zero operators.
-    spyOn(globalThis, "fetch").mockRejectedValue(new Error("network down"));
-
-    await expect(fetchOperatorMetadata()).rejects.toThrow(/network down/);
-  });
+  expect(getBackendConfig().apiEndpoint).not.toBe("http://evil.example.com");
 });

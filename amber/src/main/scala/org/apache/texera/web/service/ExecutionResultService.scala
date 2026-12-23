@@ -282,9 +282,8 @@ class ExecutionResultService(
     // OperatorPortResultUriAvailable as soon as each port's storage doc
     // is materialized; if no subscriber is attached at that point the
     // URI is silently never kept, which means the results are computed
-    // just fine but can never be looked up. Today the WS and sync REST
-    // entry points both call attachToExecution before startWorkflow —
-    // keep that ordering.
+    // just fine but can never be looked up. WorkflowExecutionService
+    // calls attachToExecution before startWorkflow: keep that ordering.
     addSubscription(
       client.registerCallback[OperatorPortResultUriAvailable] { evt =>
         resultUris.add(evt.globalPortId, evt.uri)

@@ -17,10 +17,10 @@
  * under the License.
  */
 
-// What the agent finds for the user besides the workflow: their datasets and models with their versions and files,
-// the computing units they may execute on, and their warehouses. Every call is made with the user's own token, so the
-// agent sees exactly what they may see. Everything is asked of the services through the gateway. The bytes of a
-// file come by a link the File Service gives to whoever may read the file, as a download in the browser does.
+// What the agent finds for the user besides the workflow: their datasets and models with their versions and files, and
+// the computing units they may execute on. Every call is made with the user's own token, so the agent sees exactly what
+// they may see. Everything is asked of the services through the gateway. The bytes of a file come by a link the File
+// Service gives to whoever may read the file, as a download in the browser does.
 
 import { env } from "../config/env";
 import type { ResourceReference } from "../types/chat";
@@ -359,19 +359,4 @@ export async function createComputingUnit(
     },
   });
   return unitOf(created);
-}
-
-/**
- * The warehouse an execution keeps its results in, where the deployment keeps them in each user's own warehouses
- * and the user's page named none: their first one, made for them if they have none. Undefined where there are none.
- */
-export async function warehouseFor(token: string): Promise<number | undefined> {
-  const { enabled, warehouses } = await ask<{ enabled: boolean; warehouses: { whid: number }[] }>(
-    token,
-    "/warehouse/status"
-  );
-  if (!enabled) return undefined;
-  if (warehouses.length > 0) return warehouses[0].whid;
-  await ask<unknown>(token, "/warehouse", { json: { name: "default" } });
-  return (await ask<{ warehouses: { whid: number }[] }>(token, "/warehouse/status")).warehouses.at(0)?.whid;
 }

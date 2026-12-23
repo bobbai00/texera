@@ -72,7 +72,7 @@ model ExecutionOperator {
   @doc("How many rows it has put out. None where it was not computed, because the result of an operator after it was taken from an earlier execution.")
   outputRows: int64;
 
-  @doc("What it failed with; or, where the workflow cannot be executed as it is because of the operator, what is wrong with it.")
+  @doc("What it failed with, of Python code the whole traceback; or, where the workflow cannot be executed as it is because of the operator, what is wrong with it.")
   error?: string;
 
   @doc("What it warned of while it was executed, such as rows of a file it could not read.")
@@ -95,9 +95,6 @@ model ExecutionResult {
   @doc("Its columns. None for a chart.")
   columns: ResultColumn[];
 
-  @doc("The rows, each with its values by the columns' names. A long value is cut to a preview. None for a chart.")
-  rows: Record<unknown>[];
-
   @doc("How many rows the whole result has. None for a chart.")
   totalRows: int64;
 
@@ -106,6 +103,10 @@ model ExecutionResult {
 
   @doc("Why a chart could not be drawn, in its own words, such as a column it needs that was not named. An operator whose chart could not be drawn still completes.")
   notDrawn?: string;
+
+  // Last, so that a reader who cuts a long answer short still has what comes before.
+  @doc("The rows, each with its values by the columns' names. A long value is cut to a preview. None for a chart.")
+  rows: Record<unknown>[];
 }
 
 @doc("An execution of a workflow, as it stands when it is read.")
@@ -171,7 +172,7 @@ namespace Routes {
   @tag("Executions")
   @route("/workflows/{rid}/executions")
   interface ExecutionRoutes {
-    @doc("Execute a workflow as it stands on a computing unit, and wait a short while for the execution to end. The caller must be able to read the workflow and to use the unit. An execution that an agent asks for in manual mode waits until a person who may change the workflow approves it, and then executes the workflow as it stood when it was asked for.")
+    @doc("Execute a workflow as it stands on a computing unit, and wait a short while for the execution to end. The caller must be able to read the workflow and to use the unit. An execution that an agent asks for in manual mode waits until a person approves it, the caller or anyone who may change the workflow, and then executes the workflow as it stood when it was asked for.")
     @operationId("executeWorkflow")
     @post
     @extension("x-texera-permission", "read")

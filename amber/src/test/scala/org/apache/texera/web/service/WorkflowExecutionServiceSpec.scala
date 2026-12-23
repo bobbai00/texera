@@ -786,6 +786,71 @@ class WorkflowExecutionServiceSpec
     } finally run.close()
   }
 
+  /** What a worker of `storedSource` says of an error its operator raises, as `title`. */
+  private def raisedByTheSource(title: String): ConsoleMessage =
+    ConsoleMessage(
+      workerId = s"Worker:WF$testWid-stored-text-main-0",
+      timestamp = Timestamp(Instant.now),
+      msgType = ConsoleMessageType.ERROR,
+      source = "udf-v1:process_tuple:5",
+      title = title,
+      message = s"Traceback (most recent call last):\n  ...\n$title\n"
+    )
+
+  it should "fail a run at the first error an operator raises, when its plan says so" in {
+    val executionPlan = readBack(sourcePlan().copy(failsOnOperatorError = true))
+    val run = new UnitRun(executionPlan)
+    try {
+      run.service.startPlan(executionPlan, testUid.intValue()) shouldBe None
+      run.store.transitionTo(RUNNING)
+      val raised = raisedByTheSource("ValueError: 3")
+
+      run.engine.get.fire(raised)
+      run.engine.get.fire(raisedByTheSource("ValueError: 4"))
+
+      val state = run.store.metadataStore.getState
+      state.state shouldBe FAILED
+      state.fatalErrors shouldBe Seq(
+        WorkflowFatalError(
+          EXECUTION_FAILURE,
+          raised.timestamp,
+          "ValueError: 3",
+          raised.message,
+          "stored-text",
+          raised.workerId
+        )
+      )
+      run.engine.get.isActive shouldBe false
+      // The record has the operator's message by the time it hears of the run's end, after which
+      // it takes nothing.
+      run.recorder.told.take(4) shouldBe Seq(
+        StateChange("READY", Nil, None),
+        StateChange("RUNNING", Nil, None),
+        Console("stored-text", raised),
+        StateChange("FAILED", state.fatalErrors, None)
+      )
+      run.recorder.changes should have size 3
+      // The operator's failure is no failure of the unit's: the error handler is not asked.
+      run.errors shouldBe empty
+    } finally run.close()
+  }
+
+  it should "leave a run whose operator raises an error for a person to change it, when its plan does not say otherwise" in {
+    val executionPlan = readBack(sourcePlan())
+    val run = new UnitRun(executionPlan)
+    try {
+      run.service.startPlan(executionPlan, testUid.intValue()) shouldBe None
+      run.store.transitionTo(RUNNING)
+
+      run.engine.get.fire(raisedByTheSource("ValueError: 3"))
+
+      run.store.metadataStore.getState.state shouldBe RUNNING
+      run.store.metadataStore.getState.fatalErrors shouldBe empty
+      run.engine.get.isActive shouldBe true
+      titlesOn(run, "stored-text") shouldBe Seq("ValueError: 3")
+    } finally run.close()
+  }
+
   "WorkflowExecutionService.end" should
     "end a run in the state asked, with why, at the time it ends, and shut its engine down" in {
     val executionPlan = readBack(sourcePlan())
@@ -795,25 +860,21 @@ class WorkflowExecutionServiceSpec
         None
 
       val before = System.currentTimeMillis()
-      run.service.end(
-        COMPLETED,
-        reason = Some("stopped once its target operators finished")
-      ) shouldBe
-        true
+      run.service.end(FAILED, reason = Some("the computing unit was stopped")) shouldBe true
       val after = System.currentTimeMillis()
 
-      run.store.metadataStore.getState.state shouldBe COMPLETED
+      run.store.metadataStore.getState.state shouldBe FAILED
       run.store.statsStore.getState.endTimeStamp should (be >= before and be <= after)
       run.engine.get.shutdownCount shouldBe 1
       run.recorder.states shouldBe
-        Seq(("READY", None), ("COMPLETED", Some("stopped once its target operators finished")))
+        Seq(("READY", None), ("FAILED", Some("the computing unit was stopped")))
 
       // A run ends once: asked again, it stays as it ended.
       val error =
         WorkflowFatalError(EXECUTION_FAILURE, Timestamp(Instant.now), "too late", "", "", "")
       run.service.end(FAILED, errors = Seq(error)) shouldBe false
-      run.service.end(KILLED, reason = Some("stopped by its caller")) shouldBe false
-      run.store.metadataStore.getState.state shouldBe COMPLETED
+      run.service.end(KILLED, reason = Some("killed by the user")) shouldBe false
+      run.store.metadataStore.getState.state shouldBe FAILED
       run.store.metadataStore.getState.fatalErrors shouldBe empty
       run.recorder.changes should have size 2
     } finally run.close()

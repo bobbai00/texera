@@ -133,14 +133,9 @@ static_resources:
                         - match: { prefix: /api/chat/ }
                           route: { cluster: access-control-service, timeout: 0s, idle_timeout: 60s }
 
-                        # An agent's websocket and its streamed answers stay open for a day
-                        # without a byte.
+                        # A chat's websocket stays open for a day without a byte.
                         - match: { prefix: /api/agents }
                           route: { cluster: agent-service, timeout: 0s, idle_timeout: 86400s }
-                        # The operators the agent service suggests to add next: plain requests,
-                        # matched by whole path segments as the chart's route is.
-                        - match: { path_separated_prefix: /api/operator-recommendations }
-                          route: { cluster: agent-service, timeout: 0s, idle_timeout: 60s }
 
                         - match: { prefix: /api/notebook-migration/ }
                           route: { cluster: notebook-migration-service, timeout: 0s, idle_timeout: 60s }

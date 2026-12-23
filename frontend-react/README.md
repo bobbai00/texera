@@ -127,12 +127,12 @@ default, from the computing unit to the agent and Jupyter. A
 front serves this app at `/alpha/` and the shared editing service, and hands everything else to the deployment's own
 gateway (Envoy), which checks who may reach the computing unit before it passes the unit's socket on, as every
 deployment does. `IMAGE_REGISTRY` and `IMAGE_TAG` choose Texera's images, as they do for `bin/single-node`. The
-agent service is built from the checkout, as the shared editing service is, and is told where that service is
-(`SHARED_EDITING_ENDPOINT`), so that it edits workflows in their rooms. Its model calls go through LiteLLM, which
+agent service and the Texera MCP Server, whose tools the agent works on a workflow with, are built from the checkout,
+as the shared editing service is. The agent's model calls go through LiteLLM, which
 takes the key of its models from the environment `yarn stack:up` runs in: `ANTHROPIC_API_KEY`. The stack lists two
 models (`e2e/stack/litellm-config.yaml`): the one single-node lists, and a stronger one, which a workflow's chat uses
 unless another is picked. The stack also runs the Bio MCP service (`bio-mcp-service/`), whose tools the agent has
-besides its own (`AGENT_MCP_SERVERS`): it searches PubMed over the internet.
+besides (`AGENT_MCP_SERVERS`): it searches PubMed over the internet.
 
 Set `TEXERA_GATEWAY`, for the dev server and for the shared editing service alike, to use another gateway.
 `REACT_GATEWAY_PORT`, `REACT_S3_PORT` and
@@ -195,13 +195,14 @@ Dashboard Service while the room is open is not seen in the room, and the room's
 after the next change made in the room. A room in which nothing was changed since it was filled or saved is let go
 without being saved.
 
-Someone who is not in the room changes the workflow through the rooms' API, as the agent does
-(`shared-editing-service/room-api.ts`, on the service's own port, as the user whose token is presented): it reads
-what the room holds, saved or not, and gives back what it read with what it made of it. The service makes only the
-difference in the room (`applyChanges` in `src/lib/workflow/document.ts`), so what someone changed meanwhile stays,
-everyone sees the change at once, and it is saved before the call returns. A room nobody is in is opened for it and
-let go of again. While it works, the agent also shows itself among the people in the room, with what it selected
-and where it points, through the room's own presence.
+Someone who is not in the room reads and changes the workflow through the Texera API, as an agent does: the catalog
+checks who asks, and hands the request to the service over HTTP (`shared-editing-service/graph-api.ts`). A workflow is
+read as the room holds it, saved or not. A change is a batch of operations to write and things to delete, taken whole
+or refused with its mistakes: the service makes only the difference in the room (`applyChanges` in
+`src/lib/workflow/document.ts`), so what someone changed meanwhile stays, everyone sees the change at once, and it is
+saved before the call returns. A room nobody is in is opened for it and let go of again. An agent that calls is shown
+among the people in the room, with who it works for and what it wrote (`agents.ts`), until two minutes after its last
+call. The same service executes a workflow as its room holds it, and reads what became of it (`execution-api.ts`).
 
 Each time the service fills a room from the saved workflow, the room starts a lineage. Two documents filled from
 the same saved workflow are two histories to Yjs, and bringing them together would keep one or the other by chance,
@@ -296,12 +297,17 @@ that was written in last, of those the user may read, and lists the others to ch
 6. **The canvas follows it.** While the agent works it is in the room, and the editor follows it as it would a person
    (`guide` in `workflow-editor.tsx`): each operation is brought into view as it is added. Doing anything on the canvas
    stops following, until the agent comes anew.
-7. **The execution on the page** is the agent's, since the page executes on the unit the chat chose when that unit is
-   one of the user's own.
+7. **What waits for a person.** In manual mode the agent asks before it starts a workflow, chooses or makes a computing
+   unit, keeps a dataset or shares something, in a card at the end of the chat. What it asks to execute waits until a
+   person approves it: the card is in the chat it was asked for in, and over the canvas for everyone who has the
+   workflow open (`src/features/execution/use-agent-executions.ts`). In auto mode it goes ahead. What it changes on the
+   workflow is never asked: everyone there sees it at once, and an earlier version can be restored.
+8. **The execution on the page** is the agent's: the page goes to the computing unit that an agent executes on for this
+   user, and shows the execution there.
 
 The page wires the three features together (`src/routes/_anyone/workflows/$workflowId.tsx`): the chat is told the
-warehouse the page chose and the operation asked about from the canvas, tells the page the unit the agent chose and
-the operation a message is about, for the canvas to select, and is given the way to make a dataset of a file.
+operation asked about from the canvas, is given the card of an execution that waits and the way to make a dataset of a
+file, and tells the page the operation a message is about, for the canvas to select.
 
 **Where a resource came from** is the catalog's to say too: a workflow that reached the user through a chat is marked
 with that chat in the list of workflows, and the editor of a workflow, like the page of a dataset, says the chat it

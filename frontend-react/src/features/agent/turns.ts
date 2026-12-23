@@ -45,7 +45,7 @@ export interface Activity {
   detail?: string;
   /** How it went: under way until the tool answered, then done or failed. */
   state: "running" | "done" | "failed";
-  /** What the tool said when it failed. */
+  /** Why it failed: what the tool said, or why the execution it asked for did not complete. */
   problem?: string;
   /** What the tool was given, as the agent wrote it: what the line opens to, above what it answered. */
   given?: string;
@@ -53,10 +53,6 @@ export interface Activity {
   answered?: string;
   /** The step of the chat it was done in, by its id: where a replay of the chat stops for it. */
   step: string;
-  /** The version of the chat's workflow that it saved, by its number there, if it changed the workflow. */
-  version?: number;
-  /** The execution it started, by its id, if it executed the workflow. */
-  execution?: number;
 }
 
 /** An external resource the agent added, as its card says it, with the page it links to by its id. */
@@ -107,10 +103,11 @@ export function turnsOf(steps: ChatStep[], still = false): Turn[] {
     if (of) of.push(step);
     else byMessage.set(step.messageId, [step]);
   }
-  return [...byMessage].map(([id, of]) => turnOf(id, of, still));
+  const names = operationNames(steps);
+  return [...byMessage].map(([id, of]) => turnOf(id, of, names, still));
 }
 
-function turnOf(id: string, steps: ChatStep[], still: boolean): Turn {
+function turnOf(id: string, steps: ChatStep[], names: OperationNames, still: boolean): Turn {
   const message = steps.find(step => step.role === "user");
   const answering = steps.filter(step => step.role === "agent");
   const last = answering.at(-1);
@@ -131,7 +128,7 @@ function turnOf(id: string, steps: ChatStep[], still: boolean): Turn {
     ...(message && { message }),
     activities: calls
       .filter(({ call }) => call.toolName !== askTool)
-      .map(({ call, result, step }) => activityOf(call, result, step, done || still)),
+      .map(({ call, result, step }) => activityOf(call, result, step, names, done || still)),
     ...(asked && isQuestion(asked.call.input) && { question: asked.call.input }),
     thoughts: done && answer ? said.slice(0, -1) : said,
     answer,
@@ -176,6 +173,32 @@ export function resourcesOf(steps: ChatStep[]): Map<string, LinkedResource> {
     }
   }
   return known;
+}
+
+/** What the workflow's operations are called, by their ids. */
+type OperationNames = ReadonlyMap<string, string>;
+
+/**
+ * What the chat says each operation is called: the last word on each, by the tools that read and changed the workflow,
+ * or by a person whose message is about one. The agent gives a tool an operation's id, which says nothing to a person.
+ */
+function operationNames(steps: ChatStep[]): OperationNames {
+  const names = new Map<string, string>();
+  for (const { references = [], toolResults = [] } of steps) {
+    for (const each of references) if (each.kind === "operator") names.set(each.operatorId, each.name);
+    for (const { output } of toolResults) for (const { id, name } of operationsIn(output)) names.set(id, name);
+  }
+  return names;
+}
+
+/** The operations a tool's result names beside its words, as those that read and change the workflow do. */
+function operationsIn(output: unknown): { id: string; name: string }[] {
+  const { operations } = (output ?? {}) as { operations?: unknown };
+  if (!Array.isArray(operations)) return [];
+  return operations.filter((each): each is { id: string; name: string } => {
+    const { id, name } = (each ?? {}) as Record<string, unknown>;
+    return typeof id === "string" && typeof name === "string";
+  });
 }
 
 /** Whether a tool's result lists resources beside its words, as the agent's own tools that find or make them do. */
@@ -235,16 +258,12 @@ export function answerParts(text: string, known: (link: string) => boolean): Ans
 }
 
 /**
- * The external resource a result of add_external_resource gives: the catalog's answer, which the Texera MCP Server
- * gives as its text, as JSON, or the same with what the app draws from, as the agent's own tools give it. Nothing, of
- * a result that holds no whole resource.
+ * The external resource a result of add_external_resource gives beside its words, as the catalog answered it. Nothing,
+ * of a result that holds no whole resource.
  */
 function addedIn(output: unknown): AddedResource | undefined {
-  const given = typeof output === "string" ? jsonOf(output) : output;
-  if (typeof given !== "object" || given === null) return undefined;
-  const { resource, text } = given as { resource?: unknown; text?: unknown };
-  const answer = (typeof resource === "object" && resource) || (typeof text === "string" ? jsonOf(text) : given);
-  const { rid, name, description, url, revision } = (answer ?? {}) as Record<string, unknown>;
+  const { resource } = (output ?? {}) as { resource?: unknown };
+  const { rid, name, description, url, revision } = (resource ?? {}) as Record<string, unknown>;
   if (!Number.isInteger(rid) || typeof name !== "string" || typeof url !== "string" || typeof revision !== "string") {
     return undefined;
   }
@@ -258,15 +277,6 @@ function addedIn(output: unknown): AddedResource | undefined {
   };
 }
 
-/** What text says as JSON, or nothing for text that is not JSON. */
-function jsonOf(text: string): unknown {
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return undefined;
-  }
-}
-
 /** What a tool was given, as a word: a name or an id. Nothing for what is neither text nor a number. */
 const word = (value: unknown) => (typeof value === "string" || typeof value === "number" ? String(value) : "");
 
@@ -276,73 +286,111 @@ const fileOf = (path: unknown) => (typeof path === "string" ? (path.split("/").f
 /** The names a tool was given, in a list: the operator types it asked about. */
 const namesOf = (value: unknown) => (Array.isArray(value) ? value.map(word).filter(Boolean).join(", ") : word(value));
 
-/** The operations a batch writes, as the agent names each: the name it gave it, or else its type. */
-const writtenOf = (operations: unknown) =>
-  (Array.isArray(operations) ? operations : []).map(each => calledOf((each ?? {}) as Record<string, unknown>));
+/** A list a tool was given, or none. */
+const listOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+
+/**
+ * What the operation is called whose id a tool was given, or the id of a result it makes, which is its own id and the
+ * output's (resultIdOf). Nothing for one the chat has not named.
+ */
+const operationCalled = (id: unknown, names: OperationNames) => names.get(word(id).split(":")[0] ?? "") ?? "";
+
+/** What an operation of a batch is called: by the name the batch gives it, the one it has, or else its type. */
+function writtenAs(operation: unknown, names: OperationNames): string {
+  const { id, name, operatorType } = (operation ?? {}) as Record<string, unknown>;
+  return word(name) || operationCalled(id, names) || word(operatorType);
+}
 
 /** So many of something, in words: "1 operation", "4 operations". */
 const counted = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
 
 /**
- * What each tool's call is called in the chat, and what it was done to, from what the tool was given and, once it
- * answered, what it found.
+ * What each tool's call is called in the chat, and what it was done to: from what the tool was given, what it found once
+ * it answered, and what the workflow's operations are called.
  */
-const labels: Record<string, (input: Record<string, unknown>, output: unknown) => { label: string; detail?: string }> =
-  {
-    // A search is one line, with how many it found: what it found is the agent's to recommend from, in its answer.
-    list_resources: (input, output) => {
-      const asked = typeof input.query === "string" ? input.query.trim() : "";
-      const found = listsResources(output) ? `${foundIn(output).length} found` : undefined;
-      const detail = [asked, found].filter(Boolean).join(" · ");
-      return { label: `Looked for ${input.kind === "model" ? "models" : "datasets"}`, ...(detail && { detail }) };
-    },
-    describe_resource: input => ({ label: `Read about the ${word(input.kind)}`, detail: word(input.name) }),
-    // A file of a version, by its path in the version.
-    read_file: input => ({ label: "Read a file", detail: fileOf(input.file) }),
-    keep_as_dataset: input => ({ label: "Kept a dataset", detail: word(input.newName) }),
-    start_workflow: input => ({ label: "Started a workflow", detail: word(input.name) }),
-    get_workflow: () => ({ label: "Read the workflow" }),
-    list_operator_types: () => ({ label: "Looked up the operator types" }),
-    get_operator_schema: input => ({ label: "Read about operator types", detail: namesOf(input.operatorTypes) }),
-    // One batch: the operations it writes, new or changed, and what it deletes, which may be operations, versions and
-    // external resources alike: their ids alone do not say which.
-    [editTool]: input => {
-      const written = writtenOf(input.operations);
-      const deleted = Array.isArray(input.delete) ? input.delete.length : 0;
-      const label = [
-        written.length > 0 && `Wrote ${counted(written.length, "operation")}`,
-        deleted > 0 && `${written.length > 0 ? "deleted" : "Deleted"} ${deleted} from the workflow`,
-      ]
-        .filter(Boolean)
-        .join(", ");
-      const detail = written.length > 0 ? written.join(", ") : namesOf(input.delete);
-      return { label: label || "Changed the workflow", ...(detail && { detail }) };
-    },
-    // The whole workflow, or up to one result, by its id or by the id of the operation that makes it.
-    [executeTool]: input => {
-      const upTo = word(input.result);
-      return { label: "Executed the workflow", ...(upTo && { detail: `up to ${upTo}` }) };
-    },
-    get_operator_result: input => ({ label: "Read a result", detail: `of ${word(input.operatorId)}` }),
-    list_computing_units: () => ({ label: "Looked for computing units" }),
-    use_computing_unit: () => ({ label: "Chose a computing unit" }),
-    create_computing_unit: input => ({ label: "Made a computing unit", detail: word(input.name) }),
-    // How to do a kind of task, which the agent reads before it does one.
-    load_skill: input => ({ label: "Read how to do it", detail: word(input.name) }),
-    // A repository on GitHub, which the agent adds at the commit it is at, and reads the code of.
-    add_external_resource: input => ({ label: "Added an external resource", detail: word(input.url) }),
-    list_external_resource_files: input => ({
-      label: "Listed the files of an external resource",
-      ...(word(input.prefix) && { detail: word(input.prefix) }),
-    }),
-    read_external_resource_file: input => ({
-      label: "Read a file of an external resource",
-      detail: fileOf(input.path),
-    }),
-    // What the agent looks up outside Texera, on a server the deployment gives it.
-    search_pubmed: input => ({ label: "Searched PubMed", detail: word(input.query) }),
-    get_publication_details: input => ({ label: "Read a publication", detail: word(input.pmid) }),
-  };
+const labels: Record<
+  string,
+  (input: Record<string, unknown>, output: unknown, names: OperationNames) => { label: string; detail?: string }
+> = {
+  // A search is one line, with how many it found: what it found is the agent's to recommend from, in its answer.
+  list_resources: (input, output) => {
+    const asked = typeof input.query === "string" ? input.query.trim() : "";
+    const found = listsResources(output) ? `${foundIn(output).length} found` : undefined;
+    const detail = [asked, found].filter(Boolean).join(" · ");
+    return { label: `Looked for ${input.kind === "model" ? "models" : "datasets"}`, ...(detail && { detail }) };
+  },
+  describe_resource: input => ({ label: `Read about the ${word(input.kind)}`, detail: word(input.name) }),
+  list_versions: () => ({ label: "Looked up a resource's versions" }),
+  // A file of a version, by its path in the version.
+  read_file: input => ({ label: "Read a file", detail: fileOf(input.file) }),
+  keep_as_dataset: input => ({ label: "Kept a dataset", detail: word(input.newName) }),
+  start_workflow: input => ({ label: "Started a workflow", detail: word(input.name) }),
+  get_workflow: () => ({ label: "Read the workflow" }),
+  list_operator_types: () => ({ label: "Looked up the operator types" }),
+  get_operator_schemas: input => ({ label: "Read about operator types", detail: namesOf(input.operatorTypes) }),
+  // One batch: the operations it writes, new or changed, and what it deletes, which may be operations, versions and
+  // external resources alike: only an operation has a name in the chat.
+  [editTool]: (input, _, names) => {
+    const [written, deleted] = [listOf(input.operations), listOf(input.delete)];
+    const label = [
+      written.length > 0 && `Wrote ${counted(written.length, "operation")}`,
+      deleted.length > 0 && `${written.length > 0 ? "deleted" : "Deleted"} ${deleted.length} from the workflow`,
+    ]
+      .filter(Boolean)
+      .join(", ");
+    const called =
+      written.length > 0
+        ? written.map(each => writtenAs(each, names))
+        : deleted.map(each => operationCalled(each, names));
+    return { label: label || "Changed the workflow", detail: called.filter(Boolean).join(", ") };
+  },
+  // The whole workflow, or up to one result, by its id or by the id of the operation that makes it.
+  [executeTool]: (input, _, names) => {
+    const upTo = operationCalled(input.result, names);
+    return { label: "Executed the workflow", ...(upTo && { detail: `up to ${upTo}` }) };
+  },
+  get_execution: input => ({ label: "Read an execution", detail: `#${word(input.eid)}` }),
+  read_execution_result: (input, _, names) => ({
+    label: "Read a result",
+    detail: operationCalled(input.result, names),
+  }),
+  // What was recorded of an operation each time it was executed, and of all that a result was made from.
+  list_operator_executions: (input, _, names) => ({
+    label: "Read an operation's executions",
+    detail: operationCalled(input.operatorId, names),
+  }),
+  get_operator_execution_history: (input, _, names) => ({
+    label: "Read where a result came from",
+    detail: operationCalled(input.operatorId, names),
+  }),
+  list_computing_units: () => ({ label: "Looked for computing units" }),
+  use_computing_unit: () => ({ label: "Chose a computing unit" }),
+  create_computing_unit: input => ({ label: "Made a computing unit", detail: word(input.name) }),
+  // The Python environments, one of which a Python operator is executed in.
+  list_environments: input => ({ label: "Looked for environments", detail: word(input.q) }),
+  get_environment_version: () => ({ label: "Read about an environment" }),
+  create_environment: input => ({ label: "Made an environment", detail: word(input.name) }),
+  // Whom a chat or a resource is shared with. The agent gives the resource and the person by their ids.
+  list_access: () => ({ label: "Looked up who can reach a resource" }),
+  find_user: input => ({ label: "Looked for a person", detail: word(input.email) }),
+  share_resource: () => ({ label: "Shared a resource" }),
+  unshare_resource: () => ({ label: "Stopped sharing a resource" }),
+  get_conversation_resources: () => ({ label: "Looked up what a chat made and read" }),
+  // How to do a kind of task, which the agent reads before it does one.
+  load_skill: input => ({ label: "Read how to do it", detail: word(input.name) }),
+  // A repository on GitHub, which the agent adds at the commit it is at, and reads the code of.
+  add_external_resource: input => ({ label: "Added an external resource", detail: word(input.url) }),
+  list_external_resource_files: input => ({
+    label: "Listed the files of an external resource",
+    ...(word(input.prefix) && { detail: word(input.prefix) }),
+  }),
+  read_external_resource_file: input => ({
+    label: "Read a file of an external resource",
+    detail: fileOf(input.path),
+  }),
+  // What the agent looks up outside Texera, on a server the deployment gives it.
+  search_pubmed: input => ({ label: "Searched PubMed", detail: word(input.query) }),
+};
 
 /** A tool the chat has no words for, by its own name made readable: "get_gene_info" is "Get gene info". */
 function readable(toolName: string): string {
@@ -352,11 +400,6 @@ function readable(toolName: string): string {
     .trim()
     .toLowerCase();
   return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
-/** What an operation is called, as the agent named it when it wrote it, or else its type or its id. */
-function calledOf({ name, id, operatorType }: Record<string, unknown>): string {
-  return word(name) || word(operatorType) || word(id);
 }
 
 /** The most of what a tool was given or answered that a line opens to: a batch, a file or a result's rows run long. */
@@ -372,33 +415,41 @@ function givenOf(input: unknown): string | undefined {
   return typeof input === "string" ? input : JSON.stringify(input, null, 2);
 }
 
-/** A whole number a tool's result names under `key` of `part`, as the version an edit saved under `workflow`. */
-function numberIn(output: unknown, part: string, key: string): number | undefined {
-  const value = ((output ?? {}) as Record<string, Record<string, unknown> | undefined>)[part]?.[key];
-  return typeof value === "number" && Number.isInteger(value) ? value : undefined;
+/** Why an execution the agent asked for did not complete, as its error says. Nothing for one that did, or goes on. */
+function notCompleted(output: unknown): string | undefined {
+  const { execution } = (output ?? {}) as { execution?: { state?: unknown; error?: unknown } };
+  if (execution?.state !== "failed" && execution?.state !== "killed") return undefined;
+  return word(execution.error) || "The execution did not complete.";
 }
 
-function activityOf(call: ToolCall, result: ToolResult | undefined, step: string, over: boolean): Activity {
+function activityOf(
+  call: ToolCall,
+  result: ToolResult | undefined,
+  step: string,
+  names: OperationNames,
+  over: boolean
+): Activity {
   const input = (call.input ?? {}) as Record<string, unknown>;
   const output = result && !result.isError ? result.output : undefined;
-  const { label, detail } = labels[call.toolName]?.(input, output) ?? { label: readable(call.toolName) };
-  // A call that was never answered by the time the answer is over, or nothing is under way, did not go through.
-  const state = result ? (result.isError ? "failed" : "done") : over ? "failed" : "running";
+  const { label, detail } = labels[call.toolName]?.(input, output, names) ?? { label: readable(call.toolName) };
   const given = givenOf(call.input);
   const answered = result ? textOf(result.output).trim() : "";
-  const version = numberIn(output, "workflow", "version");
-  const execution = numberIn(output, "execution", "id");
+  const problem = result?.isError
+    ? answered.replace(/^\[ERROR\]\s*/, "")
+    : call.toolName === executeTool
+      ? notCompleted(output)
+      : undefined;
+  // A call that was never answered by the time the answer is over, or nothing is under way, did not go through.
+  const state = result ? (problem === undefined ? "done" : "failed") : over ? "failed" : "running";
   return {
     id: call.toolCallId,
     label,
     ...(detail && { detail }),
     state,
-    ...(result?.isError && { problem: answered.replace(/^\[ERROR\]\s*/, "") }),
+    ...(problem !== undefined && { problem }),
     ...(given && { given: shown(given) }),
     ...(answered && { answered: shown(answered) }),
     step,
-    ...(version !== undefined && { version }),
-    ...(execution !== undefined && { execution }),
   };
 }
 

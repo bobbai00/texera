@@ -25,9 +25,9 @@ import java.net.URI
 
 /**
   * Signals that a read was refused because it targets a per-user warehouse the deployment
-  * cannot serve. A distinct type so callers with a catch-all (e.g. SyncExecutionResource,
-  * which degrades other failures into empty results) can let this one propagate: a kill
-  * switch that silently returns "no data" is exactly the failure mode #6930 forbids.
+  * cannot serve. A distinct type so callers can tell it from another failure (the result
+  * service answers it 503, with why): a kill switch that silently returns "no data" is
+  * exactly the failure mode #6930 forbids.
   */
 class WarehouseUnavailableException(message: String) extends IllegalStateException(message)
 

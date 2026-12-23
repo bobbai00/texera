@@ -109,9 +109,9 @@ export interface ChatBodyProps {
  * dataset or a model with the next message, and the canvas's menu the operator the message is about. Someone the chat
  * is shared with only to read watches it: the box is closed to them, and nothing is theirs to pick or to answer.
  *
- * In the box the person chooses whether the agent asks before it makes or changes something, and the model a new chat
- * thinks with. Where the agent asks, a card at the end of the answer under way says what it is about to do, and waits
- * for their pick.
+ * In the box the person chooses whether the agent waits for them before it makes, shares or executes something, and the
+ * model a new chat thinks with. Where it waits, a card at the end of the answer under way says what it is about to do,
+ * and takes their pick.
  *
  * Only the messages scroll: the box stays in view under them, however long the chat grows. On a page of its own the
  * messages scroll across the page's whole width, and are read, as the box is, in a column in its middle.

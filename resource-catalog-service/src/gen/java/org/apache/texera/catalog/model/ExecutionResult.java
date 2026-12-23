@@ -22,10 +22,10 @@ import com.fasterxml.jackson.annotation.JsonTypeName;
 public class ExecutionResult   {
   private String result;
   private List<ResultColumn> columns;
-  private List<Map<String, Object>> rows;
   private Long totalRows;
   private Boolean chart;
   private String notDrawn;
+  private List<Map<String, Object>> rows;
 
   public ExecutionResult() {
   }
@@ -34,13 +34,13 @@ public class ExecutionResult   {
   public ExecutionResult(
     @JsonProperty(required = true, value = "result") String result,
     @JsonProperty(required = true, value = "columns") List<ResultColumn> columns,
-    @JsonProperty(required = true, value = "rows") List<Map<String, Object>> rows,
-    @JsonProperty(required = true, value = "totalRows") Long totalRows
+    @JsonProperty(required = true, value = "totalRows") Long totalRows,
+    @JsonProperty(required = true, value = "rows") List<Map<String, Object>> rows
   ) {
     this.result = result;
     this.columns = columns;
-    this.rows = rows;
     this.totalRows = totalRows;
+    this.rows = rows;
   }
 
   /**
@@ -93,41 +93,6 @@ public class ExecutionResult   {
   public ExecutionResult removeColumnsItem(ResultColumn columnsItem) {
     if (columnsItem != null && this.columns != null) {
       this.columns.remove(columnsItem);
-    }
-
-    return this;
-  }
-  /**
-   * The rows, each with its values by the columns&#39; names. A long value is cut to a preview. None for a chart.
-   **/
-  public ExecutionResult rows(List<Map<String, Object>> rows) {
-    this.rows = rows;
-    return this;
-  }
-
-  
-  @JsonProperty(required = true, value = "rows")
-  public List<Map<String, Object>> getRows() {
-    return rows;
-  }
-
-  @JsonProperty(required = true, value = "rows")
-  public void setRows(List<Map<String, Object>> rows) {
-    this.rows = rows;
-  }
-
-  public ExecutionResult addRowsItem(Map<String, Object> rowsItem) {
-    if (this.rows == null) {
-      this.rows = new ArrayList<>();
-    }
-
-    this.rows.add(rowsItem);
-    return this;
-  }
-
-  public ExecutionResult removeRowsItem(Map<String, Object> rowsItem) {
-    if (rowsItem != null && this.rows != null) {
-      this.rows.remove(rowsItem);
     }
 
     return this;
@@ -189,6 +154,41 @@ public class ExecutionResult   {
     this.notDrawn = notDrawn;
   }
 
+  /**
+   * The rows, each with its values by the columns&#39; names. A long value is cut to a preview. None for a chart.
+   **/
+  public ExecutionResult rows(List<Map<String, Object>> rows) {
+    this.rows = rows;
+    return this;
+  }
+
+  
+  @JsonProperty(required = true, value = "rows")
+  public List<Map<String, Object>> getRows() {
+    return rows;
+  }
+
+  @JsonProperty(required = true, value = "rows")
+  public void setRows(List<Map<String, Object>> rows) {
+    this.rows = rows;
+  }
+
+  public ExecutionResult addRowsItem(Map<String, Object> rowsItem) {
+    if (this.rows == null) {
+      this.rows = new ArrayList<>();
+    }
+
+    this.rows.add(rowsItem);
+    return this;
+  }
+
+  public ExecutionResult removeRowsItem(Map<String, Object> rowsItem) {
+    if (rowsItem != null && this.rows != null) {
+      this.rows.remove(rowsItem);
+    }
+
+    return this;
+  }
 
   @Override
   public boolean equals(Object o) {
@@ -201,15 +201,15 @@ public class ExecutionResult   {
     ExecutionResult executionResult = (ExecutionResult) o;
     return Objects.equals(this.result, executionResult.result) &&
         Objects.equals(this.columns, executionResult.columns) &&
-        Objects.equals(this.rows, executionResult.rows) &&
         Objects.equals(this.totalRows, executionResult.totalRows) &&
         Objects.equals(this.chart, executionResult.chart) &&
-        Objects.equals(this.notDrawn, executionResult.notDrawn);
+        Objects.equals(this.notDrawn, executionResult.notDrawn) &&
+        Objects.equals(this.rows, executionResult.rows);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(result, columns, rows, totalRows, chart, notDrawn);
+    return Objects.hash(result, columns, totalRows, chart, notDrawn, rows);
   }
 
   @Override
@@ -219,10 +219,10 @@ public class ExecutionResult   {
     
     sb.append("    result: ").append(toIndentedString(result)).append("\n");
     sb.append("    columns: ").append(toIndentedString(columns)).append("\n");
-    sb.append("    rows: ").append(toIndentedString(rows)).append("\n");
     sb.append("    totalRows: ").append(toIndentedString(totalRows)).append("\n");
     sb.append("    chart: ").append(toIndentedString(chart)).append("\n");
     sb.append("    notDrawn: ").append(toIndentedString(notDrawn)).append("\n");
+    sb.append("    rows: ").append(toIndentedString(rows)).append("\n");
     sb.append("}");
     return sb.toString();
   }

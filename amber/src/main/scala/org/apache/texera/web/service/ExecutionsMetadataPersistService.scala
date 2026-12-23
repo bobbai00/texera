@@ -64,7 +64,6 @@ object ExecutionsMetadataPersistService {
     *                           for the whole workflow
     * @param agent              the agent that asked for it for `uid`; None for one they asked for
     *                           themselves
-    * @param approverUid        who approved it before it was asked for
     * @return the execution's id, and where it writes its replay log
     */
   def insertCreatedExecution(
@@ -77,8 +76,7 @@ object ExecutionsMetadataPersistService {
       replayLogRoot: Option[URI],
       notification: Option[String] = None,
       target: Option[String] = None,
-      agent: Option[AskingAgent] = None,
-      approverUid: Option[Int] = None
+      agent: Option[AskingAgent] = None
   ): (ExecutionIdentity, Option[URI]) =
     withTransaction(context) { transaction =>
       val vid = keep(transaction, Math.toIntExact(workflowId.id), ran)
@@ -97,7 +95,6 @@ object ExecutionsMetadataPersistService {
           WORKFLOW_EXECUTIONS.MESSAGE_SEQ,
           askedIn.map(asked => Integer.valueOf(asked.seq)).orNull
         )
-        .set(WORKFLOW_EXECUTIONS.APPROVER_UID, approverUid.map(Integer.valueOf).orNull)
         .set(WORKFLOW_EXECUTIONS.CUID, computingUnitId)
         .set(WORKFLOW_EXECUTIONS.STARTING_TIME, new Timestamp(System.currentTimeMillis()))
         .set(WORKFLOW_EXECUTIONS.WHID, warehouseId.map(Integer.valueOf).orNull)

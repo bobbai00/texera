@@ -440,7 +440,9 @@ agentService:
     type: ClusterIP
     port: 3001
   podAnnotations: {}
-  # Settings the agent service gets besides the chart's, as a list of name and value.
+  # Settings the agent service gets besides the chart's, as a list of name and value. Its agents
+  # read, change and execute workflows with the tools of the Texera MCP Server, which is not in the
+  # chart: TEXERA_MCP_ENDPOINT says where a deployment has it.
   extraEnv: []
 
 litellm:

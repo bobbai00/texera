@@ -62,9 +62,9 @@ object ErrorUtils {
 
   /**
     * Builds a PRINT console message carrying a plain informational/warning line (no
-    * stack trace). A title starting with "WARNING: " is collected into the `warnings`
-    * field of the sync-execution API (see SyncExecutionResource), so callers should
-    * keep that prefix intact.
+    * stack trace). A title starting with "WARNING: " is told as one of the operator's
+    * warnings where an execution is read through the API contract (`ExecutionOperator`
+    * in api/catalog/kinds/execution.tsp), so callers should keep that prefix intact.
     */
   def mkPrintConsoleMessage(
       actorId: ActorVirtualIdentity,

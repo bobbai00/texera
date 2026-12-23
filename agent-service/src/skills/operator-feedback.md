@@ -29,7 +29,7 @@ A person may pick an operation on the canvas and write about it, such as "Also g
 2. Change it with `edit_workflow`, written by its id, to do what was asked, and nothing else: its other settings, columns, names and reads stay as they are. In code, change the lines the request is about and keep the rest. Declare a column the code adds in the operation's settings, as the `python-udf` skill says.
 3. Keep the operation: never delete it or write another operation in its place, not even one of another type. When it needs a column that what it reads does not give, change what feeds it, as below.
 4. Keep the code it reads: leave its `code` port out of the batch's `reads`, and it keeps what it reads there. Give `code` only when the change replaces the code the operation came from: the files of the code it does now, or an empty list when that is none.
-5. The batch executes the operation again, up to its result. Read its result, and check that the change is there, such as a new column with plausible values. When the execution fails, fix the same operation.
+5. Execute the workflow up to the operation with `execute_workflow`, its id as `result`. Read its result, and check that the change is there, such as a new column with plausible values. When the execution fails, fix the same operation.
 6. Say in a sentence or two what changed, with a number from the result.
 
 When what was asked needs an operation that feeds this one to change as well, such as a column this operation does not get from what it reads, change that one in the same batch, and only in what this one needs from it; then say which other operation changed and why. Never change an operation that comes after this one, or one that does not lead to it.

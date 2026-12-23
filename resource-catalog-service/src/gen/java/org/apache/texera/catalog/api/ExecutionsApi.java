@@ -17,7 +17,7 @@ import java.util.Map;
 public interface ExecutionsApi {
 
     /**
-     * Execute a workflow as it stands on a computing unit, and wait a short while for the execution to end. The caller must be able to read the workflow and to use the unit. An execution that an agent asks for in manual mode waits until a person who may change the workflow approves it, and then executes the workflow as it stood when it was asked for.
+     * Execute a workflow as it stands on a computing unit, and wait a short while for the execution to end. The caller must be able to read the workflow and to use the unit. An execution that an agent asks for in manual mode waits until a person approves it, the caller or anyone who may change the workflow, and then executes the workflow as it stood when it was asked for.
      *
      * <p>{@code POST /v1/workflows/{rid}/executions}, which asks {@code read} of the caller.
      * Agents have it as the MCP tool {@code execute_workflow}.

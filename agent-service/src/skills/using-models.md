@@ -69,4 +69,4 @@ A missing value is passed to the model as it is, and many models refuse one: fil
 
 A model's output is an estimate. Summarize it in further operations, an `Aggregate`, a `Filter` or one more Python UDF, so that each step's result can be looked at on its own. Report it with a check from the same workflow: against a known outcome when the data has one, such as the observed rate in each band of risk, or else its distribution, its mean and its range. Say which model, and which version of it, made the numbers.
 
-Load the `python-udf` skill for the rules of the code, and the `computing-units` skill when a tool says no computing unit is chosen.
+Load the `python-udf` skill for the rules of the code, and the `computing-units` skill before you first execute.

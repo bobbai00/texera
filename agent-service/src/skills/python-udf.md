@@ -25,7 +25,7 @@ description: Write the code of a Python UDF operator - the tuple API and the tab
 
 A Python UDF operator executes Python code you write. Prefer an operator that does the task without code when there is one: `list_operator_types` names them. Use Python for what none of them does.
 
-`PythonUDFV2` reads one input. `DualInputPortsPythonUDFV2` reads two: its port 0 is read completely before port 1. Read their settings with `get_operator_schema` before you add one, and set only the settings the task needs.
+`PythonUDFV2` reads one input. `DualInputPortsPythonUDFV2` reads two: its port 0 is read completely before port 1. Read their settings with `get_operator_schemas` before you add one, and set only the settings the task needs.
 
 There are two APIs.
 

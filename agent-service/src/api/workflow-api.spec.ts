@@ -18,194 +18,39 @@
  */
 
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
-import { createWorkflow, emptyWorkflow, persistWorkflow, retrieveWorkflow, type Workflow } from "./workflow-api";
-import { pipeline } from "../testing/workflow.fixture";
-
-const TOKEN = "tok-123";
-
-/** A workflow of three operations, each reading the one before: op1 → op2 → op3. */
-const content = pipeline();
-
-/** The backend stores `content` as a JSON string, so responses echo it back in that form. */
-function storedWorkflow(overrides: Partial<Workflow> = {}): Record<string, unknown> {
-  return { wid: 5, name: "flow", content: JSON.stringify(content), ...overrides };
-}
-
-describe("persistWorkflow", () => {
-  afterEach(() => {
-    mock.restore();
-  });
-
-  test("POSTs the workflow with the caller's bearer token", async () => {
-    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify(storedWorkflow()), { status: 200 })
-    );
-
-    await persistWorkflow(TOKEN, 5, "flow", content, "a description");
-
-    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
-    expect(url).toMatch(/\/api\/workflow\/persist$/);
-    expect(init.method).toBe("POST");
-    expect(init.headers).toEqual({
-      Authorization: `Bearer ${TOKEN}`,
-      "Content-Type": "application/json",
-    });
-  });
-
-  test("serializes the content as a nested JSON string, not a nested object", async () => {
-    // The persist endpoint takes `content` as a string field. Sending the object directly is the
-    // obvious-looking mistake and the backend rejects it, so the double encoding is pinned here.
-    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify(storedWorkflow()), { status: 200 })
-    );
-
-    await persistWorkflow(TOKEN, 5, "flow", content, "a description");
-
-    const body = JSON.parse((fetchSpy.mock.calls[0] as [string, RequestInit])[1].body as string);
-    expect(typeof body.content).toBe("string");
-    expect(JSON.parse(body.content)).toEqual(content);
-    expect(body).toMatchObject({ wid: 5, name: "flow", description: "a description", isPublic: false });
-  });
-
-  test("sends an empty description when none is given", async () => {
-    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify(storedWorkflow()), { status: 200 })
-    );
-
-    await persistWorkflow(TOKEN, 5, "flow", content);
-
-    const body = JSON.parse((fetchSpy.mock.calls[0] as [string, RequestInit])[1].body as string);
-    expect(body.description).toBe("");
-  });
-
-  test("parses the stringified content on the way back out", async () => {
-    spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify(storedWorkflow()), { status: 200 }));
-
-    const saved = await persistWorkflow(TOKEN, 5, "flow", content);
-
-    expect(saved.content).toEqual(content);
-  });
-
-  test("leaves an already-parsed content object alone", async () => {
-    spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify({ wid: 5, name: "flow", content }), { status: 200 })
-    );
-
-    const saved = await persistWorkflow(TOKEN, 5, "flow", content);
-
-    expect(saved.content).toEqual(content);
-  });
-
-  test("reports the status and the server's message when the save is refused", async () => {
-    spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response("workflow is read-only", { status: 403, statusText: "Forbidden" })
-    );
-
-    await expect(persistWorkflow(TOKEN, 5, "flow", content)).rejects.toThrow(
-      /Failed to persist workflow: 403 Forbidden - workflow is read-only/
-    );
-  });
-});
-
-describe("retrieveWorkflow", () => {
-  afterEach(() => {
-    mock.restore();
-  });
-
-  test("GETs the workflow by id with the caller's bearer token", async () => {
-    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify(storedWorkflow()), { status: 200 })
-    );
-
-    await retrieveWorkflow(TOKEN, 5);
-
-    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
-    expect(url).toMatch(/\/api\/workflow\/5$/);
-    expect(init.method).toBe("GET");
-    expect(init.headers).toEqual({
-      Authorization: `Bearer ${TOKEN}`,
-      "Content-Type": "application/json",
-    });
-  });
-
-  test("parses the stringified content on the way back out", async () => {
-    spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify(storedWorkflow()), { status: 200 }));
-
-    const loaded = await retrieveWorkflow(TOKEN, 5);
-
-    expect(loaded.content).toEqual(content);
-  });
-
-  test("reads a workflow saved empty as the empty workflow, and fills in the parts a saved one leaves out", async () => {
-    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify({ wid: 5, name: "flow", content: "" }))
-    );
-    expect((await retrieveWorkflow(TOKEN, 5)).content).toEqual(emptyWorkflow());
-
-    // A hand-made workflow with its operations and results only, and a batch size of its own.
-    const { operations, results } = content;
-    const handMade = { operations, results, settings: { dataTransferBatchSize: 100 } };
-    fetchSpy.mockResolvedValue(
-      new Response(JSON.stringify({ wid: 5, name: "flow", content: JSON.stringify(handMade) }))
-    );
-    expect((await retrieveWorkflow(TOKEN, 5)).content).toEqual({ ...emptyWorkflow(), ...handMade });
-  });
-
-  test("reports the status and the server's message when the workflow is missing", async () => {
-    spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response("no such workflow", { status: 404, statusText: "Not Found" })
-    );
-
-    await expect(retrieveWorkflow(TOKEN, 5)).rejects.toThrow(
-      /Failed to retrieve workflow: 404 Not Found - no such workflow/
-    );
-  });
-});
+import { createWorkflow } from "./workflow-api";
 
 describe("createWorkflow", () => {
   afterEach(() => {
     mock.restore();
   });
 
-  /** The Dashboard Service answers a new workflow as a dashboard lists it, with the workflow itself inside. */
-  const created = () => new Response(JSON.stringify({ workflow: storedWorkflow({ wid: 9, name: "Screening" }) }));
+  test("makes a new, empty workflow of the caller's for the conversation, so that it is recorded as made in it", async () => {
+    // The Dashboard Service answers a new workflow as a dashboard lists it, with the workflow itself inside.
+    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(
+      Response.json({ workflow: { wid: 9, name: "Screening", content: "{}" } })
+    );
 
-  test("POSTs a new workflow of the caller's, and gives it back with its content parsed", async () => {
-    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(created());
-
-    const workflow = await createWorkflow(TOKEN, "Screening", content);
+    expect(await createWorkflow("tok-123", "Screening", 41)).toMatchObject({ wid: 9, name: "Screening" });
 
     const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
     expect(url).toMatch(/\/api\/workflow\/create$/);
     expect(init.method).toBe("POST");
-    // Made for no conversation, the request names none.
-    expect(init.headers).toEqual({ Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" });
-    expect(JSON.parse(init.body as string)).toEqual({
-      name: "Screening",
-      description: "",
-      content: JSON.stringify(content),
-    });
-    expect(workflow).toMatchObject({ wid: 9, name: "Screening", content });
-  });
-
-  test("names the conversation the workflow is made for, so that it is recorded as made in that chat", async () => {
-    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(created());
-
-    await createWorkflow(TOKEN, "Screening", content, 41);
-
-    const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
     expect(init.headers).toEqual({
-      Authorization: `Bearer ${TOKEN}`,
+      Authorization: "Bearer tok-123",
       "Content-Type": "application/json",
       "Texera-Conversation": "41",
     });
+    const { content, ...named } = JSON.parse(init.body as string) as { content: string };
+    expect(named).toEqual({ name: "Screening", description: "" });
+    expect(JSON.parse(content)).toMatchObject({ operations: [], results: [], reads: [] });
   });
 
   test("reports the status and the server's message when the workflow is refused", async () => {
     spyOn(globalThis, "fetch").mockResolvedValue(new Response("no", { status: 403, statusText: "Forbidden" }));
 
-    await expect(createWorkflow(TOKEN, "Screening", content, 41)).rejects.toThrow(
-      /Failed to create workflow: 403 Forbidden - no/
+    await expect(createWorkflow("tok-123", "Screening", 41)).rejects.toThrow(
+      "Failed to create workflow: 403 Forbidden - no"
     );
   });
 });

@@ -25,7 +25,7 @@
 // the steps as the real service does, the last one again once the answer is over. An agent in a chat without a
 // workflow starts one when a test says so (`db.agent.startsWorkflow`), as the real one does with its start_workflow
 // tool: the workflow is made in the chat. In manual mode it asks before it answers when a test says what
-// (`db.agent.asks`), and waits for the person's pick, as the real one does before it makes or changes something.
+// (`db.agent.asks`), and waits for the person's pick, as the real one does before it makes or shares something.
 
 import { http, HttpResponse, ws } from "msw";
 import type {

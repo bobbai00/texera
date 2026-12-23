@@ -351,7 +351,7 @@ class ExecutionsMetadataPersistServiceSpec
     workflowExecutionsDao.fetchOneByEid(again.id.toInt).getVid shouldBe vid
   }
 
-  it should "name the agent, the chat message it answered, and who approved the run" in {
+  it should "name the agent, the chat message it answered, and the result it runs up to" in {
     val cid = chatWithMessage()
 
     val (id, _) = ExecutionsMetadataPersistService.insertCreatedExecution(
@@ -363,8 +363,7 @@ class ExecutionsMetadataPersistServiceSpec
       warehouseId = None,
       replayLogRoot = None,
       target = Some("scan:output-0"),
-      agent = Some(AskingAgent("Texera Agent", askedIn = Some(AskedIn(cid, 1)))),
-      approverUid = Some(testUid)
+      agent = Some(AskingAgent("Texera Agent", askedIn = Some(AskedIn(cid, 1))))
     )
 
     val stored = workflowExecutionsDao.fetchOneByEid(id.id.toInt)
@@ -372,7 +371,7 @@ class ExecutionsMetadataPersistServiceSpec
     stored.getTarget shouldBe "scan:output-0"
     stored.getCid shouldBe cid
     stored.getMessageSeq shouldBe 1
-    stored.getApproverUid shouldBe testUid
+    stored.getApproverUid shouldBe null
   }
 
   it should "keep the execution when its chat is deleted, naming no message" in {

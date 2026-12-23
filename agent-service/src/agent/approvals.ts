@@ -17,9 +17,13 @@
  * under the License.
  */
 
-// What the agent asks a person before it makes or changes something of theirs, and the mode that says whether it
-// asks. In manual mode a tool that makes or changes something waits here for the person's pick before it does
-// anything. In auto mode nothing is asked: the first option, which is what the agent would do, is taken at once.
+// What the agent asks a person before it makes something of theirs or shares it, and the mode that says whether it
+// asks. In manual mode a tool that does so waits here for the person's pick before it does anything. In auto mode
+// nothing is asked: the first option, which is what the agent would do, is taken at once.
+//
+// What the agent changes on a workflow is not asked: it is a draft that everyone who has the workflow open sees at
+// once. Nor is an execution asked here: the Dashboard Service keeps it until a person approves it, wherever they look
+// at the workflow.
 
 import type { AgentMode, Approval } from "../types/chat";
 
@@ -29,21 +33,9 @@ export type Asked = Omit<Approval, "id">;
 /** The options of a plain approval: to go on, or not. */
 export const APPROVE_OR_DECLINE: Approval["options"] = [{ label: "Approve" }, { label: "Decline" }];
 
-/** The person's pick: the place of the option among the options, and who picked it. */
-export interface Picked {
-  option: number;
-  /** The uid of whoever picked it: none where nothing was asked, as in auto mode. */
-  by?: number;
-}
-
-/** Who approved what the agent goes on with: no one where nothing was asked, as in auto mode. */
-export interface Approved {
-  by?: number;
-}
-
 export class Approvals {
   private current: AgentMode = "auto";
-  private waiting: { approval: Approval; pick: (picked: Picked) => void } | undefined;
+  private waiting: { approval: Approval; pick: (option: number) => void } | undefined;
   /** The question before, which the next one waits for: one thing is asked at a time. */
   private last: Promise<unknown> = Promise.resolve();
   private count = 0;
@@ -62,7 +54,7 @@ export class Approvals {
   /** The mode from here on. Auto takes what is waited for: its first option. */
   setMode(mode: AgentMode): void {
     this.current = mode;
-    if (mode === "auto") this.waiting?.pick({ option: 0 });
+    if (mode === "auto") this.waiting?.pick(0);
   }
 
   /**
@@ -70,17 +62,17 @@ export class Approvals {
    *
    * @param asked what to ask, or what makes it, which is called only when the person is asked
    * @param signal ends the wait, as when the answer is stopped: the wait then fails with the signal's reason
-   * @returns the pick: the first option, by no one, where nothing is asked
+   * @returns the place of the option they pick among the options: the first, where nothing is asked
    */
-  ask(asked: Asked | (() => Promise<Asked>), signal?: AbortSignal): Promise<Picked> {
+  ask(asked: Asked | (() => Promise<Asked>), signal?: AbortSignal): Promise<number> {
     // Asked each time: the person may switch while a question is made, or while another is waited for.
     const auto = () => this.current === "auto";
-    const answer = this.last.then(async (): Promise<Picked> => {
-      if (auto()) return { option: 0 };
+    const answer = this.last.then(async (): Promise<number> => {
+      if (auto()) return 0;
       signal?.throwIfAborted();
       const made = typeof asked === "function" ? await asked() : asked;
-      if (auto()) return { option: 0 };
-      return new Promise<Picked>((resolve, reject) => {
+      if (auto()) return 0;
+      return new Promise<number>((resolve, reject) => {
         const over = () => {
           signal?.removeEventListener("abort", stopped);
           this.waiting = undefined;
@@ -93,9 +85,9 @@ export class Approvals {
         signal?.addEventListener("abort", stopped, { once: true });
         this.waiting = {
           approval: { id: `ask-${++this.count}`, ...made },
-          pick: picked => {
+          pick: option => {
             over();
-            resolve(picked);
+            resolve(option);
           },
         };
         this.onChange?.();
@@ -108,14 +100,13 @@ export class Approvals {
   /**
    * Takes a person's pick of what is waited for.
    *
-   * @param by the uid of whoever picked
    * @returns whether it was taken: it names what is waited for now, and one of its options
    */
-  decide(id: string, option: number, by?: number): boolean {
+  decide(id: string, option: number): boolean {
     const waiting = this.waiting;
     if (!waiting || waiting.approval.id !== id) return false;
     if (!Number.isInteger(option) || option < 0 || option >= waiting.approval.options.length) return false;
-    waiting.pick({ option, ...(by !== undefined && { by }) });
+    waiting.pick(option);
     return true;
   }
 }

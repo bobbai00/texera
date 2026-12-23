@@ -27,7 +27,10 @@ import org.apache.texera.amber.core.workflowruntimestate.FatalErrorType.EXECUTIO
 import org.apache.texera.amber.core.workflowruntimestate.WorkflowFatalError
 import org.apache.texera.amber.engine.architecture.coordinator.{CoordinatorConfig, Workflow}
 import org.apache.texera.amber.engine.architecture.pythonworker.environment.PythonEnvironments
-import org.apache.texera.amber.engine.architecture.rpc.controlcommands.EmptyRequest
+import org.apache.texera.amber.engine.architecture.rpc.controlcommands.{
+  ConsoleMessage,
+  EmptyRequest
+}
 import org.apache.texera.amber.engine.architecture.rpc.controlreturns.WorkflowAggregatedState
 import org.apache.texera.amber.engine.architecture.rpc.controlreturns.WorkflowAggregatedState._
 import org.apache.texera.amber.engine.architecture.worker.WorkflowWorker.{
@@ -257,7 +260,12 @@ class WorkflowExecutionService(
           reconfiguration,
           coordinatorConfig.faultToleranceConfOpt
         ),
-        new ExecutionConsoleService(client, executionStateStore, wsInput)
+        new ExecutionConsoleService(
+          client,
+          executionStateStore,
+          wsInput,
+          if (executionPlan.failsOnOperatorError) failOnOperatorError else (_, _) => ()
+        )
       )
     } catch {
       case NonFatal(failure) =>
@@ -338,6 +346,27 @@ class WorkflowExecutionService(
       logger.info(
         s"Execution ${workflowContext.executionId.id} fails before its engine starts: " +
           notReady.getMessage
+      )
+    }
+  }
+
+  /**
+    * Ends the run, FAILED, at an error its operator `operatorId` raised, `raised` on its console.
+    * A run that ended meanwhile keeps the state it ended in.
+    */
+  private def failOnOperatorError(operatorId: String, raised: ConsoleMessage): Unit = {
+    val error = WorkflowFatalError(
+      EXECUTION_FAILURE,
+      raised.timestamp,
+      raised.title,
+      raised.message,
+      operatorId,
+      raised.workerId
+    )
+    if (end(FAILED, errors = Seq(error))) {
+      logger.info(
+        s"Execution ${workflowContext.executionId.id} fails, as its operator $operatorId " +
+          s"raised an error: ${raised.title}"
       )
     }
   }

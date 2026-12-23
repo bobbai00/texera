@@ -185,8 +185,7 @@ object ExecutionCreator {
       emailNotificationEnabled: Boolean,
       warehouseId: Option[Int],
       replay: Option[ReplayExecutionInfo],
-      agent: Option[AskingAgent],
-      approverUid: Option[Int]
+      agent: Option[AskingAgent]
   )
 
   /**
@@ -195,6 +194,8 @@ object ExecutionCreator {
     * @param uid       the user it is created for
     * @param cuid      the computing unit it is to run on
     * @param warehouse the warehouse it writes into; None for the shared one
+    * @param byAgent   whether an agent asked for it. Its run then fails at the first error an
+    *                  operator raises: nobody is there to change the operator and retry
     * @param replay    the replay log it replays
     * @param replayLog where it writes its own
     */
@@ -206,6 +207,7 @@ object ExecutionCreator {
       warehouse: Option[String],
       workflow: JsonNode,
       target: Option[String],
+      byAgent: Boolean,
       replay: Option[ReplaySource],
       replayLog: Option[URI]
   )
@@ -298,17 +300,15 @@ final class WorkflowNotCompiled(
   *  1. The user must be able to read the workflow and run workflows on the unit (403, also for a
   *     unit that does not exist), and the unit must not be terminated (409).
   *  1. A run an agent asks for names the agent, and the chat message it answers where it answers
-  *     one, which must be the user's own in a chat they may write in; and whoever approved it,
-  *     who must be able to write in that chat; a run asked for in no chat is approved by no one
-  *     (400).
+  *     one, which must be the user's own in a chat they may write in (400).
   *  1. The warehouse the run writes into and the replay log it replays, which is one of the
   *     user's own executions of the workflow, are checked (400).
   *  1. The execution's row is inserted, as Created, with where it writes its replay log when
   *     replay logs are kept, and where the email about how its run ended goes when the request
   *     asks for one. It names the version of the workflow that holds what the request sent, the
   *     newest unless that is more than the newest with its nodes moved, which is then kept as a
-  *     new version (design/workflow-graph.md, "Step 4"), and the agent, the chat message and
-  *     the approver the request names. No row is left by a request refused before this.
+  *     new version (design/workflow-graph.md, "Step 4"), and the agent and the chat message the
+  *     request names. No row is left by a request refused before this.
   *  1. A run an agent asks for that a person has to approve goes no further: its workflow is
   *     compiled, as the steps below have it, so that nobody is asked about one that does not
   *     compile, and it waits, with its id answered (201). It takes the place of what the agent
@@ -497,8 +497,7 @@ class ExecutionCreator(
       replayLogRoot,
       notification,
       checked.target,
-      checked.agent,
-      checked.approverUid
+      checked.agent
     )
     logger.info(
       s"Execution ${eid.id} of workflow ${checked.wid} is created for user $uid on computing " +
@@ -514,6 +513,7 @@ class ExecutionCreator(
       warehouse,
       checked.workflow,
       checked.target,
+      byAgent = checked.agent.nonEmpty,
       replay,
       replayLog
     )
@@ -578,7 +578,7 @@ class ExecutionCreator(
     * @throws WebApplicationException as [[create]] does, with the status of the step that failed
     */
   private[execution] def start(execution: Unstarted, authorization: String): Unit = {
-    import execution.{cuid, eid, replay, replayLog, uid, warehouse, wid}
+    import execution.{cuid, eid, uid, warehouse, wid}
     val earlierClosed = closingEarlier(eid, wid, uid)
     val planned = closingOnFailure(eid, warehouse, planNotMade) {
       val hints = costHints.load(wid.id, uid)
@@ -592,7 +592,7 @@ class ExecutionCreator(
           graph
         )
       val operations = graph.operations.map(_.id).toSet
-      plannedFrom(made, wid, eid, uid, warehouse, hints, replay, replayLog, keeps, operations)
+      plannedFrom(made, execution, hints, keeps, operations)
     }
     // Before the unit is handed the plan: a worker opens a file where the unit has its folder
     // of the file space mounted, and fails when the file is not there.
@@ -857,12 +857,14 @@ class ExecutionCreator(
   }
 
   /**
-    * The plan the compiling service made for execution `eid` of workflow `wid`, `made`, as the
-    * computing unit runs it: with the run's cost hints, the replay log it replays, the one it
-    * writes and the saved results it reads added. The files its operators read stay as the
-    * compiling service named them, each by its place in the file space. The environment
+    * The plan the compiling service made for `execution`, `made`, as the computing unit runs it:
+    * with the run's cost hints, the replay log it replays, the one it writes, the saved results
+    * it reads and what an operator's error does to it added. The files its operators read stay as
+    * the compiling service named them, each by its place in the file space. The environment
     * version and build each Python operator runs in ([[ExecutionEnvironments.record]]) and
-    * the results the execution keeps ([[KeptResults.keep]]) are recorded with it.
+    * the results the execution keeps ([[KeptResults.keep]]) are recorded with it. The saved
+    * results found, with the versions of the results the workflow keeps, are those of the user the
+    * execution is created for.
     *
     * A saved result is found by the key of its port. A plan with a loop, and the plan of an
     * execution that replays or writes a replay log, reads none, and none of its results is
@@ -872,8 +874,6 @@ class ExecutionCreator(
     * is such, or was let go of between being found and being kept, the plan is made again with
     * what is found then; the last of [[ReuseAttempts]] reads none.
     *
-    * @param uid   the user the execution is created for, whose saved results alone are found,
-    *              with the versions of the results the workflow keeps
     * @param keeps what each result the workflow keeps is to it, by the operation and the output
     *              port that make it ([[Results.keptAs]]): what the execution keeps of it is
     *              recorded as that
@@ -883,16 +883,12 @@ class ExecutionCreator(
     */
   private def plannedFrom(
       made: String,
-      wid: WorkflowIdentity,
-      eid: ExecutionIdentity,
-      uid: Int,
-      warehouse: Option[String],
+      execution: Unstarted,
       hints: Option[CostHints],
-      replay: Option[ReplaySource],
-      replayLog: Option[URI],
       keeps: Map[(String, Int), Results.KeptAs],
       operations: Set[String]
   ): Planned = {
+    import execution.{eid, replay, replayLog, uid, warehouse, wid}
     val compiled = PhysicalPlanCodec.decode(PhysicalPlanCodec.fromJson(made))
     val context = compiled.context
     if (context.workflowId != wid || context.executionId != eid || context.warehouse != warehouse) {
@@ -943,7 +939,13 @@ class ExecutionCreator(
         attempt(left - 1, missing ++ gone.map(_.uri))
       } else {
         context.matchedResults = reuse.read
-        val plan = ExecutionPlan(context, compiled.plan, replay, replayLog)
+        val plan = ExecutionPlan(
+          context,
+          compiled.plan,
+          replay,
+          replayLog,
+          failsOnOperatorError = execution.byAgent
+        )
         val text = written(eid, plan)
         // A row for each saved result it reads, whether or not the plan stores that port, and
         // one for each result the plan stores that it computes.
@@ -1144,34 +1146,24 @@ class ExecutionCreator(
       emailNotificationEnabled = request.emailNotificationEnabled,
       warehouseId = Option(request.warehouseId).flatten,
       replay = replay,
-      agent = agent,
-      approverUid = Option(request.approverUid).flatten
+      agent = agent
     )
   }
 
   /**
-    * Refuses (400) a chat message or an approver that `request` may not name. An agent asks for a
-    * run for the person whose message it answers, so the message must be one user `uid` sent, in a
-    * chat they may write in. Whoever approved the run must be able to write in that chat, as only
-    * those may pick what the agent asks; and only a run asked for in a chat is approved by anyone.
+    * Refuses (400) a chat message that `request` may not name. An agent asks for a run for the
+    * person whose message it answers, so the message must be one user `uid` sent, in a chat they
+    * may write in.
     */
-  private def requireAskedIn(request: CheckedRequest, uid: Integer): Unit = {
-    def refuse(message: String): Nothing = throw new BadRequestException(message)
-    val ctx = SqlServer.getInstance().createDSLContext()
-    def writes(person: Integer, cid: Int): Boolean =
-      ResourceAccess.levelOf(
-        ctx,
-        Integer.valueOf(cid),
-        person,
-        ResourceKindEnum.CONVERSATION
-      ) >= AccessLevel.Write
-    request.agent.flatMap(asking => Option(asking.askedIn).flatten) match {
-      case None =>
-        if (request.approverUid.nonEmpty) {
-          refuse("Only a run an agent asks for in a chat is approved by someone.")
+  private def requireAskedIn(request: CheckedRequest, uid: Integer): Unit =
+    request.agent.flatMap(asking => Option(asking.askedIn).flatten).foreach {
+      case AskedIn(cid, seq) =>
+        val ctx = SqlServer.getInstance().createDSLContext()
+        val level =
+          ResourceAccess.levelOf(ctx, Integer.valueOf(cid), uid, ResourceKindEnum.CONVERSATION)
+        if (level < AccessLevel.Write) {
+          throw new BadRequestException(s"You may not write in chat $cid.")
         }
-      case Some(AskedIn(cid, seq)) =>
-        if (!writes(uid, cid)) refuse(s"You may not write in chat $cid.")
         val theirs = ctx.fetchExists(
           MESSAGE,
           MESSAGE.CID
@@ -1180,14 +1172,10 @@ class ExecutionCreator(
             .and(MESSAGE.ROLE.eq("user"))
             .and(MESSAGE.SENDER_UID.eq(uid))
         )
-        if (!theirs) refuse(s"Message $seq of chat $cid is not one you sent.")
-        request.approverUid.foreach { approver =>
-          if (!writes(Integer.valueOf(approver), cid)) {
-            refuse(s"User $approver may not write in chat $cid, so they did not approve the run.")
-          }
+        if (!theirs) {
+          throw new BadRequestException(s"Message $seq of chat $cid is not one you sent.")
         }
     }
-  }
 
   /**
     * The replay log that `info` names, or 400: an execution of workflow `wid` that user `uid`

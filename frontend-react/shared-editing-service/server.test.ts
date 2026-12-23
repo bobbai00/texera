@@ -34,7 +34,7 @@ import { signInAs } from "@/testing/sign-in";
 import { operation, piece, read, readFile, version, workflowContent } from "@/testing/workflow";
 
 // The service is tested as it is used: people enter a workflow's room with the app's own WorkflowRoom, and the
-// service works with the fake backend. What someone outside the room asks of it over HTTP is in room-api.test.ts.
+// service works with the fake backend. What someone outside the room asks of it over HTTP is in graph-api.test.ts and execution-api.test.ts.
 
 /**
  * Version 1 of the admin's penguins, a scan of its file, the heavier penguins and the first five of those:

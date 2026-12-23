@@ -31,13 +31,17 @@ import java.net.URI
   * computing unit that runs it needs, so the unit asks no service while it runs the plan.
   * [[PhysicalPlanCodec]] saves it and reads it back.
   *
-  * @param replayLog where the run writes its replay log, an absolute URI
+  * @param replayLog            where the run writes its replay log, an absolute URI
+  * @param failsOnOperatorError whether the run fails at the first error an operator raises.
+  *                             Otherwise the operator pauses there, for someone to change it and
+  *                             retry
   */
 final case class ExecutionPlan(
     context: WorkflowContext,
     plan: PhysicalPlan,
     replay: Option[ReplaySource] = None,
-    replayLog: Option[URI] = None
+    replayLog: Option[URI] = None,
+    failsOnOperatorError: Boolean = false
 ) {
 
   /**

@@ -229,21 +229,21 @@ function copyFromCanvas(event: "copy" | "cut" = "copy"): string {
 }
 
 /**
- * Asks the room for changes, as the agent does in the user's name: it reads the workflow as the room holds it, and
- * asks for what turns that into what `change` makes of it.
+ * Makes of the workflow what `change` makes of it, as a co-editor whose canvas did not check the change: it reaches
+ * the room as it is.
  */
-async function askForChanges(wid: number, change: (content: WorkflowContent) => WorkflowContent) {
-  const authorization = `Bearer ${signedInUserFor(admin).token}`;
-  const held = await askSharedEditing({ method: "GET", path: `/rooms/${wid}`, authorization });
-  const base = (held.body as { content: WorkflowContent }).content;
-  const body = JSON.stringify({ base, content: change(base) });
-  return askSharedEditing({ method: "POST", path: `/rooms/${wid}/changes`, authorization, body });
+function changeUnchecked(
+  { document }: { document: WorkflowDocument },
+  change: (content: WorkflowContent) => WorkflowContent
+) {
+  const before = document.content();
+  applyChanges(document.doc, before, change(before));
 }
 
-/** The filter reads what the limit makes in place of what the scan makes: a cycle, which rule 5 refuses. */
+/** The filter reads what the limit makes too, which reads what the filter makes: a cycle, which rule 5 refuses. */
 const closingACycle = (content: WorkflowContent): WorkflowContent => ({
   ...content,
-  reads: [...content.reads.filter(each => each.id !== "scan->filter:0"), read("limit", "filter")],
+  reads: [...content.reads, read("limit", "filter")],
 });
 
 /** The filter reads the version of the penguins into its input, which takes only results: rule 4 refuses it. */
@@ -709,19 +709,19 @@ describe("the workflow editor", () => {
   });
 });
 
-// The room keeps every workflow to the rules of its shape (rules.ts), whoever changes it: the agent through the room's
-// API, or someone whose change reaches the room though their canvas would not offer it. What it refuses, every canvas
-// in the room says.
+// The room keeps every workflow to the rules of its shape (rules.ts), whoever's change reaches it though their canvas
+// would not offer it, as two made at once may break one together. What it refuses, every canvas in the room says.
 describe("a change the room refuses", () => {
-  it("is said on the canvas when the agent asks for one that would close a cycle, and changes nothing", async () => {
+  it("is taken back when someone else's change closes a cycle, and said on the canvas until it is closed", async () => {
     const { wid } = addPenguinWorkflow();
     const { user } = await openEditor(wid);
+    const grace = await coEditor(wid, "Grace");
+    const before = grace.document.content();
 
-    const answer = await askForChanges(wid, closingACycle);
+    changeUnchecked(grace, closingACycle);
 
-    const cycle = "That would close a cycle: Filter → Limit → Filter.";
-    expect(answer).toEqual({ status: 409, body: { error: cycle } });
-    expect(await screen.findByRole("alert")).toHaveTextContent(cycle);
+    expect(await screen.findByRole("alert")).toHaveTextContent("That would close a cycle: Filter → Limit → Filter.");
+    await waitFor(() => expect(grace.document.content().reads).toEqual(before.reads));
     expect(canvas().querySelector('.react-flow__edge[data-id="scan->filter:0"]')).toBeInTheDocument();
     expect(canvas().querySelector('.react-flow__edge[data-id="limit->filter:0"]')).not.toBeInTheDocument();
 
@@ -735,8 +735,7 @@ describe("a change the room refuses", () => {
     const grace = await coEditor(wid, "Grace");
     const before = grace.document.content();
 
-    // Grace's change reaches the room as it is, as from a canvas that did not check it.
-    applyChanges(grace.document.doc, before, versionIntoInput(before));
+    changeUnchecked(grace, versionIntoInput);
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Filter reads only results and versions of results into input 1."
@@ -750,7 +749,7 @@ describe("a change the room refuses", () => {
     // Grace keeps the room open, with what it recorded, in a browser of her own.
     signInAs(admin);
     const grace = await coEditor(wid, "Grace");
-    expect((await askForChanges(wid, closingACycle)).status).toBe(409);
+    changeUnchecked(grace, closingACycle);
     await waitFor(() =>
       expect(grace.document.refused()?.message).toBe("That would close a cycle: Filter → Limit → Filter.")
     );
@@ -760,7 +759,7 @@ describe("a change the room refuses", () => {
     // The page is in the room once it shows who else is.
     expect(await screen.findByRole("button", { name: "Follow Grace" })).toBeVisible();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect((await askForChanges(wid, versionIntoInput)).status).toBe(409);
+    changeUnchecked(grace, versionIntoInput);
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Filter reads only results and versions of results into input 1."
     );

@@ -579,7 +579,7 @@ export type ExecutionOperator = {
      */
     outputRows: number;
     /**
-     * What it failed with; or, where the workflow cannot be executed as it is because of the operator, what is wrong with it.
+     * What it failed with, of Python code the whole traceback; or, where the workflow cannot be executed as it is because of the operator, what is wrong with it.
      */
     error?: string;
     /**
@@ -601,12 +601,6 @@ export type ExecutionResult = {
      */
     columns: Array<ResultColumn>;
     /**
-     * The rows, each with its values by the columns' names. A long value is cut to a preview. None for a chart.
-     */
-    rows: Array<{
-        [key: string]: unknown;
-    }>;
-    /**
      * How many rows the whole result has. None for a chart.
      */
     totalRows: number;
@@ -618,6 +612,12 @@ export type ExecutionResult = {
      * Why a chart could not be drawn, in its own words, such as a column it needs that was not named. An operator whose chart could not be drawn still completes.
      */
     notDrawn?: string;
+    /**
+     * The rows, each with its values by the columns' names. A long value is cut to a preview. None for a chart.
+     */
+    rows: Array<{
+        [key: string]: unknown;
+    }>;
 };
 
 /**

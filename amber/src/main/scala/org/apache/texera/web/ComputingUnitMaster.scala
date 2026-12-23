@@ -38,7 +38,7 @@ import org.apache.commons.jcs3.access.exception.InvalidArgumentException
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.web.resource.{
   ExecutionHandoverResource,
-  SyncExecutionResource,
+  HealthCheckResource,
   WebsocketPayloadSizeTuner,
   WorkflowWebsocketResource
 }
@@ -148,7 +148,7 @@ class ComputingUnitMaster extends io.dropwizard.Application[Configuration] with 
     // add websocket bundle
     bootstrap.addBundle(new WebsocketBundle(classOf[WorkflowWebsocketResource]))
     // register the Scala module on Dropwizard's mapper: Jersey reads the unit's request bodies
-    // and writes its answers (ExecutionHandoverResource, SyncExecutionResource) with it
+    // and writes its answers (ExecutionHandoverResource) with it
     bootstrap.getObjectMapper.registerModule(DefaultScalaModule)
   }
 
@@ -182,11 +182,11 @@ class ComputingUnitMaster extends io.dropwizard.Application[Configuration] with 
         new WebsocketPayloadSizeTuner(ApplicationConfig.maxWorkflowWebsocketRequestPayloadSizeKb)
       )
 
+    environment.jersey.register(classOf[HealthCheckResource])
+
     // What an execution stored is the Dashboard service's to serve: this unit starts what the
-    // Dashboard service hands it, and serves the run it holds, over its websocket and to the
-    // agent service.
+    // Dashboard service hands it, and serves the run it holds over its websocket.
     environment.jersey.register(classOf[ExecutionHandoverResource])
-    environment.jersey.register(classOf[SyncExecutionResource])
 
     environment.lifecycle().manage(ComputingUnitMaster.EndRunsOnStop)
 

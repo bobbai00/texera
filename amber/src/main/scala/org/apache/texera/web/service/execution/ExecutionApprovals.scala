@@ -143,6 +143,7 @@ class ExecutionApprovals(
       execution.warehouse,
       objectMapper.readTree(asked.value1()),
       Option(asked.value2()),
+      byAgent = true,
       replay = None,
       replayLog = Option(asked.value3()).map(new URI(_))
     )

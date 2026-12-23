@@ -337,13 +337,13 @@ class ExecutionConsoleServiceSpec
     }
   }
 
-  private def fixture(): Fixture = {
+  private def fixture(onOperatorError: (String, ConsoleMessage) => Unit = (_, _) => ()): Fixture = {
     val coordinator = mock[CoordinatorServiceFs2Grpc[TwitterFuture, Unit]]
     val client = new TestAmberClient(coordinator)
     val recorder = new RecordingExecutionRecorder
     val stateStore = new ExecutionStateStore(recorder)
     val wsInput = new WebsocketInput()
-    val service = new ExecutionConsoleService(client, stateStore, wsInput)
+    val service = new ExecutionConsoleService(client, stateStore, wsInput, onOperatorError)
     new Fixture(client, coordinator, stateStore, wsInput, service, recorder)
   }
 
@@ -466,6 +466,31 @@ class ExecutionConsoleServiceSpec
       val stored = f.stateStore.consoleStore.getState.operatorConsole("udf1").consoleMessages
       stored.map(_.title.length) shouldBe Seq(f.service.consoleMessageDisplayLength)
     }
+  }
+
+  "an error an operator raises" should "be handed on with the operator's id once it is shown and recorded, and no other message" in {
+    val raised = message(title = "ValueError: 3", msgType = ConsoleMessageType.ERROR)
+    var handedOn = Seq.empty[(String, ConsoleMessage)]
+    var shownByThen = Seq.empty[String]
+    var recordedByThen = Seq.empty[ConsoleMessage]
+    lazy val f: Fixture = fixture { (operatorId, error) =>
+      handedOn :+= operatorId -> error
+      shownByThen =
+        f.stateStore.consoleStore.getState.operatorConsole("udf1").consoleMessages.map(_.title)
+      recordedByThen = f.recorder.consoles.map(_._2)
+    }
+    try {
+      f.client.consoleCallback(message(title = "reading"))
+      // The unit's own message is no operator's error.
+      f.service.addUnitMessage("udf1", ConsoleMessageType.ERROR, "no wheels today")
+      handedOn shouldBe empty
+
+      f.client.consoleCallback(raised)
+
+      handedOn shouldBe Seq("udf1" -> raised)
+      shownByThen shouldBe Seq("reading", "no wheels today", "ValueError: 3")
+      recordedByThen.last shouldBe raised
+    } finally f.close()
   }
 
   "a debug command" should "be attributed to the user that issued it" in {

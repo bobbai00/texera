@@ -110,20 +110,24 @@ export interface ChatStep {
 }
 
 /**
- * Whether the agent asks before it makes or changes something. In manual mode it asks the person first; in auto mode
- * it goes ahead. The mode goes with each message, and can be changed while the message is answered.
+ * How the agent goes about what the person may want a say in. In manual mode it asks them before it starts a workflow,
+ * chooses or makes a computing unit, keeps a dataset or shares something, and what it asks to execute waits until a
+ * person approves it. In auto mode it goes ahead. What it changes on the workflow is never asked: it is a draft that
+ * everyone who has the workflow open sees at once. The mode goes with each message, and can be changed while the
+ * message is answered.
  */
 export type AgentMode = "manual" | "auto";
 
 /**
- * What the agent waits on the person for, in manual mode, before it makes or changes something: what it is about to
- * do, and the choices. The first choice is what the agent would do itself.
+ * What the agent waits on the person for, in manual mode, before it makes or shares something: what it is about to
+ * do, and the choices. The first choice is what the agent would do itself. An execution that waits is not among these:
+ * the page finds it among the workflow's executions, by the chat it was asked for in.
  */
 export interface Approval {
   /** What names it, for the answer to name back. */
   id: string;
   question: string;
-  /** What is about to be done, a line each, as the operators of a batch. */
+  /** What is about to be made or changed, a line each, where the question does not say it all. */
   details?: string[];
   options: { label: string; description?: string }[];
 }
@@ -170,8 +174,8 @@ export interface ChatInfo {
  *   step      one step, as it is kept: a step that was told before is told again, by its id, once it is known to be
  *             the answer's last.
  *   chat      the chat again, when something of it changed: the answer under way, its name (after the first step of
- *             the first answer), its workflow, the unit it executes on, what the agent waits on a person for, or what
- *             the person told may do with it, which they are told alone.
+ *             the first answer), its workflow, what the agent waits on a person for, or what the person told may do
+ *             with it, which they are told alone.
  *   error     what was refused or failed, in words. One that ends the socket is followed by its close: with code
  *             1008 when the person was refused, as one who may not read the chat or whose token is no longer taken,
  *             and with 1011 when the chat could not be opened for another reason, as while the service cannot reach
@@ -192,7 +196,7 @@ export type ChatEvent =
  * answered in auto mode.
  */
 export type ChatCommand =
-  | { type: "prompt"; content: string; references?: Reference[]; warehouseId?: number; mode?: AgentMode }
+  | { type: "prompt"; content: string; references?: Reference[]; mode?: AgentMode }
   | { type: "stop" }
   | { type: "mode"; mode: AgentMode }
   | { type: "decide"; id: string; option: number };
@@ -202,7 +206,7 @@ export const agentName = "Texera Agent";
 
 /** The tools of the agent whose calls the chat shows as more than a line, by the names the service gives them. */
 export const askTool = "ask_user";
-/** The tool that writes a batch of operators into the chat's workflow, and the one that executes it. */
+/** The tool that writes a batch of operations into the chat's workflow, and the one that executes it. */
 export const editTool = "edit_workflow";
 export const executeTool = "execute_workflow";
 /** The tool of the Texera MCP Server that adds a repository on GitHub as an external resource. */

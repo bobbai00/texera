@@ -233,12 +233,9 @@ class NetworkOutputBufferSpec extends AnyFlatSpec {
     assert(frames == List(List(tuple(0)), List(tuple(1))))
   }
 
-  // `batchSize <= 0` IS reachable from production today: the
-  // workflow-settings UI restricts the value to `>= 1`, but
-  // `SyncExecutionResource` accepts `request.workflowSettings` directly
-  // from the API and the backend forwards `workflowSettings
-  // .dataTransferBatchSize` into `NetworkOutputBuffer` without
-  // validating it. The reachable path is covered by a characterization
+  // No plan is saved or read with a `batchSize <= 0`
+  // (`PhysicalPlanCodec`), but the buffer itself takes one. What it
+  // does then is covered by a characterization
   // test (current lenient `>=` behavior — flush every tuple) plus a
   // pendingUntilFixed test pinning the desired hardening (rejection
   // at construction). When the hardening lands the characterization
@@ -247,8 +244,8 @@ class NetworkOutputBufferSpec extends AnyFlatSpec {
 
   "NetworkOutputBuffer with non-positive batchSize" should
     "currently flush per-tuple under the `>=` guard (characterization, today's lenient behavior)" in {
-    // Pin the current observable behavior for the reachable-from-API
-    // `batchSize <= 0` path so a regression that breaks per-tuple
+    // Pin the current observable behavior for
+    // `batchSize <= 0` so a regression that breaks per-tuple
     // flush (e.g. a partial change that disables flushing entirely
     // for non-positive batch sizes) surfaces here. A future hardening
     // that rejects `<= 0` at construction WILL break this test on

@@ -21,21 +21,19 @@
 // reads the list, adds the person's message to it, and adds each step of the answer as the step ends. Nothing is
 // taken from the list or changed in it, so each request to the model begins with the request before it.
 //
-// The agent keeps none of it itself. A chat's agent is given the chat's own list, which the chat store keeps
-// (chat/chat-store.ts): an agent made anew for the chat, as after a restart, goes on from the same list. An agent
-// that is given none keeps one in memory for as long as it lives.
+// The agent keeps none of it itself. It is given the chat's own list, which the chat store keeps (chat/chat-store.ts):
+// an agent made anew for the chat, as after a restart, goes on from the same list.
 
 import type { ModelMessage } from "ai";
 import type { ChatMessage } from "../chat/chat-store";
-import { TOOL_NAME_CREATE_COMPUTING_UNIT, TOOL_NAME_USE_COMPUTING_UNIT } from "./tools/conversation-tools";
 import { messageFrom, picked } from "./util/context-utils";
 
 export interface Conversation {
   /**
-   * The rid of the conversation, where it is one of the catalog's, as a chat is: what a request that is made for
-   * the conversation names, so that what it makes is recorded as made in the chat.
+   * The rid of the conversation in the catalog: what a request that is made for the conversation names, so that what
+   * it makes is recorded as made in the chat.
    */
-  readonly rid?: number;
+  readonly rid: number;
   /** The messages so far, first to last. */
   messages(): Promise<ChatMessage[]>;
   /**
@@ -46,9 +44,9 @@ export interface Conversation {
    */
   append(messages: ChatMessage[]): Promise<ChatMessage[]>;
   /** The conversation builds this workflow from here on: one of a chat that started without a workflow. */
-  setWorkflow?(workflowId: number): Promise<void>;
+  setWorkflow(workflowId: number): Promise<void>;
   /** Records that the conversation read a dataset or a model, by its id. */
-  recordRead?(resourceId: number): Promise<void>;
+  recordRead(resourceId: number): Promise<void>;
 }
 
 /**
@@ -93,32 +91,6 @@ export function asRead({ message, sender, shown }: ChatMessage): ModelMessage {
 }
 
 /**
- * The conversation of an agent that is given nowhere to keep one: in memory, for as long as the agent lives. It
- * follows the agent's steps: a message of a step that is not on the way to the step the agent is at, as of an answer
- * that was abandoned for another, is not part of it.
- */
-export class OwnConversation implements Conversation {
-  private kept: ChatMessage[] = [];
-
-  /** @param path the steps on the way to the one the agent is at, by id */
-  constructor(private readonly path: () => string[]) {}
-
-  async messages(): Promise<ChatMessage[]> {
-    const on = new Set(this.path());
-    return this.kept.filter(message => on.has(message.step));
-  }
-
-  async append(messages: ChatMessage[]): Promise<ChatMessage[]> {
-    this.kept.push(...messages);
-    return messages;
-  }
-
-  clear(): void {
-    this.kept = [];
-  }
-}
-
-/**
  * The tool calls at the end of a conversation that have no result, with the step that made them: those of a step
  * that was cut off between its message and its results, as when the service stopped there. Nothing is added after
  * such a step before its calls have results.
@@ -156,28 +128,4 @@ export function turnCutOffIn(messages: ChatMessage[]): string | undefined {
   if (message.role === "user") return last.turn;
   if (message.role === "tool") return last.modelOnly ? undefined : last.turn;
   return callsWithoutResult(messages) ? last.turn : undefined;
-}
-
-/**
- * The computing units chosen in a conversation, as its messages tell: the one each person's turns execute on, by
- * the person's id, and the one chosen last, by anyone. A unit is chosen by a call that says so in its result, which
- * the chat keeps to draw the unit from.
- */
-export function unitsChosenIn(messages: ChatMessage[]): { byUser: Map<number, number>; last?: number } {
-  const chosen: { byUser: Map<number, number>; last?: number } = { byUser: new Map() };
-  let sender: number | undefined;
-  for (const { message, sender: by, shown } of messages) {
-    if (message.role === "user") sender = by?.uid;
-    if (message.role !== "tool") continue;
-    for (const part of message.content) {
-      if (part.type !== "tool-result") continue;
-      if (part.toolName !== TOOL_NAME_USE_COMPUTING_UNIT && part.toolName !== TOOL_NAME_CREATE_COMPUTING_UNIT) continue;
-      const { unit } = (shown?.outputs?.[part.toolCallId] ?? {}) as { unit?: { id?: unknown; status?: unknown } };
-      // A unit that was made but is not Running yet was not chosen by making it.
-      if (typeof unit?.id !== "number" || unit.status !== "Running") continue;
-      chosen.last = unit.id;
-      if (sender !== undefined) chosen.byUser.set(sender, unit.id);
-    }
-  }
-  return chosen;
 }

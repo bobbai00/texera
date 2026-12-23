@@ -69,8 +69,8 @@ import scala.collection.mutable.ArrayBuffer
   * port's output and only the slice addressed to this worker may be delivered.
   *
   * The two documents it reads are real Iceberg tables written through `DocumentFactory` on the
-  * ambient catalog, the same way `SyncExecutionResourceSpec` / `ExecutionResultServiceSpec` set up
-  * their result tables — there is no seam to inject storage through, and a fixture that stubbed the
+  * ambient catalog, the same way `ExecutionResultServiceSpec` sets up its result tables — there is
+  * no seam to inject storage through, and a fixture that stubbed the
   * documents would not exercise `run` at all. Each test hangs off its own operator id, because an
   * Iceberg table's identity derives from its URI path and sbt runs amber's suites in one unforked
   * JVM.

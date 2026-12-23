@@ -151,9 +151,9 @@ const looks: Record<ChatSize, ThreadLook> = {
  * A chat, turn by turn: each person's message, with the operator it is about, then what the agent did, a line each
  * that opens to what the tool answered, its answer, with a card wherever it links to a resource, and the question it
  * ended on, if it ended on one. While the agent works on an answer, a line under it says what it is at, or a card
- * what it waits on the person for before it makes or changes something. Only the chat scrolls, and it stays on its end
- * as it grows while the reader is there (useFollowEnd): once they scroll up, it stays where they read, and a round
- * button over its end takes them back to the latest.
+ * what it waits on the person for before it makes, shares or executes something. Only the chat scrolls, and it stays on
+ * its end as it grows while the reader is there (useFollowEnd): once they scroll up, it stays where they read, and a
+ * round button over its end takes them back to the latest.
  */
 export function ChatThread({
   turns,

@@ -74,7 +74,7 @@ describe("turnsOf", () => {
         content: "I'll read the file first.",
         toolCalls: [
           { toolName: "read_file", toolCallId: "c1", input: { kind: "dataset", rid: 9, vno: 1, file: "spots.csv" } },
-          { toolName: "execute_workflow", toolCallId: "c2", input: { result: "op1" } },
+          { toolName: "execute_workflow", toolCallId: "c2", input: { rid: 56, computingUnit: 4, result: "op1" } },
         ],
         toolResults: [{ toolCallId: "c1", output: "spots.csv (2 KB):\na,b" }],
       }),
@@ -143,7 +143,6 @@ describe("turnsOf", () => {
       {
         id: "c3",
         label: "Executed the workflow",
-        detail: "up to op1",
         state: "running",
         given: laidOut({ result: "op1" }),
         step: steps[3].id,
@@ -157,37 +156,84 @@ describe("turnsOf", () => {
     expect(turnsOf(steps, true)[0].activities.at(-1)?.state).toBe("failed");
   });
 
-  it("says of a batch how many operations it wrote and how much it deleted, the version it saved and the execution it started", () => {
-    const batch = (toolCallId: string, input: Record<string, unknown>, output: unknown = "Done.") => ({
+  it("says of a batch how many operations it wrote and how much it deleted, by what each is called", () => {
+    const batch = (toolCallId: string, input: Record<string, unknown>, operations: object[] = []) => ({
       toolCalls: [{ toolName: "edit_workflow", toolCallId, input }],
-      toolResults: [{ toolCallId, output }],
+      toolResults: [{ toolCallId, output: { text: "Done.", workflow: { id: 56, version: 4 }, operations } }],
     });
-    const scan = { id: "op1", operatorType: "CSVFileScan", name: "Load the sales" };
-    const filter = { id: "op2", operatorType: "Filter" };
+    const scan = { id: "new1", operatorType: "CSVFileScan", name: "Load the sales" };
+    const filter = { id: "new2", operatorType: "Filter" };
     const [turn] = turnsOf([
       said("m1", "Which fruit sold best?"),
-      step(
-        "m1",
-        batch(
-          "c1",
-          { operations: [scan, filter] },
-          { text: "Wrote op1, op2.", workflow: { id: 56, version: 4 }, execution: { id: 91 } }
-        )
-      ),
-      // What a batch deletes may be operations, versions and external resources alike.
-      step("m1", batch("c2", { operations: [filter], delete: ["op7", "version-1"] })),
-      step("m1", batch("c3", { delete: ["op2"] })),
+      step("m1", batch("c1", { operations: [scan, filter] }, [{ id: "filter-1", name: "Filter" }])),
+      // A change gives an operation by its id. What a batch deletes may also be a version, which has no name here.
+      step("m1", batch("c2", { operations: [{ id: "filter-1", settings: {} }], delete: ["sort-1", "version-1"] })),
+      step("m1", batch("c3", { delete: ["filter-1", "version-1"] })),
       step("m1", batch("c4", {})),
     ]);
 
-    expect(turn.activities.map(({ label, detail, version, execution }) => [label, detail, version, execution])).toEqual(
-      [
-        ["Wrote 2 operations", "Load the sales, Filter", 4, 91],
-        ["Wrote 1 operation, deleted 2 from the workflow", "Filter", undefined, undefined],
-        ["Deleted 1 from the workflow", "op2", undefined, undefined],
-        ["Changed the workflow", undefined, undefined, undefined],
-      ]
-    );
+    expect(turn.activities.map(({ label, detail }) => [label, detail])).toEqual([
+      ["Wrote 2 operations", "Load the sales, Filter"],
+      ["Wrote 1 operation, deleted 2 from the workflow", "Filter"],
+      ["Deleted 2 from the workflow", "Filter"],
+      ["Changed the workflow", undefined],
+    ]);
+  });
+
+  it("calls an operation what the chat last said it is called, and says no id of one it was not told of", () => {
+    const executed = (toolCallId: string, result: string) => ({
+      toolCalls: [{ toolName: "execute_workflow", toolCallId, input: { rid: 56, computingUnit: 4, result } }],
+    });
+    const renamed = { id: "filter-1", name: "Heavy penguins" };
+    const turns = turnsOf([
+      // A person's message is about an operator of the canvas, which it names.
+      {
+        ...said("m1", "Why is this empty?"),
+        references: [
+          { kind: "operator", workflowId: 56, operatorId: "sort-1", name: "By mass", operatorType: "Sort" },
+          { kind: "operator", workflowId: 56, operatorId: "filter-1", name: "Filter", operatorType: "Filter" },
+        ],
+      },
+      step("m1", executed("c1", "sort-1:output-0")),
+      step("m1", executed("c2", "filter-1")),
+      step("m1", executed("c3", "limit-1:output-0")),
+      said("m2", "Name it"),
+      step("m2", {
+        toolCalls: [{ toolName: "edit_workflow", toolCallId: "c4", input: { operations: [renamed] } }],
+        toolResults: [{ toolCallId: "c4", output: { text: "Done.", operations: [renamed] } }],
+      }),
+    ]);
+
+    expect(turns[0].activities.map(({ detail }) => detail)).toEqual([
+      "up to By mass",
+      "up to Heavy penguins",
+      undefined,
+    ]);
+  });
+
+  it("says of an execution that did not complete that it failed, and why, though the tool answered", () => {
+    const executed = (toolCallId: string, execution: Record<string, unknown>, toolName = "execute_workflow") =>
+      step("m1", {
+        toolCalls: [{ toolName, toolCallId, input: { rid: 56, computingUnit: 4 } }],
+        toolResults: [{ toolCallId, output: { text: "{}", execution: { id: 91, ...execution } } }],
+      });
+    const [turn] = turnsOf([
+      said("m1", "Run it"),
+      executed("c1", { state: "failed", error: "ValueError: 3" }),
+      executed("c2", { state: "killed", error: "declined by Grace" }),
+      executed("c3", { state: "failed" }),
+      executed("c4", { state: "completed" }),
+      // Reading how one went is no failure of the reading.
+      executed("c5", { state: "failed", error: "ValueError: 3" }, "get_execution"),
+    ]);
+
+    expect(turn.activities.map(({ state, problem }) => [state, problem])).toEqual([
+      ["failed", "ValueError: 3"],
+      ["failed", "declined by Grace"],
+      ["failed", "The execution did not complete."],
+      ["done", undefined],
+      ["done", undefined],
+    ]);
   });
 
   it("opens a line to what its tool was given and the words it answered, each cut where they run long", () => {
@@ -229,14 +275,17 @@ describe("turnsOf", () => {
       call("start_workflow", "c2", { name: "High-risk new patients" }),
       call("get_workflow", "c3"),
       call("list_operator_types", "c4"),
-      call("get_operator_schema", "c5", { operatorTypes: ["CSVFileScan", "Filter"] }),
+      call("get_operator_schemas", "c5", { operatorTypes: ["CSVFileScan", "Filter"] }),
       call("edit_workflow", "c6", {
         operations: [{ id: "op1", operatorType: "CSVFileScan", name: "Load the cohort" }],
         delete: ["op2"],
       }),
-      call("execute_workflow", "c9", { result: "op1:output-0" }),
-      call("execute_workflow", "c9b"),
-      call("get_operator_result", "c10", { operatorId: "op1" }),
+      call("execute_workflow", "c9", { rid: 56, computingUnit: 4, result: "op1:output-0" }),
+      call("execute_workflow", "c9b", { rid: 56, computingUnit: 4 }),
+      call("get_execution", "c9c", { rid: 56, eid: 91 }),
+      call("read_execution_result", "c10", { rid: 56, eid: 91, result: "op1:output-0", page: 2 }),
+      call("list_operator_executions", "c10b", { rid: 56, operatorId: "op1" }),
+      call("get_operator_execution_history", "c10c", { rid: 56, eid: 91, operatorId: "op1" }),
       call("list_resources", "c11", { kind: "dataset", query: "cohort" }),
       call("describe_resource", "c12", { kind: "model", name: "Onset-risk" }),
       call("read_file", "c13", { kind: "dataset", rid: 7, vno: 1, file: "pima.csv" }),
@@ -244,12 +293,27 @@ describe("turnsOf", () => {
       call("list_computing_units", "c15"),
       call("use_computing_unit", "c16", { computingUnitId: 4 }),
       call("create_computing_unit", "c17", { name: "Small unit", size: "Small" }),
+      call("list_environments", "c18", { q: "scikit-learn" }),
+      call("get_environment_version", "c19", { rid: 3, vno: 1 }),
+      call("create_environment", "c20", { name: "Survival analysis", requirements: ["lifelines==0.30.0"] }),
+      call("list_versions", "c21", { kind: "datasets", rid: 7 }),
+      call("list_access", "c22", { kind: "conversations", rid: 9 }),
+      call("find_user", "c23", { email: "bob@example.com" }),
+      call("share_resource", "c24", { kind: "conversations", rid: 9, uid: 3, privilege: "READ" }),
+      call("unshare_resource", "c25", { kind: "conversations", rid: 9, uid: 3 }),
+      call("get_conversation_resources", "c26", { rid: 9 }),
     ];
     const [turn] = turnsOf([
       said("m1", "Build it"),
       step("m1", {
         toolCalls: calls,
-        toolResults: calls.map(({ toolCallId }) => ({ toolCallId, output: "done" })),
+        toolResults: calls.map(({ toolCallId, toolName }) => ({
+          toolCallId,
+          output:
+            toolName === "get_workflow"
+              ? { text: "done", operations: [{ id: "op1", name: "Load the cohort" }] }
+              : "done",
+        })),
       }),
     ]);
 
@@ -260,9 +324,12 @@ describe("turnsOf", () => {
       ["Looked up the operator types", undefined],
       ["Read about operator types", "CSVFileScan, Filter"],
       ["Wrote 1 operation, deleted 1 from the workflow", "Load the cohort"],
-      ["Executed the workflow", "up to op1:output-0"],
+      ["Executed the workflow", "up to Load the cohort"],
       ["Executed the workflow", undefined],
-      ["Read a result", "of op1"],
+      ["Read an execution", "#91"],
+      ["Read a result", "Load the cohort"],
+      ["Read an operation's executions", "Load the cohort"],
+      ["Read where a result came from", "Load the cohort"],
       ["Looked for datasets", "cohort"],
       ["Read about the model", "Onset-risk"],
       ["Read a file", "pima.csv"],
@@ -270,6 +337,15 @@ describe("turnsOf", () => {
       ["Looked for computing units", undefined],
       ["Chose a computing unit", undefined],
       ["Made a computing unit", "Small unit"],
+      ["Looked for environments", "scikit-learn"],
+      ["Read about an environment", undefined],
+      ["Made an environment", "Survival analysis"],
+      ["Looked up a resource's versions", undefined],
+      ["Looked up who can reach a resource", undefined],
+      ["Looked for a person", "bob@example.com"],
+      ["Shared a resource", undefined],
+      ["Stopped sharing a resource", undefined],
+      ["Looked up what a chat made and read", undefined],
     ]);
     expect(turn.activities.every(activity => activity.state === "done")).toBe(true);
   });
@@ -462,6 +538,8 @@ describe("the external resources the agent added", () => {
     ref: "main",
     fileCount: 87,
   };
+  /** What the tool answers once it added one: the catalog's answer beside the words for the model. */
+  const added = { text: JSON.stringify(utils), resource: utils };
   /** A step that adds a repository, and what the tool answered of it. */
   const adds = (toolCallId: string, output: unknown, isError = false) =>
     step("m1", {
@@ -483,37 +561,26 @@ describe("the external resources the agent added", () => {
     revision: "9f3b2c1d8e7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c",
   };
 
-  it.each([
-    ["the catalog's answer as text, as the Texera MCP Server gives it", JSON.stringify(utils)],
-    ["the catalog's answer as the text of a result", { text: JSON.stringify(utils) }],
-    ["the resource beside the words for the model", { text: "Added brainglobe-utils.", resource: utils }],
-    ["the catalog's answer itself", utils],
-  ])("knows by its link the resource of %s", (_, output) => {
-    const known = resourcesOf([said("m1", "Use brainglobe-utils"), adds("c1", output)]);
-
-    expect([...known]).toEqual([["/external-resources/21", card]]);
-  });
-
-  it("knows each once, however often the agent added it, and none that it failed to add", () => {
+  it("are known by their links, each once, however often the agent added it, and none that it failed to add", () => {
     const failed = resourcesOf([
       said("m1", "Use brainglobe-utils"),
       adds("c1", "[ERROR] GitHub could not be reached.", true),
     ]);
-    const added = resourcesOf([
+    const known = resourcesOf([
       said("m1", "Use brainglobe-utils"),
       adds("c1", "[ERROR] GitHub could not be reached.", true),
-      adds("c2", JSON.stringify(utils)),
-      adds("c3", JSON.stringify(utils)),
+      adds("c2", added),
+      adds("c3", added),
     ]);
 
     expect(failed.size).toBe(0);
-    expect([...added]).toEqual([["/external-resources/21", card]]);
+    expect([...known]).toEqual([["/external-resources/21", card]]);
   });
 
   it.each([
-    ["text that is not JSON", "Added it."],
-    ["an answer without the resource's id", JSON.stringify({ ...utils, rid: "21" })],
-    ["an answer without its address", JSON.stringify({ ...utils, url: undefined })],
+    ["words alone", "Added it."],
+    ["an answer without the resource's id", { ...added, resource: { ...utils, rid: "21" } }],
+    ["an answer without its address", { ...added, resource: { ...utils, url: undefined } }],
     ["nothing", undefined],
   ])("knows no resource of %s", (_, output) => {
     expect(resourcesOf([said("m1", "Use brainglobe-utils"), adds("c1", output)]).size).toBe(0);
@@ -522,7 +589,7 @@ describe("the external resources the agent added", () => {
   it("says in a line each what the agent did with external resources", () => {
     const [turn] = turnsOf([
       said("m1", "Use brainglobe-utils"),
-      adds("c1", JSON.stringify(utils)),
+      adds("c1", added),
       step("m1", {
         toolCalls: [
           {

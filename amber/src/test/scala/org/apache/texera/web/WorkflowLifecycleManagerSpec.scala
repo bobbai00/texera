@@ -26,6 +26,8 @@ import org.apache.pekko.actor.{ActorSystem, Cancellable}
 import org.apache.pekko.testkit.TestKit
 import org.apache.texera.amber.engine.architecture.rpc.controlreturns.WorkflowAggregatedState.{
   COMPLETED,
+  PAUSED,
+  READY,
   RUNNING
 }
 import org.apache.texera.amber.engine.common.AmberRuntime
@@ -224,6 +226,25 @@ class WorkflowLifecycleManagerSpec extends AnyFlatSpec with BeforeAndAfterAll {
     assert(!cleaned.await(1500, TimeUnit.MILLISECONDS), "a running workflow must not be cleaned up")
 
     stateStore.metadataStore.updateState(_.withState(COMPLETED))
+    assertCleanUpWithin(cleaned, seconds = 5)
+  }
+
+  it should "leave a run that waits for its environments alone, though nobody watches it, and clean up a paused one" in {
+    val (manager, cleaned) = managerWithCallback()
+    val stateStore = new ExecutionStateStore
+
+    // An agent outside Texera starts a run that no session on the workflow watches.
+    manager.registerCleanUpOnStateChange(stateStore)
+    stateStore.metadataStore.updateState(_.withState(READY))
+    manager.increaseUserCount()
+    manager.decreaseUserCount(Some(READY))
+
+    assert(
+      !cleaned.await(1500, TimeUnit.MILLISECONDS),
+      "a run that starts by itself once its environments are ready must not be cleaned up"
+    )
+
+    stateStore.metadataStore.updateState(_.withState(PAUSED))
     assertCleanUpWithin(cleaned, seconds = 5)
   }
 

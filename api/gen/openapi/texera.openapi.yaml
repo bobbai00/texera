@@ -1019,7 +1019,7 @@ paths:
   /v1/workflows/{rid}/executions:
     post:
       operationId: executeWorkflow
-      description: Execute a workflow as it stands on a computing unit, and wait a short while for the execution to end. The caller must be able to read the workflow and to use the unit. An execution that an agent asks for in manual mode waits until a person who may change the workflow approves it, and then executes the workflow as it stood when it was asked for.
+      description: Execute a workflow as it stands on a computing unit, and wait a short while for the execution to end. The caller must be able to read the workflow and to use the unit. An execution that an agent asks for in manual mode waits until a person approves it, the caller or anyone who may change the workflow, and then executes the workflow as it stood when it was asked for.
       parameters:
         - name: rid
           in: path
@@ -2403,7 +2403,7 @@ components:
           description: How many rows it has put out. None where it was not computed, because the result of an operator after it was taken from an earlier execution.
         error:
           type: string
-          description: What it failed with; or, where the workflow cannot be executed as it is because of the operator, what is wrong with it.
+          description: What it failed with, of Python code the whole traceback; or, where the workflow cannot be executed as it is because of the operator, what is wrong with it.
         warnings:
           type: array
           items:
@@ -2415,8 +2415,8 @@ components:
       required:
         - result
         - columns
-        - rows
         - totalRows
+        - rows
       properties:
         result:
           type: string
@@ -2426,12 +2426,6 @@ components:
           items:
             $ref: '#/components/schemas/ResultColumn'
           description: Its columns. None for a chart.
-        rows:
-          type: array
-          items:
-            type: object
-            additionalProperties: {}
-          description: The rows, each with its values by the columns' names. A long value is cut to a preview. None for a chart.
         totalRows:
           type: integer
           format: int64
@@ -2442,6 +2436,12 @@ components:
         notDrawn:
           type: string
           description: Why a chart could not be drawn, in its own words, such as a column it needs that was not named. An operator whose chart could not be drawn still completes.
+        rows:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+          description: The rows, each with its values by the columns' names. A long value is cut to a preview. None for a chart.
       description: Rows of a result that an execution kept.
     ExecutionState:
       type: string

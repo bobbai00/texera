@@ -41,8 +41,6 @@ export interface AgentPanelProps {
   userId: number;
   /** The chat to open first, by its id, as the one the user started on the start page. */
   chatId?: number;
-  /** The warehouse the page chose for the user's executions, where the deployment has them. */
-  warehouseId?: number;
   /**
    * Makes of a file something the agent and a workflow can read, from the feature that keeps data: a dataset of the
    * user's. With it the chat takes a file, which then goes with the next message. Without it, it takes none.
@@ -81,7 +79,6 @@ export function AgentPanel({
   workflowId,
   userId,
   chatId,
-  warehouseId,
   attach,
   about,
   onAbout,
@@ -96,7 +93,7 @@ export function AgentPanel({
     fullHeight: true,
     maximizable: true,
   });
-  const chat = useAgentChat(workflowId, warehouseId, chatId);
+  const chat = useAgentChat(workflowId, chatId);
   const starting = chat.chatId === undefined;
 
   // A chat that the page was opened with is the one the user is in, and an operator they ask about is theirs to write

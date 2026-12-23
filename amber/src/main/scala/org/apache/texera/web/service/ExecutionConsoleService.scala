@@ -117,11 +117,15 @@ object ExecutionConsoleService {
   * The consoles of one run: each message is shown to the sessions on the workflow, cut to the
   * display length, from memory, and handed whole to the run's record, which stores it in the
   * lake on its own thread.
+  *
+  * @param onOperatorError given each error an operator raises, with the operator's id, once it is
+  *                        shown and recorded
   */
 class ExecutionConsoleService(
     client: AmberClient,
     stateStore: ExecutionStateStore,
-    wsInput: WebsocketInput
+    wsInput: WebsocketInput,
+    onOperatorError: (String, ConsoleMessage) => Unit = (_, _) => ()
 ) extends SubscriptionManager
     with LazyLogging {
 
@@ -159,13 +163,13 @@ class ExecutionConsoleService(
     addSubscription(
       client
         .registerCallback[ConsoleMessage]((evt: ConsoleMessage) => {
-          stateStore.consoleStore.updateState { consoleStore =>
-            val opId =
-              VirtualIdentityUtils.getPhysicalOpId(
-                ActorVirtualIdentity(evt.workerId)
-              )
-            addConsoleMessage(consoleStore, opId.logicalOpId.id, evt)
-          }
+          val operatorId =
+            VirtualIdentityUtils
+              .getPhysicalOpId(ActorVirtualIdentity(evt.workerId))
+              .logicalOpId
+              .id
+          stateStore.consoleStore.updateState(addConsoleMessage(_, operatorId, evt))
+          if (evt.msgType == ConsoleMessageType.ERROR) onOperatorError(operatorId, evt)
         })
     )
 

@@ -17,14 +17,16 @@
  * under the License.
  */
 
-// The tools of an agent in a chat, besides those of the workflow and of the person's datasets and models: it starts the
-// workflow of a chat that has none, and it finds, makes and chooses the computing unit the workflow is executed on.
-// The question it may ask the person is a tool of the loop's own (loop-tools.ts).
+// The tools of the agent that the chat is about, besides those that look up the person's datasets and models: it starts
+// the workflow of a chat that has none, and it finds, makes and chooses the computing unit the workflow is executed on.
+// The agent names the unit when it executes the workflow: nothing here keeps which one was chosen, the conversation
+// does. The question it may ask the person is a tool of the loop's own (loop-tools.ts).
 
 import { z } from "zod";
 import { tool } from "ai";
 import { createComputingUnit, listComputingUnits, unitChoices, type ComputingUnit } from "../../api/resource-api";
-import type { Asked } from "../approvals";
+import { TOOL_NAME_EXECUTE_WORKFLOW } from "../../mcp/texera-mcp";
+import { APPROVE_OR_DECLINE, type Asked } from "../approvals";
 import { createErrorResult, wordsForModel, type RichToolResult } from "./tools-utility";
 
 export const TOOL_NAME_LIST_COMPUTING_UNITS = "list_computing_units";
@@ -34,40 +36,17 @@ export const TOOL_NAME_START_WORKFLOW = "start_workflow";
 
 export interface ConversationToolContext {
   /** The token of the user the agent works for now. */
-  token: () => string | undefined;
-  /** The unit the agent executes on now, if one is chosen. */
-  computingUnitId: () => number | undefined;
-  /** Makes a unit the one the agent executes on from here on. */
-  useComputingUnit: (computingUnitId: number) => void;
+  token: () => string;
   /** The workflow the chat builds, once it has one. */
-  workflow: () => { id: number; name: string } | undefined;
+  workflow: () => { id: number; name?: string } | undefined;
   /** Makes a new workflow of the user's, named so, which the chat builds from here on. */
   startWorkflow: (name: string) => Promise<{ id: number; name: string }>;
   /**
    * Asks the person before something is made or chosen for them, where they approve what the agent does, and
-   * answers with the place of the option they pick. Where nothing is asked, as without it, the first option stands:
-   * what the agent would do. What to ask is made only when it is asked.
+   * answers with the place of the option they pick. Where nothing is asked, the first option stands: what the agent
+   * would do. What to ask is made only when it is asked.
    */
-  ask?: (asked: () => Promise<Asked>) => Promise<number>;
-  /** Whether the person is asked now: they approve what the agent does, as in manual mode. */
-  asks?: () => boolean;
-}
-
-/** Where a chat executes, as the person has their say in it. */
-export interface UnitChoice {
-  /**
-   * Executes where the person settled on, after being shown what the agent proposed: on a unit that is there, or on
-   * a new one. The answer says so when it is not what the agent proposed.
-   */
-  executeOn: (token: string, proposed: Place) => Promise<RichToolResult>;
-  /**
-   * Where the person approves what the agent does, has them say where the chat executes before the agent builds
-   * anything, while no unit is chosen: they are shown a Running unit of theirs as recommended, else a new Small
-   * unit, beside the others. Asked once: after that the agent chooses, and they approve its choice.
-   *
-   * @returns where executions go from here on, in words, if the person was asked
-   */
-  first: () => Promise<string | undefined>;
+  ask: (asked: () => Promise<Asked>) => Promise<number>;
 }
 
 /** The sizes a person is offered for a unit of their own, where the deployment makes units of a size. */
@@ -87,26 +66,28 @@ const ofSize = (options: string[], size: Size | undefined): string | undefined =
     ? undefined
     : options[size === "Large" ? options.length - 1 : size === "Medium" ? Math.floor((options.length - 1) / 2) : 0];
 
-function unitLine(unit: ComputingUnit, chosen: number | undefined): string {
+/** A unit as the agent names it to the API, and the person sees it. */
+const named = ({ name, id }: ComputingUnit): string => `${name} (rid ${id})`;
+
+/** What the agent is told of the unit it is to execute on. */
+const executeOnIt = (unit: ComputingUnit): string =>
+  `Execute on ${named(unit)}: give that rid to ${TOOL_NAME_EXECUTE_WORKFLOW} as its computingUnit.`;
+
+function unitLine(unit: ComputingUnit): string {
   const limits = limitsOf(unit.cpu, unit.memory);
   return (
-    `- ${unit.name} (id ${unit.id}): ${unit.status}` +
-    (limits ? `, ${limits}` : "") +
-    (unit.isOwner ? "" : ", shared with the user") +
-    (unit.id === chosen ? " <- the one executions run on now" : "")
+    `- ${named(unit)}: ${unit.status}` + (limits ? `, ${limits}` : "") + (unit.isOwner ? "" : ", shared with the user")
   );
 }
 
-/** The token of the user the agent works for now. */
-function tokenOf(context: ConversationToolContext): string {
-  const token = context.token();
-  if (!token) throw new Error("There is no user to ask as.");
-  return token;
-}
-
-/** Where a chat executes: what the agent proposes, and what the person picks where they are asked. */
-export function createUnitChoice(context: ConversationToolContext): UnitChoice {
-  /** The units the person settled on in this chat, by id. */
+/**
+ * Where a chat executes: on a unit that is there, or on a new one, as the agent proposes it and, where they approve
+ * what the agent does, the person settles it.
+ *
+ * @returns the unit the agent is to execute on, in words that say so where it is not the one the agent proposed
+ */
+function createUnitChoice({ ask }: ConversationToolContext) {
+  /** The units settled on in this chat, by id: the person is not asked about one of them again. */
   const settled = new Set<number>();
 
   /**
@@ -115,12 +96,9 @@ export function createUnitChoice(context: ConversationToolContext): UnitChoice {
    * is asked, the agent's proposal stands.
    */
   const settle = async (token: string, proposed: Place): Promise<Place> => {
-    // A unit the person settled on before is theirs still: as one that was Pending when they picked it.
-    const before =
-      "unit" in proposed && (settled.has(proposed.unit.id) || context.computingUnitId() === proposed.unit.id);
-    if (!context.ask || before) return proposed;
+    if ("unit" in proposed && settled.has(proposed.unit.id)) return proposed;
     let places: Place[] = [proposed];
-    const picked = await context.ask(async () => {
+    const picked = await ask(async () => {
       const [units, choices] = await Promise.all([listComputingUnits(token), unitChoices(token)]);
       const cluster = choices.types.includes("kubernetes");
       const proposedUnit = "unit" in proposed ? proposed.unit.id : undefined;
@@ -158,7 +136,7 @@ export function createUnitChoice(context: ConversationToolContext): UnitChoice {
     return places[picked] ?? proposed;
   };
 
-  /** Makes a unit for the user, of a size where units come in sizes, and chooses it once it is Running. */
+  /** Makes a unit for the user, of a size where units come in sizes. */
   const make = async (token: string, name: string, size: Size | undefined): Promise<RichToolResult> => {
     const choices = await unitChoices(token);
     const cluster = choices.types.includes("kubernetes");
@@ -168,95 +146,78 @@ export function createUnitChoice(context: ConversationToolContext): UnitChoice {
       ...(cluster && { cpu: ofSize(choices.cpu, size), memory: ofSize(choices.memory, size) }),
     });
     settled.add(unit.id);
-    if (unit.status === "Running") context.useComputingUnit(unit.id);
-    return {
-      text:
-        unit.status === "Running"
-          ? `Made ${unit.name} (id ${unit.id}). It is Running, and executions now run on it.`
-          : `Made ${unit.name} (id ${unit.id}). It is ${unit.status}: choose it with ${TOOL_NAME_USE_COMPUTING_UNIT} once ${TOOL_NAME_LIST_COMPUTING_UNITS} says it is Running.`,
-      unit,
-    };
+    const text =
+      unit.status === "Running"
+        ? `Made ${named(unit)}. It is Running. ${executeOnIt(unit)}`
+        : `Made ${named(unit)}. It is ${unit.status}: execute on it, by its rid, once ${TOOL_NAME_LIST_COMPUTING_UNITS} says it is Running.`;
+    return { text, unit };
   };
 
-  const executeOn = async (token: string, proposed: Place): Promise<RichToolResult> => {
+  return async (token: string, proposed: Place): Promise<RichToolResult> => {
     const place = await settle(token, proposed);
     let done: RichToolResult;
     if ("unit" in place) {
       settled.add(place.unit.id);
-      context.useComputingUnit(place.unit.id);
-      done = { text: `Executions now run on ${place.unit.name} (id ${place.unit.id}).`, unit: place.unit };
+      done = { text: executeOnIt(place.unit), unit: place.unit };
     } else {
       done = await make(token, place.name, place.size);
     }
     return place === proposed ? done : { ...done, text: `The person picked another place to execute. ${done.text}` };
   };
-
-  let asked = false;
-  const first = async (): Promise<string | undefined> => {
-    if (asked || !context.asks?.() || context.computingUnitId() !== undefined) return undefined;
-    asked = true;
-    const token = tokenOf(context);
-    const running = (await listComputingUnits(token)).filter(unit => unit.status === "Running");
-    const unit = running.find(each => each.isOwner) ?? running.at(0);
-    return (await executeOn(token, unit ? { unit } : { size: "Small", name: "Small unit" })).text;
-  };
-
-  return { executeOn, first };
 }
 
-/**
- * @param units where the chat executes, which the agent shares with whatever else has the person say where
- */
-export function createConversationTools(context: ConversationToolContext, units = createUnitChoice(context)) {
-  const tokenOr = () => tokenOf(context);
-  const { executeOn } = units;
+const failure = (error: unknown): string => createErrorResult(error instanceof Error ? error.message : String(error));
 
-  return {
-    [TOOL_NAME_START_WORKFLOW]: tool({
-      description:
-        "Start the workflow this chat builds: a new, empty workflow of the user's. Call it once, when the person asks " +
-        "you to build something and the chat has no workflow yet, before your first operator. The person's page then " +
-        "shows the workflow's canvas, where each operator appears as you add it.",
-      inputSchema: z.object({
-        name: z
-          .string()
-          .trim()
-          .min(1)
-          .max(100)
-          .describe("A short name that says what the workflow does, such as 'High-risk new patients'"),
-      }),
-      toModelOutput: wordsForModel,
-      execute: async ({ name }: { name: string }): Promise<RichToolResult | string> => {
-        const building = context.workflow();
-        if (building) {
+/** The tool that starts the workflow of a chat that has none. */
+const startWorkflowTool = ({ workflow, startWorkflow, ask }: ConversationToolContext) =>
+  tool({
+    description:
+      "Start the workflow this chat builds: a new, empty workflow of the user's. Call it once, when the person asks " +
+      "you to build something and the chat has no workflow yet, before your first operation. The person's page then " +
+      "shows the workflow's canvas, where each operation appears as you write it.",
+    inputSchema: z.object({
+      name: z
+        .string()
+        .trim()
+        .min(1)
+        .max(100)
+        .describe("A short name that says what the workflow does, such as 'High-risk new patients'"),
+    }),
+    toModelOutput: wordsForModel,
+    execute: async ({ name }: { name: string }): Promise<RichToolResult | string> => {
+      const building = workflow();
+      if (building) {
+        const called = building.name === undefined ? "a workflow" : `the workflow ${building.name}`;
+        return createErrorResult(`This chat builds ${called} (rid ${building.id}) already: add to it.`);
+      }
+      try {
+        const asked = async () => ({
+          question: `Start a new workflow named "${name}"?`,
+          options: APPROVE_OR_DECLINE,
+        });
+        if ((await ask(asked)) !== 0) {
           return createErrorResult(
-            `This chat builds the workflow ${building.name} (id ${building.id}) already: add to it.`
+            "No workflow was started: the person declined it. Ask them what they would like instead."
           );
         }
-        try {
-          // Where the person approves what the agent does, they say where the chat executes before it builds.
-          const place = await units.first();
-          const asked = async () => ({
-            question: `Start a new workflow named "${name}"?`,
-            options: [{ label: "Approve" }, { label: "Decline" }],
-          });
-          if (context.ask && (await context.ask(asked)) !== 0) {
-            return createErrorResult(
-              "No workflow was started: the person declined it. Ask them what they would like instead."
-            );
-          }
-          const started = await context.startWorkflow(name);
-          return {
-            text:
-              `Started the workflow ${started.name} (id ${started.id}). It is empty: add its operations.` +
-              (place ? ` ${place}` : ""),
-            workflow: started,
-          };
-        } catch (error) {
-          return createErrorResult(error instanceof Error ? error.message : String(error));
-        }
-      },
-    }),
+        const started = await startWorkflow(name);
+        return {
+          text: `Started the workflow ${started.name} (rid ${started.id}). It is empty: add its operations.`,
+          workflow: started,
+        };
+      } catch (error) {
+        return failure(error);
+      }
+    },
+  });
+
+export function createConversationTools(context: ConversationToolContext) {
+  const { token } = context;
+  const executeOn = createUnitChoice(context);
+
+  return {
+    // A chat that builds a workflow already is offered none to start: a model that has the tool calls it there too.
+    ...(context.workflow() === undefined && { [TOOL_NAME_START_WORKFLOW]: startWorkflowTool(context) }),
 
     [TOOL_NAME_LIST_COMPUTING_UNITS]: tool({
       description:
@@ -266,16 +227,11 @@ export function createConversationTools(context: ConversationToolContext, units 
       toModelOutput: wordsForModel,
       execute: async (): Promise<RichToolResult | string> => {
         try {
-          const token = tokenOr();
-          const [units, choices] = await Promise.all([listComputingUnits(token), unitChoices(token)]);
-          const chosen = context.computingUnitId();
+          const [units, choices] = await Promise.all([listComputingUnits(token()), unitChoices(token())]);
           const lines =
             units.length === 0
               ? ["The user has no computing unit."]
-              : [
-                  `${units.length} computing unit${units.length === 1 ? "" : "s"}:`,
-                  ...units.map(u => unitLine(u, chosen)),
-                ];
+              : [`${units.length} computing unit${units.length === 1 ? "" : "s"}:`, ...units.map(unitLine)];
           lines.push(
             choices.types.includes("kubernetes")
               ? `A new unit can be made in one of these sizes: ${sizes.join(", ")}.`
@@ -283,39 +239,39 @@ export function createConversationTools(context: ConversationToolContext, units 
           );
           return { text: lines.join("\n"), units };
         } catch (error) {
-          return createErrorResult(error instanceof Error ? error.message : String(error));
+          return failure(error);
         }
       },
     }),
 
     [TOOL_NAME_USE_COMPUTING_UNIT]: tool({
       description:
-        "Choose the computing unit this chat's executions run on from here on, by its id. The unit must be Running. " +
-        "The person may be shown your choice beside their other units and pick another: the answer says where " +
-        "executions run.",
+        "Choose the computing unit this chat's workflow is executed on, by its rid, before you execute it for the " +
+        "first time. The unit must be Running. The person may be shown your choice beside their other units and pick " +
+        "another: the answer says which one to execute on.",
       inputSchema: z.object({
-        computingUnitId: z.number().int().describe(`The unit's id, as ${TOOL_NAME_LIST_COMPUTING_UNITS} gives it`),
+        computingUnit: z.number().int().describe(`The unit's rid, as ${TOOL_NAME_LIST_COMPUTING_UNITS} gives it`),
       }),
       toModelOutput: wordsForModel,
-      execute: async ({ computingUnitId }: { computingUnitId: number }): Promise<RichToolResult | string> => {
+      execute: async ({ computingUnit }: { computingUnit: number }): Promise<RichToolResult | string> => {
         try {
-          const unit = (await listComputingUnits(tokenOr())).find(each => each.id === computingUnitId);
-          if (!unit) return createErrorResult(`The user has no computing unit with id ${computingUnitId}.`);
+          const unit = (await listComputingUnits(token())).find(each => each.id === computingUnit);
+          if (!unit) return createErrorResult(`The user has no computing unit with rid ${computingUnit}.`);
           if (unit.status !== "Running") {
             return createErrorResult(`${unit.name} is ${unit.status}, not Running: nothing can be executed on it yet.`);
           }
-          return await executeOn(tokenOr(), { unit });
+          return await executeOn(token(), { unit });
         } catch (error) {
-          return createErrorResult(error instanceof Error ? error.message : String(error));
+          return failure(error);
         }
       },
     }),
 
     [TOOL_NAME_CREATE_COMPUTING_UNIT]: tool({
       description:
-        "Make a computing unit for the user and choose it for this chat's executions. Give a size where " +
+        "Make a computing unit for the user, to execute this chat's workflow on. Give a size where " +
         `${TOOL_NAME_LIST_COMPUTING_UNITS} says units come in sizes. Make one only when the user has none, or asked ` +
-        "for a new one. The person may be shown your choice and pick another: the answer says where executions run.",
+        "for a new one. The person may be shown your choice and pick another: the answer says which one to execute on.",
       inputSchema: z.object({
         name: z.string().describe("A short name for the unit, such as 'Small unit'"),
         size: z.enum(sizes).optional().describe("Small, Medium or Large, where units come in sizes"),
@@ -323,9 +279,9 @@ export function createConversationTools(context: ConversationToolContext, units 
       toModelOutput: wordsForModel,
       execute: async ({ name, size }: { name: string; size?: Size }): Promise<RichToolResult | string> => {
         try {
-          return await executeOn(tokenOr(), { size, name });
+          return await executeOn(token(), { size, name });
         } catch (error) {
-          return createErrorResult(error instanceof Error ? error.message : String(error));
+          return failure(error);
         }
       },
     }),

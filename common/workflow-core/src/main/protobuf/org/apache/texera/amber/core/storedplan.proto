@@ -72,6 +72,9 @@ message StoredPhysicalPlan {
   // The saved results of earlier executions that the execution reads in place of computing
   // them, each output port once, in the order of the ports. Absent: it reads none.
   repeated StoredMatchedResult matchedResults = 11;
+  // Whether the run fails at the first error an operator raises. Absent: the operator pauses there,
+  // for someone to change it and retry.
+  bool failsOnOperatorError = 12;
 }
 
 message StoredWorkflowSettings {

@@ -27,16 +27,16 @@ until now only the Docker Compose test stack had (`frontend-react/e2e/stack`):
 2. The shared editing service: The rooms the React app's editor and the agent edit a workflow in.
 3. The Resource Catalog Service: The unified resource API, `/api/v1`: what every kind of resource shares, and
    conversations.
-4. The Texera MCP Server: Texera's API as tools for an MCP client, at `/api/mcp`: the agent's own tools, and
-   those of a client a user connects.
+4. The Texera MCP Server: Texera's API as tools for an MCP client, at `/api/mcp`: the tools the agent works on a
+   workflow with, and those of a client a user connects.
 5. The Bio MCP service: The biomedical tools the agent has besides.
 
 The result service, which serves the results of executions without a computing unit, is the chart's own.
 
 It also gives the gateway its routes to the first four, and a Service of a fixed name (`gateway-svc`), and
-tells the agent service where the gateway, the File Service, the Texera MCP Server, the shared editing
-service and the Bio MCP service are. Without the first two of those addresses the agent finds no dataset or
-model on Kubernetes.
+tells the agent service where the gateway, the Texera MCP Server and the Bio MCP service are. Without the first
+of those addresses the agent finds no dataset or model on Kubernetes, and without the second it can do nothing to
+a workflow.
 
 ## How It Is Laid Over The Chart
 
@@ -66,8 +66,8 @@ a port of this machine.
 1. Resource Catalog Service: `templates/resource-catalog-service.yaml`, on port 9097, with the switch
    `resourceCatalogService.enabled`. It is given the chart's Postgres and the chart's settings
    (`texeraEnvVars`), the key tokens are signed with among them, as the config service is. Where the shared
-   editing service is on, it is also told that service's address (`SHARED_EDITING_ENDPOINT`): it hands a
-   workflow's executions there, for someone who is not at the workflow's canvas.
+   editing service is on, it is also told that service's address (`SHARED_EDITING_ENDPOINT`): it has a workflow
+   read, changed and executed there, for someone who is not at the workflow's canvas, as an agent is.
 2. Its tables: They are in `sql/texera_ddl.sql`, which Postgres applies only to a new volume. A deployment
    made before them needs the new statements alone: the whole file starts by dropping the database.
 3. Texera MCP Server: `templates/mcp-service.yaml`, on port 9099 at `/mcp`, with the switch
@@ -81,7 +81,8 @@ a port of this machine.
    catalog like the rest of `/api/v1`, with three minutes for a request, which may wait for the execution to
    end.
 5. Agent service: `agentService.extraEnv` names the MCP server's own address, `TEXERA_MCP_ENDPOINT`
-   (`http://mcp-service-svc:9099/mcp`). Leave the entry out where `mcpService.enabled` is off.
+   (`http://mcp-service-svc:9099/mcp`). Its agents work on workflows with that server's tools, so the agent
+   service is of no use where `mcpService.enabled` is off.
 
 ## The File Space
 

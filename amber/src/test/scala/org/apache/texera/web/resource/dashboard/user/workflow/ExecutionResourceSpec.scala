@@ -1518,22 +1518,19 @@ class ExecutionResourceSpec
   private def answering(cid: Int, seq: Int = 1): Option[AskingAgent] =
     Some(AskingAgent("Texera Agent", askedIn = Some(AskedIn(cid, seq))))
 
-  it should "name the agent, the chat message it answered, and who approved the run" in {
+  it should "name the agent and the chat message it answered" in {
     val cid = chatWithMessageOf(creatorUid)
-    ResourceFixtures.share(getDSLContext, cid, readerUid, PrivilegeEnum.WRITE)
 
-    val execution = created(
-      post(request().copy(agent = answering(cid), approverUid = Some(readerUid)))
-    )
+    val execution = created(post(request().copy(agent = answering(cid))))
 
     val stored = row(execution.eid)
     stored.getAgent shouldBe "Texera Agent"
     stored.getCid shouldBe cid
     stored.getMessageSeq shouldBe 1
-    stored.getApproverUid shouldBe readerUid
+    stored.getApproverUid shouldBe null
   }
 
-  it should "refuse a chat message that is not the user's own, in a chat they may write in, and an approver who may not write there" in {
+  it should "refuse a chat message that is not the user's own, in a chat they may write in" in {
     val cid = chatWithMessageOf(creatorUid)
     val readers = request(cuid = readerCuid).copy(agent = answering(cid))
 
@@ -1544,12 +1541,6 @@ class ExecutionResourceSpec
     // A message the chat does not hold.
     refused(400)(post(request().copy(agent = answering(cid, seq = 9)))) should include(
       "not one you sent"
-    )
-    // Someone who may not write in the chat did not approve the run, and only a run asked for
-    // in a chat is approved by anyone.
-    refused(400)(post(request().copy(agent = answering(cid), approverUid = Some(strangerUid))))
-    refused(400)(post(request().copy(approverUid = Some(readerUid)))) should include(
-      "approved"
     )
   }
 

@@ -20,7 +20,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ModelMessage } from "ai";
 import type { ChatMessage } from "../chat/chat-store";
-import { asRead, callsWithoutResult, OwnConversation, turnCutOffIn, unitsChosenIn } from "./conversation";
+import { asRead, callsWithoutResult, turnCutOffIn } from "./conversation";
 
 /** A kept message of a step and a turn, with what else a test gives it. */
 const kept = (message: ModelMessage, step: string, turn: string, more: Partial<ChatMessage> = {}): ChatMessage => ({
@@ -52,26 +52,6 @@ const answering = (step: string, turn: string, toolCallId: string, toolName: str
     more
   );
 const answer = (content: string, step: string, turn: string) => kept({ role: "assistant", content }, step, turn);
-
-describe("OwnConversation", () => {
-  test("is the messages of the steps on the way to the step the agent is at, in the order they were added", async () => {
-    let path = ["s1", "s2"];
-    const conversation = new OwnConversation(() => path);
-    const first = [said("Alice", 3, "one", "s1", "t1")];
-    // What is added is answered as it is kept.
-    expect(await conversation.append(first)).toEqual(first);
-    await conversation.append([answer("first answer", "s2", "t1")]);
-    // An answer that was abandoned for another: its step is not on the way to where the agent is now.
-    await conversation.append([answer("second answer", "s3", "t1")]);
-
-    expect((await conversation.messages()).map(each => each.step)).toEqual(["s1", "s2"]);
-    path = ["s1", "s3"];
-    expect((await conversation.messages()).map(each => each.step)).toEqual(["s1", "s3"]);
-
-    conversation.clear();
-    expect(await conversation.messages()).toEqual([]);
-  });
-});
 
 describe("asRead", () => {
   const diabetes = { kind: "dataset" as const, id: 7, name: "Diabetes", ownerEmail: "alice@texera.io" };
@@ -206,49 +186,5 @@ describe("turnCutOffIn", () => {
         answering("s2", "t1", "q1", "ask_user", { modelOnly: true }),
       ])
     ).toBeUndefined();
-  });
-});
-
-describe("unitsChosenIn", () => {
-  const unit = (id: number, status = "Running") => ({ text: "chosen", unit: { id, name: `Unit ${id}`, status } });
-
-  test("is the unit each person's turns execute on, and the one chosen last, as the kept results tell", () => {
-    const chosen = unitsChosenIn([
-      said("Alice", 3, "use mine", "s1", "t1"),
-      calling("s2", "t1", ["c1", "use_computing_unit"]),
-      answering("s2", "t1", "c1", "use_computing_unit", { shown: { outputs: { c1: unit(4) } } }),
-      said("Bob", 4, "make me one", "s3", "t2"),
-      calling("s4", "t2", ["c2", "create_computing_unit"]),
-      answering("s4", "t2", "c2", "create_computing_unit", { shown: { outputs: { c2: unit(9) } } }),
-      said("Alice", 3, "the other one", "s5", "t3"),
-      calling("s6", "t3", ["c3", "use_computing_unit"]),
-      answering("s6", "t3", "c3", "use_computing_unit", { shown: { outputs: { c3: unit(5) } } }),
-    ]);
-
-    expect([...chosen.byUser]).toEqual([
-      [3, 5],
-      [4, 9],
-    ]);
-    expect(chosen.last).toBe(5);
-  });
-
-  test("takes no unit as chosen that was refused, that is not Running yet, or that another tool names", () => {
-    const chosen = unitsChosenIn([
-      said("Alice", 3, "use it", "s1", "t1"),
-      // Refused: the result is words alone.
-      calling("s2", "t1", ["c1", "use_computing_unit"]),
-      answering("s2", "t1", "c1", "use_computing_unit"),
-      // Made, and still starting.
-      calling("s3", "t1", ["c2", "create_computing_unit"]),
-      answering("s3", "t1", "c2", "create_computing_unit", { shown: { outputs: { c2: unit(12, "Pending") } } }),
-      // Listed, not chosen.
-      calling("s4", "t1", ["c3", "list_computing_units"]),
-      answering("s4", "t1", "c3", "list_computing_units", {
-        shown: { outputs: { c3: { text: "1", unit: unit(4).unit } } },
-      }),
-    ]);
-
-    expect([...chosen.byUser]).toEqual([]);
-    expect(chosen.last).toBeUndefined();
   });
 });

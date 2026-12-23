@@ -304,18 +304,6 @@ class WorkflowService(
   }
 
   /**
-    * Counts its caller among those watching this workflow for as long as `body` runs, as an open
-    * session is counted. A request that waits on a run watches it: the clean-up of a run nobody
-    * watches must leave it alone, also before it is RUNNING (a run installing a Python
-    * environment is READY for as long as the install takes).
-    */
-  def watching[A](body: => A): A = {
-    lifeCycleManager.increaseUserCount()
-    try body
-    finally disconnect()
-  }
-
-  /**
     * Starts the execution `start` names, a start that passed its checks
     * ([[WorkflowService.checkStart]]); one of another workflow's execution is refused. Under
     * `runLock`, the execution's one start is taken (a

@@ -23,7 +23,10 @@ import org.apache.pekko.actor.Cancellable
 import com.typesafe.scalalogging.LazyLogging
 import io.reactivex.rxjava3.disposables.Disposable
 import org.apache.texera.amber.engine.architecture.rpc.controlreturns.WorkflowAggregatedState
-import org.apache.texera.amber.engine.architecture.rpc.controlreturns.WorkflowAggregatedState.RUNNING
+import org.apache.texera.amber.engine.architecture.rpc.controlreturns.WorkflowAggregatedState.{
+  READY,
+  RUNNING
+}
 import org.apache.texera.amber.engine.common.AmberRuntime
 import org.apache.texera.amber.engine.common.executionruntimestate.ExecutionMetadataStore
 import org.apache.texera.web.storage.ExecutionStateStore
@@ -31,14 +34,27 @@ import org.apache.texera.web.storage.ExecutionStateStore
 import java.time.{LocalDateTime, Duration => JDuration}
 import scala.concurrent.duration.DurationInt
 
+object WorkflowLifecycleManager {
+
+  /**
+    * Whether a run in `state` goes on by itself, so that it is left alone although nobody watches
+    * it: one that runs, and one that is READY, which waits for its Python environments and then
+    * runs. A paused run waits for a person, and one that has ended for nothing.
+    */
+  private def goesOn(state: WorkflowAggregatedState): Boolean = state == READY || state == RUNNING
+}
+
 class WorkflowLifecycleManager(id: String, cleanUpTimeout: Int, cleanUpCallback: () => Unit)
     extends LazyLogging {
+
+  import WorkflowLifecycleManager.goesOn
+
   private var userCount = 0
   private var cleanUpExecution: Cancellable = Cancellable.alreadyCancelled
 
   private[this] def setCleanUpDeadline(status: WorkflowAggregatedState): Unit = {
     synchronized {
-      if (userCount > 0 || status == RUNNING) {
+      if (userCount > 0 || goesOn(status)) {
         cleanUpExecution.cancel()
         logger.info(
           s"[$id] workflow state clean up postponed. current user count = $userCount, workflow status = $status"
@@ -84,7 +100,7 @@ class WorkflowLifecycleManager(id: String, cleanUpTimeout: Int, cleanUpCallback:
   def decreaseUserCount(currentWorkflowState: Option[WorkflowAggregatedState]): Unit = {
     synchronized {
       userCount -= 1
-      if (userCount == 0 && (currentWorkflowState.isEmpty || currentWorkflowState.get != RUNNING)) {
+      if (userCount == 0 && !currentWorkflowState.exists(goesOn)) {
         refreshDeadline()
       } else {
         logger.info(s"[$id] workflow state clean up postponed. current user count = $userCount")

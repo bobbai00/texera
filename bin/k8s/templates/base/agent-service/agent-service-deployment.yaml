@@ -51,35 +51,19 @@ spec:
           env:
             - name: PORT
               value: "{{ .Values.agentService.service.port }}"
-            # Dashboard service: workflow CRUD + operator metadata.
+            # Dashboard service: where an agent starts a new workflow.
             - name: TEXERA_DASHBOARD_SERVICE_ENDPOINT
               value: http://{{ .Values.webserver.name }}-svc:{{ .Values.webserver.service.port }}
             # LLM gateway: access-control-service serves /api/chat and /api/models,
             # forwarding to LiteLLM (as the single-node gateway routes them).
             - name: LLM_ENDPOINT
               value: http://{{ .Values.accessControlService.name }}-svc:{{ .Values.accessControlService.service.port }}
-            - name: WORKFLOW_COMPILING_SERVICE_ENDPOINT
-              value: http://{{ .Values.workflowCompilingService.name }}-svc:{{ .Values.workflowCompilingService.service.port }}
-            # Per-computing-unit execution endpoint; "{cuid}" is substituted with the
-            # computing unit id at request time.
-            - name: EXECUTION_ENDPOINT_TEMPLATE
-              value: http://computing-unit-{cuid}.{{ .Values.workflowComputingUnitPool.name }}-svc.{{ .Values.workflowComputingUnitPool.namespace }}.svc.cluster.local:{{ .Values.workflowComputingUnitPool.service.port }}
-            # The secret the dashboard service signs login tokens with: the agent
-            # service verifies every token with it, so it must be the same value.
-            {{- range .Values.texeraEnvVars }}
-            {{- if eq .name "AUTH_JWT_SECRET" }}
-            - name: {{ .name }}
-              value: "{{ .value }}"
-            {{- end }}
-            {{- end }}
             {{- $extraEnv := .Values.agentService.extraEnv }}
             {{- if $extraEnv }}
             # What a deployment sets besides: agentService.extraEnv, a list of name and value.
             {{- toYaml $extraEnv | nindent 12 }}
             {{- end }}
-          # The service loads operator metadata from the dashboard service on
-          # startup, so gate readiness on its health endpoint before the gateway
-          # routes traffic here. /api/healthcheck needs no auth.
+          # /api/healthcheck needs no auth.
           readinessProbe:
             httpGet:
               path: /api/healthcheck

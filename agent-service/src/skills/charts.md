@@ -23,7 +23,7 @@ description: Draw a chart of a result - prepare the rows a chart is to show, fil
 
 # Charts
 
-A chart is an operation: one of a visualization type, such as `BarChart`, `PieChart` or `LineChart` in `list_operator_types`, reads a table into its input port, and its result is the chart, drawn from every row it gets. Make it read the result of the operations that make the table to show. Read its settings with `get_operator_schema` before you fill them in: each names columns of what it reads by their attribute names, exactly as they are.
+A chart is an operation: one of a visualization type, such as `BarChart`, `PieChart` or `LineChart` in `list_operator_types`, reads a table into its input port, and its result is the chart, drawn from every row it gets. Make it read the result of the operations that make the table to show. Read its settings with `get_operator_schemas` before you fill them in: each names columns of what it reads by their attribute names, exactly as they are.
 
 ## Prepare the rows first
 
@@ -40,4 +40,4 @@ A chart shows all the rows it gets, in the order it gets them. Give it the rows 
 
 ## Check that it was drawn
 
-A chart that cannot be drawn still completes. Its result then says why instead of being a chart, as in `<chart not drawn: Bar chart is not available. Reason is: Fields should not have the same value.>`. After a chart executes, read its result: when it says the chart was not drawn, change what the reason names with `edit_workflow`, and look at the result again. A drawn chart's result shows as `<skipped: visualization content>`: the chart itself is for the person to look at. Tell them in a sentence what it shows, such as its highest and lowest bars, from the numbers of the table the chart was drawn from.
+A chart that cannot be drawn still completes. Execute up to the chart, and read what its result says: a drawn one has `chart` set to true and no rows, and one that was not drawn also says why as `notDrawn`, such as `Bar chart is not available. Reason is: Fields should not have the same value.` Change what the reason names with `edit_workflow`, and execute up to the chart again. The chart itself is for the person to look at. Tell them in a sentence what it shows, such as its highest and lowest bars, from the numbers of the table the chart was drawn from.

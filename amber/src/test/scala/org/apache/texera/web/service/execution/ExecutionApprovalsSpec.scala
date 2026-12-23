@@ -21,7 +21,12 @@ package org.apache.texera.web.service.execution
 
 import org.apache.texera.amber.core.storage.ExecutionTables
 import org.apache.texera.amber.core.virtualidentity.OperatorIdentity
-import org.apache.texera.amber.core.workflow.{CostHints, PhysicalPlanCodec, PortIdentity}
+import org.apache.texera.amber.core.workflow.{
+  CostHints,
+  ExecutionPlan,
+  PhysicalPlanCodec,
+  PortIdentity
+}
 import org.apache.texera.amber.engine.e2e.TestUtils
 import org.apache.texera.amber.operator.source.scan.csv.CSVScanSourceOpDesc
 import org.apache.texera.amber.operator.{LogicalOp, TestOperators}
@@ -234,6 +239,12 @@ class ExecutionApprovalsSpec
       .create(sent, user(askerUid), requestUri, FixtureCompilingService.authorizationOf(askerUid))
       .eid
 
+  /** The plan handed over for execution `eid`, read as a computing unit reads it. */
+  private def planHanded(eid: Long): ExecutionPlan =
+    PhysicalPlanCodec.decode(
+      PhysicalPlanCodec.fromJson(units.planOf(eid).getOrElse(fail("no plan was handed over")))
+    )
+
   private def row(eid: Long): WorkflowExecutions =
     new WorkflowExecutionsDao(getDSLContext.configuration())
       .fetchOneByEid(Integer.valueOf(eid.toInt))
@@ -317,6 +328,18 @@ class ExecutionApprovalsSpec
     row(eid).getAwaitsApproval shouldBe false
   }
 
+  "The plan of a run an agent asks for" should "say that the run fails at an error of an operator, whether or not a person approved it" in {
+    val atOnce = asked(request(agent = AskingAgent("Texera Agent")))
+    val approved = asked()
+    approvals.approve(approved, user(askerUid))
+    val persons = asked(request().copy(agent = None))
+
+    planHanded(atOnce).failsOnOperatorError shouldBe true
+    planHanded(approved).failsOnOperatorError shouldBe true
+    // A person is there to change the operator and retry.
+    planHanded(persons).failsOnOperatorError shouldBe false
+  }
+
   // --- approved ---
 
   "Approving a run" should "start what was asked for, for the person it was asked for, whatever became of the workflow since" in {
@@ -333,8 +356,7 @@ class ExecutionApprovalsSpec
     planned.workflow.toString should include("Europe")
     planned.target shouldBe Some("scan:output-0")
     FixtureCompilingService.userOf(authorization) shouldBe askerUid
-    val approved = PhysicalPlanCodec.decode(PhysicalPlanCodec.fromJson(handed.text)).plan
-    approved.operators.map(_.id.logicalOpId.id) shouldBe Set("scan")
+    planHanded(eid).plan.operators.map(_.id.logicalOpId.id) shouldBe Set("scan")
     val stored = row(eid)
     stored.getAwaitsApproval shouldBe false
     stored.getApproverUid shouldBe ownerUid

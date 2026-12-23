@@ -64,9 +64,6 @@ import org.apache.texera.web.resource.{
   ExecutionHandoverResource,
   HandoverRefusal,
   StartExecutionRequest,
-  SyncExecutionResource,
-  SyncExecutionResult,
-  SyncWaitRequest,
   WebsocketPayloadSizeTuner,
   WorkflowWebsocketResource
 }
@@ -525,8 +522,7 @@ class ComputingUnitMasterSpec
     )
     // Jersey parses the bodies of the unit's routes with this mapper: a plan and a change the
     // Dashboard service hands over, each as one JSON string, the plan with its execution's token
-    // for the lake, or with none for a lake that takes none, and the agent's wait, its list of
-    // targets included...
+    // for the lake, or with none for a lake that takes none...
     mapper.readValue(
       """{"plan":"{\"formatVersion\": 1}","computingUnitId":3,
         |"catalogToken":"eyJhbGciOiJFUzI1NiJ9.e30.c2lnbmVk"}""".stripMargin,
@@ -541,29 +537,10 @@ class ComputingUnitMasterSpec
       """{"update":"{\"formatVersion\": 1}"}""",
       classOf[ApplyUpdateRequest]
     ) shouldBe ApplyUpdateRequest("""{"formatVersion": 1}""")
-    mapper.readValue(
-      """{"targetOperatorIds":["op-a"],"timeoutSeconds":60,"maxOperatorResultCharLimit":20000,
-        |"maxOperatorResultCellCharLimit":4000}""".stripMargin,
-      classOf[SyncWaitRequest]
-    ) shouldBe SyncWaitRequest(List("op-a"), 60, 20000, 4000)
-    // ...and writes its answers with it: a refusal as the Dashboard service reads it, and a
-    // refused wait as the agent service reads it.
+    // ...and writes its answers with it: a refusal as the Dashboard service reads it.
     mapper.readTree(
       mapper.writeValueAsString(HandoverRefusal("Execution 345 was already started."))
     ) shouldBe mapper.readTree("""{"message":"Execution 345 was already started."}""")
-    mapper.readTree(
-      mapper.writeValueAsString(
-        SyncExecutionResult(
-          success = false,
-          state = "Error",
-          operators = Map.empty,
-          errors = Some(List("Execution 345 is not running here."))
-        )
-      )
-    ) shouldBe mapper.readTree(
-      """{"success":false,"state":"Error","operators":{},
-        |"errors":["Execution 345 is not running here."]}""".stripMargin
-    )
   }
 
   "run" should "serve the Jersey resources under the /api prefix" in {
@@ -582,9 +559,14 @@ class ComputingUnitMasterSpec
   it should "register the master's Jersey resource classes" in {
     ranEnvironment.jersey.getResourceConfig.getClasses.asScala should contain allOf (
       classOf[ExecutionHandoverResource],
-      classOf[SyncExecutionResource],
       classOf[SessionHandler]
     )
+  }
+
+  it should "answer the health check to a caller that names no user, as every service does" in {
+    val jersey = new InMemoryJersey(ranEnvironment.jersey.getResourceConfig)
+
+    jersey.answerOf("GET", "/healthcheck") shouldBe ((200, Map("status" -> "ok")))
   }
 
   it should "leave creating executions, and changing their paused operators, to the Dashboard" in {
@@ -610,13 +592,13 @@ class ComputingUnitMasterSpec
     jersey.statusOf("GET", "/executions/1/latest") shouldBe 404
   }
 
-  it should "serve the start and the change the Dashboard hands it and the agent's wait to a caller that names a user, and no run of what a client sends it" in {
+  it should "serve the start and the change the Dashboard hands it to a caller that names a user, and no run of what a client sends it" in {
     val jersey = new InMemoryJersey(
       ranEnvironment.jersey.getResourceConfig,
       Some(new ObjectMapper().registerModule(com.fasterxml.jackson.module.scala.DefaultScalaModule))
     )
 
-    Seq("/execution/start", "/execution/update", "/execution/12/wait").foreach { route =>
+    Seq("/execution/start", "/execution/update").foreach { route =>
       withClue(s"$route: ") {
         // Each resolves, and answers 401 to a request that names no user, whatever token it
         // carries: a unit reads none.
@@ -634,25 +616,14 @@ class ComputingUnitMasterSpec
       }
     }
     // A user's id in a header is all a caller needs to be heard. What it asks with an empty
-    // body is then refused, or answered, for what it is: a start with no plan, a change that
-    // carries none, and a wait for an execution no run here is of.
+    // body is then refused for what it is: a start with no plan, and a change that carries none.
     val asUser = Map(HeaderField.UserId -> "7")
     jersey.answerOf("POST", "/execution/start", asUser)._1 shouldBe 409
     jersey.answerOf("POST", "/execution/update", asUser) shouldBe
       ((409, HandoverRefusal("The request carries no change to apply.")))
-    jersey.answerOf("POST", "/execution/12/wait", asUser) shouldBe
-      (
-        (
-          200,
-          SyncExecutionResult(
-            success = false,
-            state = "Error",
-            operators = Map.empty,
-            errors = Some(List("Execution 12 is not running here."))
-          )
-        )
-      )
-    // A plan to run and wait for, by itself or beside the execution it is of: not served.
+    // A plan to run and wait for, by itself or beside the execution it is of, and a wait for an
+    // execution: not served.
+    jersey.statusOf("POST", "/execution/12/wait") shouldBe 404
     jersey.statusOf("POST", "/execution/run") shouldBe 404
     jersey.statusOf("POST", "/execution/12/run") shouldBe 404
     // A workflow to compile and run on a unit, by the workflow's and the unit's ids: not served.

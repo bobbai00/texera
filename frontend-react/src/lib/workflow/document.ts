@@ -155,11 +155,10 @@ function emptyPieceOf(piece: Partial<WorkflowPiece>): WorkflowPiece {
 
 /**
  * Makes in a document the changes that turn one workflow into another, and only those, as one change: what anyone
- * else changed in the document since `base` was read stays, unless they changed the very same thing. This is how
- * someone who is not in the room changes the workflow, as an agent does: it reads what the room holds, changes its
- * own copy, and gives back what it started from with what it made of it. Code is retyped where it differs, a note's
- * comments are changed one by one, and what someone else removed meanwhile stays removed: a node, a read, a place, a
- * comment. It checks no rule: refusalOf() says whether the room takes it.
+ * else changed in the document since `base` was read stays, unless they changed the very same thing. This is how a
+ * batch of an agent's changes the workflow, which was worked out on a copy of what the room holds. Code is retyped
+ * where it differs, a note's comments are changed one by one, and what someone else removed meanwhile stays removed: a
+ * node, a read, a place, a comment. It checks no rule: the room takes back what breaks one (keepRules).
  */
 export function applyChanges(doc: Y.Doc, base: WorkflowContent, next: WorkflowContent, by?: unknown): void {
   const parts = partsOf(doc);
@@ -189,20 +188,6 @@ export function applyChanges(doc: Y.Doc, base: WorkflowContent, next: WorkflowCo
     }
     changeEntries(parts.settings, { ...base.settings }, { ...next.settings });
   }, by);
-}
-
-/**
- * Why the room would refuse the changes that turn `base` into `next`, made in a document as it is now (applyChanges):
- * the first rule of the workflow's shape that they would break (rules.ts). None where it would take them. Both are in
- * the shape the rules read (formProblem). The document is not changed.
- */
-export function refusalOf(doc: Y.Doc, base: WorkflowContent, next: WorkflowContent): string | undefined {
-  const trial = new Y.Doc();
-  Y.applyUpdate(trial, Y.encodeStateAsUpdate(doc));
-  applyChanges(trial, base, next);
-  const problem = changeProblem(readContent(doc), readContent(trial));
-  trial.destroy();
-  return problem;
 }
 
 /** What takes back a change that breaks a rule, so that it does not take back its own, and says why. */
@@ -269,7 +254,7 @@ function takenBack(before: WorkflowContent, now: WorkflowContent, broken: Broken
 }
 
 /** Says in a document that a change was refused, and why, for every canvas in the room to show. */
-export function refuse(doc: Y.Doc, message: string): void {
+function refuse(doc: Y.Doc, message: string): void {
   const refused: RefusedChange = { message, at: Date.now() };
   doc.transact(() => doc.getMap<unknown>("room").set("refused", refused), keeper);
 }

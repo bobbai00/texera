@@ -105,16 +105,6 @@ function formRules(content: WorkflowContent): BrokenRule[] {
   ];
 }
 
-/**
- * Why a value is not a workflow in the shape the rules read (formRules), as one a client sent may not be: none where it
- * is. What it holds beyond its shape, the other rules check.
- */
-export function formProblem(value: unknown): string | undefined {
-  return isRecord(value)
-    ? formRules(value as unknown as WorkflowContent)[0]?.words
-    : "The workflow lists none of its parts.";
-}
-
 /** An operation lists its input and output ports, each with an id of text, and has settings. */
 function operationForm(operation: OperationNode): BrokenRule[] {
   const parts: Record<string, unknown> = { ...operation };

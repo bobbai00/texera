@@ -33,9 +33,9 @@ The sharing tools take a resource by its `kind` and its `rid`.
 - `kind` is the plural word: `conversations`, `workflows`, `datasets`, `models`, `computing-units`.
 - `rid` is the resource's id, a number:
   - this chat's is in your instructions;
-  - the workflow's is in the first line of what `get_workflow` returns, and in what `start_workflow` returned;
+  - the workflow's is in your instructions, or in what `start_workflow` returned;
   - a dataset's or a model's is the rid that `list_resources` and `describe_resource` give, and that comes with what the person picked;
-  - a computing unit's is the `id` that `list_computing_units` gives.
+  - a computing unit's is the rid that `list_computing_units` gives.
 
 Never guess a rid or a uid: take each from what a tool returned.
 

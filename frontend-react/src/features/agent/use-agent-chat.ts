@@ -84,10 +84,9 @@ const listEveryMs = 15_000;
  * the chat they started on the start page, or else the one written in last of those the user may read, unless they
  * opened another or asked for a new one. The chat's socket stays open while the page is.
  *
- * @param warehouseId the warehouse the page chose for the user's executions, which the agent's go into too
  * @param openWith the chat to open first, by its id
  */
-export function useAgentChat(workflowId: number, warehouseId: number | undefined, openWith?: number): AgentChat {
+export function useAgentChat(workflowId: number, openWith?: number): AgentChat {
   const queryClient = useQueryClient();
   // A chat started here goes into the project the user works in, as whatever they make on a page does.
   const working = useWorkingProject();
@@ -110,7 +109,7 @@ export function useAgentChat(workflowId: number, warehouseId: number | undefined
       : opened?.chatId === openWith && openWith !== undefined
         ? openWith
         : (chats.find(chat => chat.id === opened?.chatId)?.id ?? chats.at(0)?.id);
-  const { snapshot, client, sayFirst } = useLiveChat(chatId, warehouseId);
+  const { snapshot, client, sayFirst } = useLiveChat(chatId);
   // A chat the page was opened with that is about another workflow, as an old address names it, is not this page's:
   // the page opens the workflow's own instead, as soon as the chat says whose it is.
   const foreign = snapshot.chat !== undefined && snapshot.chat.workflowId !== workflowId;
@@ -166,7 +165,7 @@ export function useAgentChat(workflowId: number, warehouseId: number | undefined
     connected: client === undefined || snapshot.connected,
     refused: snapshot.refused,
     say: (content, references) => {
-      if (client) client.say(content, references, warehouseId);
+      if (client) client.say(content, references);
       else start.mutate({ content, references });
     },
     stop: () => client?.stop(),

@@ -268,8 +268,8 @@ class KubernetesClient(
   /**
     * Lets the pods of unit `cuid` reach one another, on any port: its master and its workers. The
     * units' own policy (`workflow-computing-units-network-policy.yaml`) lets nothing else reach a
-    * unit but the gateway, the Dashboard service and the agent service, so the pods of one unit
-    * reach no other unit's. Any port, as a mesh's proxy takes a connection on a port of its own.
+    * unit but the gateway and the Dashboard service, so the pods of one unit reach no other
+    * unit's. Any port, as a mesh's proxy takes a connection on a port of its own.
     */
   def createNodePolicy(cuid: Int): NetworkPolicy = {
     val unitPods = new LabelSelectorBuilder().addToMatchLabels("cuid", cuid.toString).build()

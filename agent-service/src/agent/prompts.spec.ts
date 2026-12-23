@@ -19,45 +19,36 @@
 
 import { describe, expect, test } from "bun:test";
 import { buildSystemPrompt } from "./prompts";
-import { shippedSkills, skillsFor } from "./skills";
+import { shippedSkills } from "./skills";
 
 const bytes = (text: string) => new TextEncoder().encode(text).length;
 
 describe("buildSystemPrompt", () => {
-  /** The prompt of an agent in a chat that has every skill and tools from outside: the longest there is. */
+  /** The prompt of an agent that has every skill and tools from outside, in a chat with no workflow: the longest. */
   const everything = buildSystemPrompt({
+    conversation: 41,
     skills: shippedSkills(),
-    conversational: true,
     outsideTools: ["search_pubmed", "get_citation_network"],
   });
-  /** The prompt of an agent that only builds a workflow. */
-  const plain = buildSystemPrompt({ skills: skillsFor([]) });
 
-  test("sends the model to the two operator tools, and describes no operator type itself", () => {
-    for (const prompt of [everything, plain]) {
-      expect(prompt).toContain("`list_operator_types` names every type");
-      expect(prompt).toContain("`get_operator_schema` gives the settings of the types you choose");
-      // Neither a section per type nor a schema: both used to be written here.
-      expect(prompt).not.toMatch(/^## (CSVFileScan|Filter|Aggregate|PythonUDFV2|RUDF)$/m);
-      expect(prompt).not.toContain("Available Operators");
-      expect(prompt).not.toContain("Description:");
-      expect(prompt).not.toContain("```json");
-      expect(prompt).not.toContain("Schema:");
-      expect(prompt).not.toContain("{{");
-    }
+  test("sends the model to the two tools of operator types, and describes no type itself", () => {
+    expect(everything).toContain("`list_operator_types` names every type");
+    expect(everything).toContain("`get_operator_schemas` gives the settings of the types you choose");
+    // Neither a section per type nor a schema: both used to be written here.
+    expect(everything).not.toMatch(/^## (CSVFileScan|Filter|Aggregate|PythonUDFV2|RUDF)$/m);
+    expect(everything).not.toContain("```json");
+    expect(everything).not.toContain("Schema:");
+    expect(everything).not.toContain("{{");
   });
 
   test("holds no guide to writing code: the UDF guides are skills", () => {
-    for (const prompt of [everything, plain]) {
-      expect(prompt).not.toContain("UDF Guide");
-      expect(prompt).not.toContain("ProcessTupleOperator");
-      expect(prompt).not.toContain("ProcessTableOperator");
-      expect(prompt).not.toContain("coro::generator");
-      expect(prompt).not.toContain("```");
-      // They are named, with what each covers, for the agent to load.
-      expect(prompt).toContain("- python-udf: Write the code of a Python UDF operator");
-      expect(prompt).toContain("- r-udf: Write the code of an R UDF operator");
-    }
+    expect(everything).not.toContain("ProcessTupleOperator");
+    expect(everything).not.toContain("ProcessTableOperator");
+    expect(everything).not.toContain("coro::generator");
+    expect(everything).not.toContain("```");
+    // They are named, with what each covers, for the agent to load.
+    expect(everything).toContain("- python-udf: Write the code of a Python UDF operator");
+    expect(everything).toContain("- r-udf: Write the code of an R UDF operator");
   });
 
   test("holds no how-to for a chat either: finding data, applying a model and choosing a unit are skills", () => {
@@ -78,35 +69,24 @@ describe("buildSystemPrompt", () => {
       .split("\n")
       .filter(line => line.startsWith("- "));
     expect(listed).toEqual(shippedSkills().map(skill => `- ${skill.name}: ${skill.description}`));
-    expect(buildSystemPrompt()).not.toContain("## Skills");
+    expect(buildSystemPrompt({ conversation: 41 })).not.toContain("## Skills");
   });
 
   test("tells the model to bring rows it was not shown into view, and never to answer from them", () => {
-    for (const prompt of [everything, plain]) {
-      expect(prompt).toContain("its line says how many rows it has, and the records shown leave rows out");
-      expect(prompt).toContain("sort or filter in the workflow so that they are shown");
-      expect(prompt).toContain("Never answer from rows you did not see.");
-    }
+    expect(everything).toContain("A result is shown by its first rows, and its `totalRows` says how many it has.");
+    expect(everything).toContain("sort or filter in the workflow so that they are shown");
+    expect(everything).toContain("Never answer from rows you did not see.");
   });
 
-  test("sends the model to the read tools for the workflow, and gives no format for the conversation", () => {
-    // The conversation reaches the model as native messages and nothing else is written into it.
-    for (const prompt of [everything, plain]) {
-      expect(prompt).toContain("Nothing in the conversation shows the workflow by itself. Call `get_workflow`");
-      expect(prompt).toContain("`get_operator_result` returns it again");
-      expect(prompt).not.toContain("Current Dataflow");
-      expect(prompt).not.toContain("Context Format");
-      expect(prompt).not.toContain("# Completed Tasks");
-      expect(prompt).not.toContain("# Ongoing Task");
-      expect(prompt).not.toContain("# Now");
-      expect(prompt).not.toContain("### Turn");
-    }
+  test("sends the model to the tools for the workflow and what its executions gave", () => {
+    // The conversation reaches the model as native messages, and nothing else is written into it.
+    expect(everything).toContain("Nothing in the conversation shows the workflow by itself. Call `get_workflow`");
+    expect(everything).toContain("`read_execution_result` reads more of it, or another result the execution kept");
   });
 
-  test("tells an agent in a chat the rules of a chat, and no other agent", () => {
+  test("tells the agent the rules of a chat", () => {
     expect(everything).toContain("## In a Chat");
     expect(everything).toContain("Each message starts with the name of the person who wrote it, as `Name: message`");
-    expect(everything).toContain("call `start_workflow` once, with a short name, before your first operation");
     expect(everything).toContain("Ask with `ask_user` only when a choice is the person's to make");
     // A card is a recommendation: the agent asks for one by a resource's link, alone on a line.
     expect(everything).toContain(
@@ -120,50 +100,49 @@ describe("buildSystemPrompt", () => {
     expect(everything).toContain("Give each external resource you add the same line in your answer.");
     // What the people in the workflow's room see is each change, as a batch makes several at once.
     expect(everything).toContain("see each change the moment you make it");
-    expect(plain).not.toContain("## In a Chat");
-    expect(plain).not.toContain("start_workflow");
-    expect(plain).not.toContain("ask_user");
+    // The unit of whoever wrote before is not the next person's.
+    expect(everything).toContain(
+      "where you answer someone else than before, look up theirs with `list_computing_units`"
+    );
+    // An execution that waits for a person is waited for by the call, and one they declined is not asked for again.
+    expect(everything).toContain("An execution may wait until a person approves it: the call answers once it is over.");
+    expect(everything).toContain("Where the person declined it, do not ask for it again");
   });
 
-  test("tells an agent which conversation its chat is only when it is given the conversation, as one that can share is", () => {
-    const sharing = buildSystemPrompt({ skills: shippedSkills(), conversational: true, conversation: 41 });
+  test("tells the agent which conversation its chat is, and which workflow it builds, or that it has none yet", () => {
+    const building = buildSystemPrompt({ conversation: 41, workflow: 7, skills: shippedSkills() });
 
-    expect(sharing).toContain(
+    expect(building).toContain(
       "- This chat is a resource of its own: the conversation with rid 41. Where a tool takes a conversation's `rid`"
     );
-    // It is one more rule of a chat, after the others, and nothing else of the prompt changes with it.
-    expect(sharing.replace(/\n- This chat is a resource of its own[^\n]*/, "")).toBe(
-      buildSystemPrompt({ skills: shippedSkills(), conversational: true })
+    expect(building).toContain(
+      "- This chat builds the workflow with rid 7: that is the `rid` to give the tools of a workflow."
     );
-    // Without it the prompt is the same for every chat, and names no conversation.
-    expect(everything).not.toContain("conversation with rid");
-    expect(buildSystemPrompt({ conversation: 41 })).not.toContain("rid 41");
+    expect(building).not.toContain("start_workflow");
+
+    expect(everything).toContain("- This chat has no workflow until you start one.");
+    expect(everything).toContain("call `start_workflow` once, with a short name, before your first operation");
   });
 
   test("names the tools an agent has from outside Texera, when it has some", () => {
     expect(everything).toContain("## Outside Texera");
     expect(everything).toContain("`search_pubmed`, `get_citation_network`");
     expect(everything).toContain("never cite from memory");
-    expect(plain).not.toContain("Outside Texera");
+    expect(buildSystemPrompt({ conversation: 41, skills: shippedSkills() })).not.toContain("Outside Texera");
   });
 
   test("tells the agent to change the workflow in batches, and to look things up together", () => {
-    for (const prompt of [everything, plain]) {
-      expect(prompt).toContain("one `edit_workflow` call writes every operation that belongs together");
-      expect(prompt).toContain("what it wrote is executed once");
-      expect(prompt).toContain("Write the calls that only look something up together in one step");
-    }
+    expect(everything).toContain("one `edit_workflow` call writes every operation that belongs together");
+    expect(everything).toContain("Editing executes nothing: call `execute_workflow` once the batch is written");
+    expect(everything).toContain("Write the calls that only look something up together in one step");
   });
 
   test("says a version is named by its rid and vno, and that no path is ever written", () => {
-    for (const prompt of [everything, plain]) {
-      expect(prompt).toContain(
-        "A version of a dataset or of a model is named by the resource's rid and the version's vno"
-      );
-      expect(prompt).toContain("Never write a path into a setting or a parameter.");
-      expect(prompt).toContain("Never guess a name, an id, a column or a value.");
-      expect(prompt).not.toContain("emulator");
-    }
+    expect(everything).toContain(
+      "A version of a dataset or of a model is named by the resource's rid and the version's vno"
+    );
+    expect(everything).toContain("Never write a path into a setting or a parameter.");
+    expect(everything).toContain("Never guess a name, an id, a column or a value.");
   });
 
   test("says execution, and never run", () => {
@@ -173,10 +152,8 @@ describe("buildSystemPrompt", () => {
   });
 
   test("stays within its budget, so that neither operator types nor how-to text grow back into it", () => {
-    // For a chat's agent it was 13 KB before any operator type was written into it, and 33 KB and more with the
-    // schemas of the types the agent was allowed. Now it holds the rules, with how a version is named, and one line
-    // for each skill.
-    expect(bytes(everything)).toBeLessThan(7_500);
-    expect(bytes(plain)).toBeLessThan(4_000);
+    // It was 13 KB before any operator type was written into it, and 33 KB and more with the schemas of the types the
+    // agent was allowed. Now it holds the rules, with how a version is named, and one line for each skill.
+    expect(bytes(everything)).toBeLessThan(8_000);
   });
 });

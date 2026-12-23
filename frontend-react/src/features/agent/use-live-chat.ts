@@ -46,13 +46,11 @@ const never = () => () => {};
  * connection was away. What the socket tells of the chat that the lists of chats and of workflows hold too reaches
  * them from here: the name its first message gives it, what the user may do with it, and the workflow its agent
  * starts.
- *
- * @param warehouseId the warehouse the page chose for the user's executions, which the agent's go into too
  */
-export function useLiveChat(chatId: number | undefined, warehouseId?: number): LiveChat {
+export function useLiveChat(chatId: number | undefined): LiveChat {
   const queryClient = useQueryClient();
   /** The message that started a chat, to say in it once its socket is there. */
-  const first = useRef<{ chatId: number; content: string; references: Reference[]; warehouseId?: number }>(undefined);
+  const first = useRef<{ chatId: number; content: string; references: Reference[] }>(undefined);
   const client = useMemo(() => (chatId === undefined ? undefined : new ChatClient(chatId)), [chatId]);
   useEffect(() => {
     if (!client) return;
@@ -60,7 +58,7 @@ export function useLiveChat(chatId: number | undefined, warehouseId?: number): L
     const started = first.current;
     if (started && started.chatId === chatId) {
       first.current = undefined;
-      client.say(started.content, started.references, started.warehouseId);
+      client.say(started.content, started.references);
     }
     return () => client.close();
   }, [client, chatId]);
@@ -92,7 +90,7 @@ export function useLiveChat(chatId: number | undefined, warehouseId?: number): L
     snapshot,
     client,
     sayFirst: (id, content, references) => {
-      first.current = { chatId: id, content, references, warehouseId };
+      first.current = { chatId: id, content, references };
     },
   };
 }

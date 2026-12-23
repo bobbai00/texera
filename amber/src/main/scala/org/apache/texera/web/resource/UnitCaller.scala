@@ -29,8 +29,7 @@ import javax.ws.rs.core.{HttpHeaders, MediaType, Response}
   * Who a request to one of a computing unit's routes is for: the user its caller names in
   * [[HeaderField.UserId]]. A unit verifies no token and holds no secret to verify one with. It
   * trusts whoever reaches its port to say, and a deployment's network rules let only the
-  * gateway, the Dashboard service and the agent service reach it, each of which has checked
-  * the user itself.
+  * gateway and the Dashboard service reach it, each of which has checked the user itself.
   */
 object UnitCaller {
 

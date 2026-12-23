@@ -32,6 +32,7 @@ import { addWorkflow } from "@/testing/mock-api/workflow";
 import { server } from "@/testing/server";
 import { signedInUserFor, signInAs } from "@/testing/sign-in";
 import { operation, read as readOf, readFile, version, workflowContent } from "@/testing/workflow";
+import type { LoggedError } from "./backend";
 import type { Agent } from "./http";
 
 // A workflow's executions are tested as they are used: the service is asked for someone who is not at the canvas,
@@ -276,7 +277,7 @@ describe("a workflow's executions", () => {
 
   it("tells which operation an execution failed in and why, and why it failed where none did", async () => {
     const wid = workflow(heavy);
-    const failed = (errors: { operatorId?: string; message: string }[]) =>
+    const failed = (errors: LoggedError[]) =>
       addExecutionRecord(db, { wid, uid: admin.uid, cuid, status: 4, reason: errors[0].message, errors }).eid;
     const sampled = failed([{ operatorId: "filter", message: "Column mass is not a number." }]);
     db.executionRecords.at(-1)!.statistics = [
@@ -290,6 +291,21 @@ describe("a workflow's executions", () => {
       operators: [
         { operatorId: "scan", state: "completed", inputRows: 0, outputRows: 3 },
         { operatorId: "filter", state: "failed", error: "Column mass is not a number.", inputRows: 1, outputRows: 0 },
+      ],
+    });
+    // Of Python code the whole traceback is told, for the line it was raised at. Of the engine's own operators the log
+    // has a list of the engine's calls, which is left out.
+    const traceback =
+      'Traceback (most recent call last):\n\n  File "udf.py", line 5, in process_tuple\n\nValueError: 3';
+    const raised = failed([
+      { operatorId: "filter", message: "ValueError: 3", details: `${traceback}\n` },
+      { operatorId: "limit", message: "java.lang.IllegalStateException: 3", details: "FilterOpExec.scala:12" },
+    ]);
+    expect((await read(admin, wid, String(raised))).body).toMatchObject({
+      error: "ValueError: 3",
+      operators: [
+        { operatorId: "filter", error: traceback },
+        { operatorId: "limit", error: "java.lang.IllegalStateException: 3" },
       ],
     });
     // The log leaves out the operator of an error that is no operator's.

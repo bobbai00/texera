@@ -77,7 +77,7 @@ import scala.util.control.NonFatal
 object PhysicalPlanCodec {
 
   /** The version of the format this codec writes, and the only one it reads. */
-  val FormatVersion: Int = 8
+  val FormatVersion: Int = 9
 
   /**
     * The most bytes of UTF-8 a plan's text may be, and an update's: 16 MiB. A plan holds the
@@ -197,7 +197,8 @@ object PhysicalPlanCodec {
       replay = plan.replay.map(encodeReplay),
       replayLogLocation = plan.replayLog.map(requireAbsolute(writesReplayLogTo, _)).map(_.toString),
       costHints = context.costHints.map(encodeCostHints),
-      matchedResults = encodeMatchedResults(context, physicalPlan)
+      matchedResults = encodeMatchedResults(context, physicalPlan),
+      failsOnOperatorError = plan.failsOnOperatorError
     )
   }
 
@@ -235,7 +236,8 @@ object PhysicalPlanCodec {
       ),
       plan = plan,
       replay = stored.replay.map(decodeReplay),
-      replayLog = stored.replayLogLocation.map(absoluteUriOf(writesReplayLogTo, _))
+      replayLog = stored.replayLogLocation.map(absoluteUriOf(writesReplayLogTo, _)),
+      failsOnOperatorError = stored.failsOnOperatorError
     )
   }
 

@@ -17,9 +17,9 @@
  * under the License.
  */
 
-// The mode the person works with the agent in: whether it asks before it makes or changes something. It is theirs to
-// choose, in every chat alike, and this browser keeps it for the next time. It goes with each message they send, and a
-// change of it reaches the answer under way (chat-client.ts).
+// The mode the person works with the agent in: whether it waits for them before it makes, shares or executes something.
+// It is theirs to choose, in every chat alike, and this browser keeps it for the next time. It goes with each message
+// they send, and a change of it reaches the answer under way (chat-client.ts).
 
 import { useSyncExternalStore } from "react";
 import type { AgentMode } from "./protocol";

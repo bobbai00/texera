@@ -29,7 +29,6 @@ import {
   listVersions,
   readFileStart,
   ServiceError,
-  warehouseFor,
 } from "./resource-api";
 
 const TOKEN = "tok-123";
@@ -429,33 +428,5 @@ describe("computing units", () => {
 
   test("gives the engine of a cluster's unit 1G of a gibibyte or less, and 2G of more", () => {
     expect(["512Mi", "1Gi", "1536Mi", "2Gi", "16Gi"].map(engineMemoryOf)).toEqual(["1G", "1G", "1G", "2G", "2G"]);
-  });
-});
-
-describe("warehouseFor", () => {
-  test("gives none where the deployment keeps no warehouses", async () => {
-    backend({ "/api/warehouse/status": () => json({ enabled: false, warehouses: [] }) });
-
-    expect(await warehouseFor(TOKEN)).toBeUndefined();
-  });
-
-  test("gives the user's first warehouse", async () => {
-    backend({ "/api/warehouse/status": () => json({ enabled: true, warehouses: [{ whid: 2 }, { whid: 5 }] }) });
-
-    expect(await warehouseFor(TOKEN)).toBe(2);
-  });
-
-  test("makes one for a user who has none, where executions need one", async () => {
-    let made = false;
-    const asked = backend({
-      "/api/warehouse/status": () => json({ enabled: true, warehouses: made ? [{ whid: 7 }] : [] }),
-      "/api/warehouse": () => {
-        made = true;
-        return json({ whid: 7 });
-      },
-    });
-
-    expect(await warehouseFor(TOKEN)).toBe(7);
-    expect(asked.map(each => each.path)).toEqual(["/api/warehouse/status", "/api/warehouse", "/api/warehouse/status"]);
   });
 });

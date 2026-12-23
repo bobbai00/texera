@@ -39,7 +39,10 @@ export interface ChatComposerProps {
   /** Whose message the agent is answering, to say so, when it is someone else's. */
   answering?: string;
   onStop: () => void;
-  /** Whether the agent asks before it makes or changes something, and what changes that: also while it answers. */
+  /**
+   * Whether the agent waits for the person before it makes, shares or executes something, and what changes that: also
+   * while it answers.
+   */
   mode: AgentMode;
   onMode: (mode: AgentMode) => void;
   /** The models the deployment offers, the one the chat's agent thinks with, and what chooses it for a new chat. */

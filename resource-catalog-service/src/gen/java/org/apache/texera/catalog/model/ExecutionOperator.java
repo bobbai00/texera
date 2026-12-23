@@ -140,7 +140,7 @@ public class ExecutionOperator   {
   }
 
   /**
-   * What it failed with; or, where the workflow cannot be executed as it is because of the operator, what is wrong with it.
+   * What it failed with, of Python code the whole traceback; or, where the workflow cannot be executed as it is because of the operator, what is wrong with it.
    **/
   public ExecutionOperator error(String error) {
     this.error = error;

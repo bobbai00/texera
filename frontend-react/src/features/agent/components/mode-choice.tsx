@@ -32,14 +32,18 @@ import type { AgentMode } from "../protocol";
 
 /** What each mode is called, what it means for the person, and its mark. */
 const modes: Record<AgentMode, { label: string; means: string; icon: LucideIcon }> = {
-  manual: { label: "Manual", means: "The agent asks before it makes or changes anything.", icon: HandIcon },
+  manual: {
+    label: "Manual",
+    means: "The agent asks before it makes or shares anything, and what it executes waits for approval.",
+    icon: HandIcon,
+  },
   auto: { label: "Auto", means: "The agent goes ahead without asking.", icon: ZapIcon },
 };
 
 const isMode = (value: string): value is AgentMode => value in modes;
 
 export interface ModeChoiceProps {
-  /** Whether the agent asks before it makes or changes something, and what changes that. */
+  /** Whether the agent waits for the person before it makes, shares or executes something, and what changes that. */
   mode: AgentMode;
   onMode: (mode: AgentMode) => void;
   /** Whether it stands where there is room, as in a chat on a page of its own: it is then a size larger. */

@@ -28,7 +28,6 @@ import { answerExecutionRequest, isExecutionRequest } from "./execution-api";
 import { answerGraphRequest, isGraphRequest } from "./graph-api";
 import { agentOf, type ApiAnswer, type ApiContext, type ApiRequest, bodyOf, Refusal, refusalAnswer } from "./http";
 import { answerOperatorTypeRequest, isOperatorTypeRequest } from "./operator-types";
-import { answerRoomRequest, isRoomRequest } from "./room-api";
 
 /** The service's HTTP APIs: which paths are each one's, and what it answers to a request that it can do. */
 const apis: {
@@ -42,7 +41,6 @@ const apis: {
 
 /** Answers a request to one of the service's HTTP APIs, or refuses it, as the Texera API does. */
 export async function answerRequest(request: ApiRequest, context: ApiContext): Promise<ApiAnswer> {
-  if (isRoomRequest(request.path)) return answerRoomRequest(request, context.instance, context.backend);
   try {
     const api = apis.find(each => each.has(request.path));
     if (!api) throw new Refusal(404, "There is nothing at this address.");
@@ -63,7 +61,7 @@ export async function answerHttpRequest(
   context: ApiContext
 ): Promise<boolean> {
   const { pathname, search } = new URL(incoming.url ?? "/", "http://service");
-  if (!isRoomRequest(pathname) && !apis.some(each => each.has(pathname))) return false;
+  if (!apis.some(each => each.has(pathname))) return false;
   let answer: ApiAnswer;
   try {
     const body = await bodyOf(incoming);

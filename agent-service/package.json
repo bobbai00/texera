@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "Texera Agent Service - AI agents for workflow manipulation",
   "type": "module",
-  "main": "src/index.ts",
+  "main": "src/server.ts",
   "scripts": {
     "dev": "bun run --watch src/server.ts",
     "dev:node": "npx tsx --watch src/server.ts",
@@ -16,19 +16,14 @@
   },
   "dependencies": {
     "@ai-sdk/openai": "4.0.118",
-    "@elysiajs/cors": "1.4.3",
     "@modelcontextprotocol/sdk": "1.29.0",
     "ai": "7.0.173",
-    "ajv": "8.20.0",
-    "dagre": "0.8.5",
     "elysia": "1.4.32",
     "pino": "10.4.0",
-    "rxjs": "7.8.2",
     "zod": "3.25.76"
   },
   "devDependencies": {
     "@types/bun": "1.4.4",
-    "@types/dagre": "0.7.54",
     "pino-pretty": "13.2.0",
     "prettier": "3.10.1",
     "tsx": "4.23.15",

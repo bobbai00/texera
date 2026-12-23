@@ -37,7 +37,7 @@ interface Fixtures {
 
 /**
  * What a browser starts with for someone who is signed in: the app reads the token from localStorage. The agent
- * works in auto mode, as these tests expect of it: it asks nothing before it makes or changes something
+ * works in auto mode, as these tests expect of it: it waits for no one before it makes, shares or executes something
  * (src/features/agent/mode.ts).
  */
 export function signedIn(baseURL: string, token: string) {

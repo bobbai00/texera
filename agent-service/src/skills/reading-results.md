@@ -18,49 +18,52 @@
 -->
 ---
 name: reading-results
-description: Read, check and report what an execution gave - what an execution's result holds, why a sample of rows is not the table, what to check before trusting a number, what a failed execution says, and how to word the answer.
+description: Read, check and report what an execution gave - what an execution's answer holds, why its first rows are not the table, what to check before trusting a number, what a failed or declined execution says, and how to word the answer.
 ---
 
 # Reading results
 
 ## What an execution gives
 
-`edit_workflow` executes the workflow up to the result of the last operation its batch wrote, and `execute_workflow` executes the whole workflow or up to the result you name. An execution's answer reads:
+`execute_workflow` executes the workflow up to the result you name, or whole, and answers once the execution is over. Its answer reads:
 
 ```
-Executed 2 operations, up to Filter-operator-5c1e…:output-0:
-- CSVFileScan-operator-9a2b… (Load the cohort): 1200 rows, not kept
-- Filter-operator-5c1e… (Keep adults): 900 rows, 4 columns (patient_id, age, glucose, outcome)
-
-Records of Filter-operator-5c1e…:
-	patient_id	age	glucose	outcome
-0	P-001	52	148	1
-1	P-002	31	85	0
-...	...	...	...	...
-899	P-900	47	121	0
+{"eid": 57, "workflow": 7, "state": "completed", "startedBy": "Ada", "agent": "Texera Agent", "computingUnit": 4,
+ "target": "Filter-operator-5c1e...:output-0",
+ "operators": [
+  {"operatorId": "CSVFileScan-operator-9a2b...", "name": "Load the cohort", "state": "completed", "inputRows": 0, "outputRows": 1200},
+  {"operatorId": "Filter-operator-5c1e...", "name": "Keep adults", "state": "completed", "inputRows": 1200, "outputRows": 900}],
+ "result": {"result": "Filter-operator-5c1e...:output-0", "columns": [{"name": "age", "type": "integer"}, ...],
+  "totalRows": 900, "rows": [{"patient_id": "P-001", "age": 52, "glucose": 148}, ...]}}
 ```
 
-- There is a line for each operation the execution executed, with the rows and the columns of its result. Compare the lines to see where rows were lost or a column went missing. An operation whose result the workflow does not keep is only counted: its line says `not kept`, and its columns and records are not at hand.
-- The records follow for the result the execution was for, or for the last operations of a workflow executed whole whose results it keeps. An execution gives the records of an operation's first result alone: for another result of an operation that makes several, the answer says so, and the records are of its first. `get_operator_result` gives the latest result of any operation the execution kept.
-- The records are a sample, within a size limit: rows from the table's start and from its end. The first column is each row's position in the table. Where the positions jump, rows were left out, and a row of `...` may mark the place.
-- A missing value reads `NaN`. A chart's content reads `<skipped: visualization content>`: the person sees the chart on the workflow's page.
-- Lines that start with `WARNING:` are what the operation warned of.
+- `operators` has the rows each operation took in and put out. Compare them to see where rows were lost. One that took none in may have its result from an earlier execution, which kept it: the operations before it then count nothing at all, and nothing is wrong with that.
+- `warnings` are what an operation warned of, such as rows of a file it could not read. Read them before you trust its result.
+- `result` holds the first 20 rows of the result you named, and `totalRows` says how many there are. An execution of the whole workflow has none: read the results you need.
+- `read_execution_result` reads the rows of a result the execution kept, with its `eid` and the result's id: a page of them, up to 200 rows at a time. An execution keeps the result it was for, those that nothing it executed reads, and those the workflow keeps. For any other, execute up to it: what did not change is not computed again.
+- A chart has no rows: its result says `chart`, and the person sees it on the workflow's page. `notDrawn` says why one was not drawn.
+- When an execution of the workflow was under way already, the answer is that one, and yours was not started. `startedBy`, `agent` and `target` say whose it was and what it was for: execute again if it does not have what you need.
 
-`get_operator_result` returns the latest result of an operation, by the operation's id, without executing anything. It says when none is at hand, when only its rows were counted, and when the result is outdated because the operation, or one it reads from, changed since: then execute up to its result again.
+## The first rows are not the table
 
-## A sample is not the table
-
-- A count, a sum, a mean, a share, the top rows: compute it in an operation (an aggregate; a sort, then a limit) and read that operation's result. Never work it out from the sample, and never from memory.
+- A count, a sum, a mean, a share, the top rows: compute it in an operation (an aggregate; a sort, then a limit) and read that operation's result. Never work it out from the rows you were shown, and never from memory.
 - Every number in your answer, ratios and differences too, is in a tool result of this conversation. If it is not, compute it before you say it.
 - Keep the precision the result has. Round only when you write the answer, and say so when it matters.
 
 ## Before trusting a number
 
-Check what could mislead: rows lost in a join whose keys do not all match, keys that repeat, a zero or missing denominator, numbers kept as text, a header with spaces, values such as `None` or `NA` that are text and not missing, a group of rows that changed between two operations. Compare the shapes before and after the step that could lose rows.
+Check what could mislead: rows lost in a join whose keys do not all match, keys that repeat, a zero or missing denominator, numbers kept as text, a header with spaces, values such as `None` or `NA` that are text and not missing, a group of rows that changed between two operations. Compare the numbers of rows before and after the step that could lose rows.
 
 ## A failed execution
 
-The error names the operation and says whether the workflow did not compile or the operation failed while it executed. Read the whole error, and the result of the operation that feeds the failing one, then change the failing operation. If the same error comes back, look at what it reads again before you change the code once more.
+`state` is `failed`, and `error` says why. The operations with an `error` of their own are the ones that failed: where the workflow did not compile, what is wrong with each, and otherwise what it failed with as it executed. Read the whole error, and the result of the operation that feeds the failing one, then change the failing operation. If the same error comes back, look at what it reads again before you change the code once more.
+
+`list_operator_executions` gives what an operation did in earlier executions, with the settings and the code it had then: read it when something that worked before does not any more.
+
+## An execution that did not end
+
+- `killed`: someone stopped it, or it was not approved, and `error` says which. When the person declined it, do not ask for it again: ask them what they would like instead.
+- `paused`: a person paused it, and it goes on only once someone resumes it in Texera. Say so.
 
 ## Answering
 

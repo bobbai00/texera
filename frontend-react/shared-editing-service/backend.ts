@@ -66,7 +66,10 @@ export interface StatisticsSample {
 
 /** An error an execution ended with, as its log says it: the log leaves out the operator where no operator failed. */
 export interface LoggedError {
+  /** The error in a line, such as "ValueError: 3". */
   message: string;
+  /** Where it was raised: of Python code the whole traceback, which ends with the message. */
+  details?: string;
   operatorId?: string;
 }
 

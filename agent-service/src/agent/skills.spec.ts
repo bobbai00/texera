@@ -18,29 +18,32 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { MockLanguageModelV4 } from "ai/test";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { loadSkills, parseSkill, shippedSkills, shippedSkillsDirectory, skillsFor } from "./skills";
-import { TexeraAgent } from "./texera-agent";
+import { createConversationTools } from "./tools/conversation-tools";
+import { TOOL_NAME_ASK_USER, TOOL_NAME_LOAD_SKILL } from "./tools/loop-tools";
+import { createResourceTools } from "./tools/resource-tools";
 import { TEXERA_MCP_TOOLS } from "../mcp/texera-mcp";
 
-/** The tools an agent in a chat has of its own, by name. */
-function chatAgentTools(): string[] {
-  const agent = new TexeraAgent({
-    model: new MockLanguageModelV4(),
-    modelType: "test-model",
-    agentId: "skills",
-    agentName: "Agent 1",
-    userToken: "token",
-    conversational: true,
-  });
-  agent.setDelegateConfig({ userToken: "token", workflowId: 1 });
-  const tools = agent.getSystemInfo().tools.map(tool => tool.name);
-  agent.destroy();
-  return tools;
-}
+const token = () => "token";
+/** The tools the agent has of its own, by name. */
+const ownTools = [
+  TOOL_NAME_LOAD_SKILL,
+  TOOL_NAME_ASK_USER,
+  ...Object.keys(createResourceTools({ token, onRead: async () => {} })),
+  ...Object.keys(
+    createConversationTools({
+      token,
+      workflow: () => undefined,
+      startWorkflow: async name => ({ id: 1, name }),
+      ask: async () => 0,
+    })
+  ),
+];
+/** The tools of the external resources, which a deployment may leave out. */
+const externalResourceTools = TEXERA_MCP_TOOLS.filter(name => name.includes("external_resource"));
 
 /** The tools of the server that searches the literature (bio-mcp-service), which a deployment may give the agent. */
 const literatureTools = [
@@ -94,7 +97,7 @@ describe("the skills that ship with the service", () => {
 
   test("name only tools the agent has, by the names it has them under", () => {
     // Its own, those of the Texera MCP Server that it is offered, and those of a search of the literature.
-    const tools = new Set([...chatAgentTools(), ...TEXERA_MCP_TOOLS, ...literatureTools]);
+    const tools = new Set([...ownTools, ...TEXERA_MCP_TOOLS, ...literatureTools]);
     for (const skill of skills) {
       for (const required of skill.requires) expect([skill.name, tools.has(required)]).toEqual([skill.name, true]);
       // What is written as code and reads like a tool's name: a word of lower-case parts joined by _.
@@ -102,23 +105,9 @@ describe("the skills that ship with the service", () => {
       const unknown = named.filter(name => !tools.has(name) && !notTools.has(name));
       expect([skill.name, unknown]).toEqual([skill.name, []]);
     }
-    // The names the tools had before, and those of the prototype the skills were first written for. The tools that
-    // took one operator a call are among them: a batch is written with `edit_workflow`, and executed once.
+    // The two tools of the server that the agent is not offered, as its own answer more.
     const text = skills.map(skill => skill.instructions).join("\n");
-    for (const old of [
-      "addOperator",
-      "listResources",
-      "askUser",
-      "run_workflow",
-      "search_resources",
-      "add_operator",
-      "modify_operator",
-      "delete_operator",
-      "execute_operator",
-      "inputOperatorIds",
-    ]) {
-      expect(text).not.toContain(old);
-    }
+    for (const left of ["search_resources", "`get_resource`"]) expect(text).not.toContain(left);
   });
 
   test("teach the workflow as operations and what they read, and a version by its rid and vno, never by a path", () => {
@@ -143,7 +132,7 @@ describe("the skills that ship with the service", () => {
     expect(of("texera-workflows")).toContain("read it into `parameter:<the parameter's name>` by rid and vno");
   });
 
-  test("say how the workflow is changed: in batches, executed once, with lookups written together", () => {
+  test("say how the workflow is changed and executed: in batches, which execute nothing, with lookups written together", () => {
     const of = (name: string) => skills.find(skill => skill.name === name)!.instructions;
     const workflows = of("texera-workflows");
     expect(workflows).toContain("Change the workflow with `edit_workflow`, which takes a batch");
@@ -151,20 +140,32 @@ describe("the skills that ship with the service", () => {
     expect(workflows).toContain(
       "One with a mistake changes nothing, and its answer names each mistake by its operation"
     );
-    expect(workflows).toContain("a batch that writes operations is followed by one execution");
-    expect(workflows).toContain("Execute again with `execute_workflow`");
+    expect(workflows).toContain("Execute with `execute_workflow`: editing executes nothing.");
+    expect(workflows).toContain("One with a `problem` cannot be executed as it is: fix what it says first.");
     expect(workflows).toContain("Calls that only look something up");
     expect(workflows).toContain("are then answered at the same time");
     expect(workflows).toContain("A call that changes something is made alone, in the place you wrote it");
     expect(workflows).toContain("A batch is as large as what you know");
-    // What an execution's answer holds is said where results are read.
+  });
+
+  test("show what a workflow and an execution are answered as, in the words of the contract", () => {
+    const of = (name: string) => skills.find(skill => skill.name === name)!.instructions;
+    // Each word written in a skill as a key of an answer is one of the contract's.
+    const contract = readFileSync(resolve(import.meta.dir, "../../../api/gen/openapi/texera.openapi.yaml"), "utf-8");
+    // These are columns of the table and settings of the operation in the examples.
+    const examples = new Set(["patient_id", "age", "glucose", "predicates", "code", "input-0"]);
+    for (const name of ["texera-workflows", "reading-results"]) {
+      const [example] = of(name).match(/```\n[^`]+```/)!;
+      const keys = [...example.matchAll(/"([\w-]+)":/g)].map(match => match[1]).filter(key => !examples.has(key));
+      expect(keys.length).toBeGreaterThan(10);
+      expect([name, keys.filter(key => !contract.includes(` ${key}:`))]).toEqual([name, []]);
+    }
     const results = of("reading-results");
-    expect(results).toContain("Executed 2 operations, up to Filter-operator-5c1e…:output-0:");
     expect(results).toContain(
-      "- Filter-operator-5c1e… (Keep adults): 900 rows, 4 columns (patient_id, age, glucose, outcome)"
+      "`result` holds the first 20 rows of the result you named, and `totalRows` says how many"
     );
-    expect(results).toContain("Records of Filter-operator-5c1e…:");
-    expect(results).toContain("`get_operator_result` gives the latest result of any operation the execution kept");
+    expect(results).toContain("`read_execution_result` reads the rows of a result the execution kept");
+    expect(results).toContain("When the person declined it, do not ask for it again");
   });
 
   test("say execution, and never run", () => {
@@ -187,7 +188,6 @@ describe("the skills that ship with the service", () => {
     expect(of("exploring-resources")).toContain(
       "`read_file` reads the start of a file, by the resource's rid, the version's vno and the file's name in the version"
     );
-    expect(of("texera-workflows")).toContain("### Operation `<operation id>` (<operator type>)");
   });
 
   test("say where Python executes: in Default, unless the operator's environment names one that has what it imports", () => {
@@ -249,7 +249,7 @@ describe("the skills that ship with the service", () => {
     // A port left out of a batch keeps its reads, so the code the operation was made from stays read.
     expect(text).toContain("leave its `code` port out of the batch's `reads`, and it keeps what it reads there");
     expect(text).toContain("Give `code` only when the change replaces the code the operation came from");
-    expect(text).toContain("The batch executes the operation again, up to its result. Read its result");
+    expect(text).toContain("Execute the workflow up to the operation with `execute_workflow`, its id as `result`.");
     expect(text).toContain("Say in a sentence or two what changed");
     expect(text).toContain("When what was asked needs an operation that feeds this one to change as well");
     expect(text).toContain("then say which other operation changed and why");
@@ -299,35 +299,13 @@ describe("skillsFor", () => {
   const skills = shippedSkills();
 
   test("offers an agent the skills it has the tools for", () => {
-    // An agent that only builds a workflow.
-    expect(skillsFor([]).map(skill => skill.name)).toEqual([
-      "charts",
-      "operator-feedback",
-      "python-udf",
-      "r-udf",
-      "reading-results",
-      "texera-workflows",
-    ]);
-    // An agent in a chat: it finds data and models, and chooses where to execute.
-    expect(skillsFor(chatAgentTools()).map(skill => skill.name)).toEqual([
-      "charts",
-      "computing-units",
-      "exploring-resources",
-      "importing-data",
-      "operator-feedback",
-      "python-udf",
-      "r-udf",
-      "reading-results",
-      "texera-workflows",
-      "using-models",
-    ]);
-    // One that a deployment also gave a search of the literature: every skill but the two that need the tools of
-    // the Texera MCP Server.
-    expect(skillsFor([...chatAgentTools(), "search_pubmed"])).toEqual(
-      skills.filter(skill => skill.name !== "sharing" && skill.name !== "repositories")
+    // On a deployment without a search of the literature, and without external resources.
+    const least = [...ownTools, ...TEXERA_MCP_TOOLS.filter(name => !externalResourceTools.includes(name))];
+    expect(skillsFor(least)).toEqual(
+      skills.filter(({ name }) => !["literature-review", "repositories"].includes(name))
     );
-    // And one in a deployment with that server too: all of them.
-    expect(skillsFor([...chatAgentTools(), "search_pubmed", ...TEXERA_MCP_TOOLS])).toEqual(skills);
+    // On one that has both: every skill.
+    expect(skillsFor([...ownTools, "search_pubmed", ...TEXERA_MCP_TOOLS])).toEqual(skills);
   });
 });
 

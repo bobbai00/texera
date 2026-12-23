@@ -510,7 +510,8 @@ services:
       retries: 10
       start_period: 15s
 
-  # AgentService manages the texera agents' interal states, and provide endpoints for CRUD agents
+  # The agent service: the agents that answer in the chats, one for each chat that is open. A chat is kept by the
+  # catalog. What its agent does to a workflow, it does with the tools of the Texera MCP Server.
   agent-service:
     image: ${IMAGE_REGISTRY:-ghcr.io/apache}/texera-agent-service:${IMAGE_TAG:-latest}
     container_name: agent-service
@@ -518,19 +519,11 @@ services:
     depends_on:
       dashboard-service:
         condition: service_healthy
-      workflow-compiling-service:
-        condition: service_healthy
-      workflow-runtime-coordinator-service:
-        condition: service_started
       # Where its agents' tools are (TEXERA_MCP_ENDPOINT in .env).
       mcp-service:
         condition: service_healthy
     env_file:
       - .env
-    # Also on the computing unit's network: it waits there for the executions it asked for.
-    networks:
-      - default
-      - unit
     healthcheck:
       test: ["CMD", "wget", "--spider", "-q", "http://localhost:3001/api/healthcheck"]
       interval: 5s
