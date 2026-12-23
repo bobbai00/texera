@@ -23,7 +23,7 @@ import { CollaboratorAvatar } from "@/components/canvas/collaborator-avatar";
 import { operatorImage } from "@/components/canvas/operator-images";
 import { presenceClassNames } from "@/components/canvas/presence";
 import type { Operation } from "@/lib/resource-graph/graph";
-import type { Collaborator } from "@/lib/workflow/presence";
+import { type Collaborator, collaboratorName } from "@/lib/workflow/presence";
 
 const names = new Intl.ListFormat("en-US", { type: "conjunction" });
 
@@ -64,7 +64,7 @@ export function OperationMark({
   ref,
 }: OperationMarkProps) {
   const image = operatorImage(operation.node.operatorType);
-  const there = present.length > 0 ? `with ${names.format(present.map(each => each.name))}` : undefined;
+  const there = present.length > 0 ? `with ${names.format(present.map(collaboratorName))}` : undefined;
   const title = [
     operation.name,
     typeName !== operation.name && typeName,

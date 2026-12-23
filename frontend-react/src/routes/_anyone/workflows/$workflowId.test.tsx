@@ -2072,6 +2072,52 @@ describe("the workflow's executions", () => {
   });
 });
 
+describe("an agent at work on the workflow", () => {
+  /** Changes a workflow as an agent of the admin's does: one batch, through the Texera API. */
+  const agentEdits = (wid: number, batch: object) =>
+    askSharedEditing({
+      method: "PATCH",
+      path: `/rooms/${wid}/graph`,
+      authorization: `Bearer ${signedInUserFor(admin).token}`,
+      agent: { name: "Claude Code", mode: "manual" },
+      body: JSON.stringify(batch),
+    });
+
+  it("is shown with whom it works for, and leads that person's canvas to what it wrote, until they go their own way", async () => {
+    const { wid } = addPenguinWorkflow();
+    await openEditor(wid);
+
+    await agentEdits(wid, { operations: [{ id: "filter", name: "Heavy ones" }] });
+
+    const follow = await screen.findByRole("button", { name: "Follow Claude Code, for texera" });
+    await waitFor(() => expect(follow).toHaveAttribute("aria-pressed", "true"));
+    expect(screen.getByRole("list", { name: "Also editing" })).toHaveTextContent("Following Claude Code, for texera");
+    expect(markOf("Heavy ones")).toHaveAttribute("title", "Heavy ones · Filter · with Claude Code, for texera");
+    // Its mark says where it is: a pointer would lie on what the operation makes for as long as the agent stays.
+    expect(canvas().querySelector('[aria-label="Pointer of Claude Code, for texera"]')).not.toBeInTheDocument();
+
+    await openCard("Limit");
+    expect(follow).toHaveAttribute("aria-pressed", "false");
+    await agentEdits(wid, { operations: [{ id: "scan", name: "Read penguins" }] });
+    expect(await within(canvas()).findByRole("button", { name: "Read penguins" })).toBeVisible();
+    // It is still there to follow, and this user's own card stays open.
+    expect(follow).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("region", { name: "Limit" })).toBeVisible();
+  });
+
+  it("does not lead someone else's canvas", async () => {
+    const { wid } = addPenguinWorkflow({ grants: [{ uid: reader.uid, privilege: "WRITE" }] });
+    await openEditor(wid, signedInUserFor(reader));
+
+    await agentEdits(wid, { operations: [{ id: "filter", name: "Heavy ones" }] });
+
+    expect(await screen.findByRole("button", { name: "Follow Claude Code, for texera" })).toHaveAttribute(
+      "aria-pressed",
+      "false"
+    );
+  });
+});
+
 describe("an execution that an agent asks for", () => {
   /** Asks for an execution of a workflow, as an agent of the admin's: in manual mode a person has to approve it. */
   const askForExecution = (wid: number, asked: object = {}, mode: AgentMode = "manual") =>

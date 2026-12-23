@@ -294,9 +294,11 @@ that was written in last, of those the user may read, and lists the others to ch
 4. **Questions.** Where a choice is the person's, such as which of several computing units to execute on, the agent's
    answer ends on a question with its choices. Picking one says it in the chat, as their next message.
 5. **What it did** is told a line a step while it works, and folds into one line once it has answered.
-6. **The canvas follows it.** While the agent works it is in the room, and the editor follows it as it would a person
-   (`guide` in `workflow-editor.tsx`): each operation is brought into view as it is added. Doing anything on the canvas
-   stops following, until the agent comes anew.
+6. **The canvas follows it.** An agent at work is among the people in the workflow's room, by its name and whom it works
+   for: "Texera Agent, for Alice". Once this user's own agent has written something, the editor follows it as it would a
+   person (`use-following.ts` in `src/features/workflow/`): each operation is brought into view as it is added. Doing
+   anything on the canvas stops following, until the agent comes anew. An agent of the user's outside Texera, which
+   works over MCP, is followed the same way; one that works for someone else is seen, and followed once it is picked.
 7. **What waits for a person.** In manual mode the agent asks before it starts a workflow, chooses or makes a computing
    unit, keeps a dataset or shares something, in a card at the end of the chat. What it asks to execute waits until a
    person approves it: the card is in the chat it was asked for in, and over the canvas for everyone who has the
@@ -347,9 +349,10 @@ that no text is under 12px. Each checks that it asked the backend nothing, not e
 The tests in `e2e/workflow/`, `e2e/compute/` and `e2e/public/` are of building a workflow of operations that read
 versions and results, the columns each operation is offered, executing, up to a result too, the results of an earlier
 execution, pausing, resuming and stopping an execution, writing a Python UDF and its parameters, the folders of the
-versions a UDF reads, the Python environment it runs in, two people editing one workflow, an execution watched from a
-second browser, the canvas's menu and comments, the docked panels, a workflow's history and executions, sharing a
-workflow with someone, computing units, and public workflows. They run against the backend of `yarn stack:up` too: before the tests,
+versions a UDF reads, the Python environment it runs in, two people editing one workflow, an agent outside Texera that
+joins them over MCP (`outside-agent.spec.ts`), an execution watched from a second browser, the canvas's menu and
+comments, the docked panels, a workflow's history and executions, sharing a workflow with someone, computing units,
+and public workflows. They run against the backend of `yarn stack:up` too: before the tests,
 `e2e/support/global-setup.ts` makes the test user a computing unit, "End-to-end tests", and where the deployment
 asks for one a warehouse for the results, both of which it keeps. To run them
 against another Texera, with the app on a dev server:

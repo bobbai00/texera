@@ -29,7 +29,7 @@ import { workflowResultsQuery } from "@/components/resource/kept-results";
 import { useWorkingProject } from "@/components/resource/working-project";
 import { publicSettingsQuery } from "@/components/settings/api";
 import { AgentPanel } from "@/features/agent/components/agent-panel";
-import { agentName, type OperatorReference } from "@/features/agent/protocol";
+import type { OperatorReference } from "@/features/agent/protocol";
 import type { ReplayPoint } from "@/features/agent/replay";
 import { EnvironmentPicker } from "@/features/environment/components/environment-picker";
 import { useMissingEnvironments } from "@/features/environment/use-missing-environments";
@@ -302,8 +302,6 @@ function Editor({
             {...approvalNames}
           />
         }
-        // While the agent works it is in the workflow's room, and the canvas follows it to each operator it adds.
-        guide={agentName}
         agent={
           <AgentPanel
             workflowId={workflowId}

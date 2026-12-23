@@ -101,12 +101,6 @@ export interface WorkflowEditorProps {
    * stays while a version is shown: the chat is about the workflow, whichever of its versions is looked at.
    */
   agent?: ReactNode;
-  /**
-   * Someone to follow whenever they are in the room, by their name, without being asked to: the agent, which is in
-   * the room while it works, so that the canvas shows each operation as it adds it. Whoever goes their own way on the
-   * canvas meanwhile is not led again until that someone comes anew.
-   */
-  guide?: string;
   /** The controls of an operation's settings that come from another feature, such as picking an environment. */
   propertyControls?: PropertyControls;
   /**
@@ -183,7 +177,6 @@ export function WorkflowEditor({
   panel,
   notice,
   agent,
-  guide,
   propertyControls,
   operatorUnavailable,
   executeUpTo,
@@ -218,7 +211,7 @@ export function WorkflowEditor({
    */
   const [openedCode, setOpenedCode] = useState<string>();
   /** The person this user follows: the canvas selects what they select, and their code opens when they open it. */
-  const { followed, follow, goOwnWay } = useFollowing(collaborators, guide);
+  const { followed, follow, goOwnWay } = useFollowing(collaborators, me?.name);
   /** What the canvas is to select and bring into view: what this user pasted or put on it, or a change they asked for. */
   const [revealed, setRevealed] = useState<string[]>();
   /** The operation the page last asked to show, which is shown when another is asked for. */

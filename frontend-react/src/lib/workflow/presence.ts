@@ -34,7 +34,7 @@ export interface Collaborator {
   color: number;
   /** The operators they have selected; for an agent, those it wrote last. */
   selection: string[];
-  /** Where their pointer is on the canvas, in the canvas's own coordinates. */
+  /** Where their pointer is on the canvas, in the canvas's own coordinates. An agent has none. */
   pointer?: Point;
   /** The operator whose code they have open. */
   code?: string;
@@ -44,6 +44,10 @@ export interface Collaborator {
    */
   editing?: Claim;
 }
+
+/** What someone at work is called where they are shown: an agent with whom it works for, as two people may use one. */
+export const collaboratorName = ({ name, worksFor }: Pick<Collaborator, "name" | "worksFor">): string =>
+  worksFor === undefined ? name : `${name}, for ${worksFor}`;
 
 /**
  * What someone tells the others they are editing, their claim to it (holds.ts): an operator, and the moment they

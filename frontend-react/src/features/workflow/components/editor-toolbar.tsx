@@ -27,7 +27,7 @@ import { ResourceOrigin } from "@/components/resource/resource-origin";
 import { ResourceProject } from "@/components/resource/resource-project";
 import { Button } from "@/components/ui/button";
 import type { History } from "@/lib/workflow/document";
-import type { Collaborator } from "@/lib/workflow/presence";
+import { type Collaborator, collaboratorName } from "@/lib/workflow/presence";
 import type { RoomState } from "@/lib/workflow/room";
 import type { Workflow } from "../api";
 
@@ -124,9 +124,9 @@ export function EditorToolbar({
               <li key={collaborator.clientId}>
                 <button
                   type="button"
-                  aria-label={`Follow ${collaborator.name}`}
+                  aria-label={`Follow ${collaboratorName(collaborator)}`}
                   aria-pressed={collaborator === followed}
-                  title={`Follow ${collaborator.name}: see what they select and the code they open`}
+                  title={`Follow ${collaboratorName(collaborator)}: see what they select and the code they open`}
                   disabled={viewing}
                   className={cn(
                     "block rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring",
@@ -137,7 +137,7 @@ export function EditorToolbar({
                 </button>
               </li>
             ))}
-            {followed && <li className="ml-1 text-sm text-muted-foreground">Following {followed.name}</li>}
+            {followed && <li className="ml-1 text-sm text-muted-foreground">Following {collaboratorName(followed)}</li>}
           </ul>
         )}
         {!onlyLooking && (

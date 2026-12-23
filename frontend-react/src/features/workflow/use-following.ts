@@ -21,33 +21,35 @@ import { useCallback, useState } from "react";
 import type { Collaborator } from "@/lib/workflow/presence";
 
 export interface Following {
-  /** The person this user follows, while they are in the room: the canvas selects what they select. */
+  /** Whom this user follows, while they are in the room: the canvas selects what they select. */
   followed: Collaborator | undefined;
   /** Starts following someone, by their id in the room, or stops. */
   follow: (clientId: number | undefined) => void;
-  /** Follows no one from here on: not whom this user chose to follow, and not the guide while they stay. */
+  /** Follows no one from here on: not whom this user chose to follow, and not their agent while it stays. */
   goOwnWay: () => void;
 }
 
 /**
- * Whom this user follows in the workflow's room: the person they chose, or else the guide the page names, as the agent,
- * whenever the guide is there, until this user goes their own way. Then the guide leads them again only once the guide
- * comes anew.
+ * Whom this user follows in the workflow's room: the person or the agent they chose, or else an agent that works for
+ * them, once it wrote something, so that the canvas shows each operation as it adds it. When they go their own way
+ * meanwhile, their agent leads them again only once it comes anew.
  */
 export function useFollowing(
   collaborators: Collaborator[],
-  /** Someone to follow whenever they are in the room, by their name, without being asked to. */
-  guide: string | undefined
+  /** What this user is called in the room, once they are in it. */
+  me: string | undefined
 ): Following {
-  /** The person this user chose to follow. */
+  /** The one this user chose to follow. */
   const [followedId, setFollowedId] = useState<number>();
-  /** The one the page says to follow, while they are in the room. */
-  const guiding = guide === undefined ? undefined : collaborators.find(each => each.name === guide);
-  /** Whether this user went their own way while the guide was here: they are led again once the guide comes anew. */
+  /** An agent of this user's, while it is in the room. One that only read the workflow has nothing to show. */
+  const guide = collaborators.find(
+    ({ worksFor, selection }) => worksFor !== undefined && worksFor === me && selection.length > 0
+  );
+  /** Whether this user went their own way while their agent was here: they are led again once it comes anew. */
   const [ownWay, setOwnWay] = useState(false);
-  if (!guiding && ownWay) setOwnWay(false);
-  const followed = collaborators.find(each => each.clientId === followedId) ?? (ownWay ? undefined : guiding);
-  const guided = guiding !== undefined;
+  if (!guide && ownWay) setOwnWay(false);
+  const followed = collaborators.find(each => each.clientId === followedId) ?? (ownWay ? undefined : guide);
+  const guided = guide !== undefined;
   const goOwnWay = useCallback(() => {
     setFollowedId(undefined);
     if (guided) setOwnWay(true);

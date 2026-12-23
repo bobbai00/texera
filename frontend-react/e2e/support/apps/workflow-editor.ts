@@ -44,8 +44,10 @@ export class WorkflowEditor {
   readonly executionState: Locator;
   /** The card of the result that is open, under its tile: it is drawn in front of the canvas, not in it. */
   readonly result: Locator;
-  /** The other people who have the workflow open. */
+  /** The others at work on the workflow: the people who have it open, and the agents. */
   readonly alsoEditing: Locator;
+  /** What an agent asks to execute, while it waits for a person to approve it: the page says it over the canvas. */
+  readonly approval: Locator;
   /** The bar that says which version is shown in place of the workflow. */
   readonly versionBar: Locator;
   /** The choice, on the card of a result the workflow keeps, of which of its versions the card shows. */
@@ -64,6 +66,7 @@ export class WorkflowEditor {
       .getByRole("status");
     this.result = page.getByRole("region", { name: /^(Earlier result|Result) of / });
     this.alsoEditing = this.toolbar.getByRole("list", { name: "Also editing" });
+    this.approval = page.getByRole("group", { name: "An execution waits for approval" });
     this.versionBar = page.getByRole("toolbar", { name: "Version" });
     this.versionChoice = this.result.getByRole("combobox", { name: "Version" });
   }
@@ -412,6 +415,14 @@ export class WorkflowEditor {
     return versions;
   }
 
+  /** Opens the workflow's executions, newest first, whoever asked for each, and returns their list. */
+  async openExecutions(): Promise<Locator> {
+    await this.page.getByRole("tablist", { name: "Workspace" }).getByRole("tab", { name: "Executions" }).click();
+    const executions = this.page.getByRole("list", { name: "Executions" });
+    await expect(executions).toBeVisible();
+    return executions;
+  }
+
   /**
    * A panel that floats over the canvas, by its title: "On this workflow" (or the workspace's other views),
    * "Comments", "Execution", and so on.
@@ -461,7 +472,7 @@ export class WorkflowEditor {
     await this.page.mouse.up();
   }
 
-  /** The button that follows someone else who has the workflow open. */
+  /** The button that follows someone else at work on the workflow; an agent goes by "<its name>, for <whose>". */
   follow(name: string): Locator {
     return this.alsoEditing.getByRole("button", { name: `Follow ${name}` });
   }

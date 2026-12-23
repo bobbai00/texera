@@ -21,11 +21,12 @@ import { ViewportPortal } from "@xyflow/react";
 import { cn } from "cn";
 import { MousePointer2Icon } from "lucide-react";
 import { presenceClassNames } from "@/components/canvas/presence";
-import type { Collaborator } from "@/lib/workflow/presence";
+import { type Collaborator, collaboratorName } from "@/lib/workflow/presence";
 
 /**
  * The pointers of the others on the canvas, each in their color with their name. Drawn in the canvas's own coordinates,
- * so a pointer is over the same node for everyone: it goes in the canvas, as React Flow's portal into its view.
+ * so a pointer is over the same node for everyone: it goes in the canvas, as React Flow's portal into its view. An agent
+ * has none: the marks of the operations it wrote last say where it is.
  */
 export function CanvasPointers({ collaborators }: { collaborators: Collaborator[] }) {
   return (
@@ -35,7 +36,7 @@ export function CanvasPointers({ collaborators }: { collaborators: Collaborator[
           <div
             key={collaborator.clientId}
             role="img"
-            aria-label={`Pointer of ${collaborator.name}`}
+            aria-label={`Pointer of ${collaboratorName(collaborator)}`}
             className={cn(
               "pointer-events-none absolute top-0 left-0 z-10 flex items-start transition-transform duration-75",
               presenceClassNames(collaborator).text
@@ -43,7 +44,7 @@ export function CanvasPointers({ collaborators }: { collaborators: Collaborator[
             style={{ transform: `translate(${collaborator.pointer.x}px, ${collaborator.pointer.y}px)` }}>
             <MousePointer2Icon className="size-4 fill-current" />
             <span className={cn("ml-1 rounded-sm px-1 text-xs", presenceClassNames(collaborator).label)}>
-              {collaborator.name}
+              {collaboratorName(collaborator)}
             </span>
           </div>
         ) : null

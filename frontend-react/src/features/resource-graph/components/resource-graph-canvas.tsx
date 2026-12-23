@@ -206,9 +206,10 @@ function Canvas({
   );
   // Others move their pointers all the time: what is drawn at the nodes changes only when where they are does.
   const presenceKey = JSON.stringify(
-    collaborators.map(({ clientId, name, color, selection: theirs, editing: edits }) => ({
+    collaborators.map(({ clientId, name, worksFor, color, selection: theirs, editing: edits }) => ({
       clientId,
       name,
+      worksFor,
       color,
       selection: theirs,
       ...(edits && { editing: { operatorId: edits.operatorId, since: edits.since } }),
