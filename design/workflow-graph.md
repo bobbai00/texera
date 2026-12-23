@@ -35,7 +35,7 @@ old shape, the old code goes in the step that replaces it, the examples are rewr
 | 1 | Back to workflows: no session kind; the workflow page has the session page's pieces; no Angular app; a new database | built, December 20, 2026 |
 | 2 | The new workflow: two kinds of nodes in the contract, the room, saving, the compiler, the editor, the agent and the examples | built, December 21, 2026: part (a) on December 20, parts (b) and (c) on December 21 (`HANDOVER.md`, "Where Step 2 Stands") |
 | 3 | A result is a resource: kept, versioned, read by other workflows, reused | built, December 22, 2026: parts (a), (b) and (c) (`HANDOVER.md`, "Where Step 3 Stands") |
-| 4 | An operation is a record: what each run read and made, how, and who asked | being built, from December 22, 2026 |
+| 4 | An operation is a record: what each run read and made, how, and who asked | built, December 22, 2026: parts (a), (b) and (c) (`HANDOVER.md`, "Where Step 4 Stands") |
 | 5 | Agents through the contract: one definition for REST and MCP, approval on runs, an outside agent in a workflow | not started |
 
 Each step ends with the app working, the tests passing and the old code gone, and by updating this table.
@@ -344,14 +344,16 @@ and who asked for the run (a person, or the agent for a person, with the chat me
    (`operator_executions`), saying whether the run executes it or reads saved results in its place. An operation the
    plan does not have, being outside what a run up to one result needs, has no row: the run did not touch it. When it
    closes the execution, it writes how each operation ended: completed, failed with the error the engine gave it, or
-   stopped. The rest of the record is where it is kept already:
+   stopped. It writes them with the close itself, and just before it counts the rows of the results the run keeps and
+   makes the versions of those its workflow keeps, so that no one reads a run as ended without how its operations
+   ended or how many rows they made. The rest of the record is where it is kept already:
 
    | Part of the record | Where |
    |---|---|
    | The operation as it ran: operator, its version, name, settings and code | its node in the version the execution names |
    | What it read of resources: a version of a dataset or a model with the file, an external resource at a revision, a version of a kept result | the version's reads, and `lineage` |
    | What it read of results made on the workflow, and where their rows came from in this run: computed by it, reused from an earlier run, or a version of a kept result | the maker's port in `operator_port_executions` (`reused_from`), and `result_version` |
-   | What it made: each output's result, how many rows, and the version of a kept result it became | its ports in `operator_port_executions`, and `result_version` |
+   | What it made: each output's result, how many rows, and the version of a kept result it became | its ports in `operator_port_executions`, and `result_version`, which keeps the rows once a later run by the same person takes the port's place |
    | Where it ran: the environment and its build, and the computing unit | `execution_environment`, and the execution's unit |
    | Whether it ran or was reused, and how it ended | `operator_executions` |
    | Who asked, who approved, and the chat message | the execution: `uid`, `approver_uid`, and the message by `cid` and `message_seq` |
@@ -364,16 +366,23 @@ and who asked for the run (a person, or the agent for a person, with the chat me
    anything, and whoever picks Approve is recorded with the run, when they may write in the chat. A run the agent asks
    for in auto mode was approved by no one, and a person's own run needs no approval. Step 5 moves approval from
    edits to runs.
-5. **Where it shows.** The catalog answers an operation's records, newest first, and one of them, for whoever may read
-   the workflow; the words of the chat message only for whoever may read the chat. On the canvas, an operation's card
-   lists its runs, each with who asked, who approved, when and how it ended, and one opens to what it read and made,
-   its settings and code as they ran, the environment and the unit. A result's card has its history: the record of
-   the run that made the rows shown, and from each result it read, the record of the run that made that one, back to
-   the versions of datasets and models it began from, run by run.
-6. **The lineage pages** are built from the records: an arrow is executed when a shown execution has a record of an
-   operation it joins, computed or reused, the names are those of the version that ran, and each execution says who
-   asked and who approved. A read of a version of a kept result is a row of `lineage` too, so a result's sources show
-   on its lineage.
+5. **Where it shows.** The catalog answers an operation's records, newest first (`listOperatorExecutions`,
+   `GET /api/v1/workflows/{rid}/operators/{operatorId}/executions`), and the history of what one made
+   (`getOperatorExecutionHistory`, `GET /api/v1/workflows/{rid}/executions/{eid}/operators/{operatorId}/history`), each
+   record an `OperatorExecution`. A history is walked by the catalog, each record before those of what it read, up to
+   200 of them. Whoever created a run reads its records, and so does whoever owns the workflow or was given it; seeing a
+   public workflow is not enough, since a record names what a run read from private datasets. Within a record, the
+   words of the chat message reach only whoever may read the chat, a resource's name only whoever may read the
+   resource, and the unit only whoever may see it. On the canvas, an operation's card lists its runs, each with who
+   asked, who approved, when and how it ended, and one opens to what it read and made, its settings and code as they
+   ran, the environment and the unit. A result's card has its history: the record of the run that made the rows shown,
+   and from each result it read, the record of the run that made that one, back to the versions of datasets and models
+   it began from, run by run.
+6. **The lineage pages** are built from the records: an arrow is executed when a shown execution recorded an
+   operation it joins as completed, computed or reused, or as failed; the names and what feeds what are those of the
+   version that ran; and each execution says who asked and who approved. A read of a version of a kept result is a row
+   of `lineage` too, so a result's sources show on its lineage, drawn as the canvas draws a kept result. A result on a
+   lineage page opens its history beside the graph.
 7. **What a run makes** records the workflow it was made in and the chat message that asked for it: a version of a
    kept result names the run that made it (`result_version.eid`), and the run names its version of the workflow and
    its message. The version's card says so.
@@ -394,6 +403,20 @@ It is built in three parts, each ending with the app working:
 | (b) | The records in the contract and served by the catalog; an operation's runs on its card; a result's history, run by run |
 | (c) | The lineage pages built from the records; the end-to-end tests, and the stack built anew |
 
+### What Step 4 Has Built
+
+| Piece | Where |
+|---|---|
+| Every run keeps the document it ran as a version, which the execution names | `WorkflowVersionResource`, `ExecutionCreator` in the Dashboard Service |
+| A row for each operation of a run's plan, written as the run is created, with how it ended written with the close; a log row names the operator each error came from | `operator_executions` in `sql/texera_ddl.sql`; `OperatorExecutions`, `ExecutionCreator`, `ExecutionCloser` and `ExecutionRecords` in the Dashboard Service; `operatorErrors` in `ExecutionLogStore` |
+| Who asked and who approved: a run names the chat message it answers and whoever approved it, which the Dashboard checks | `cid`, `message_seq` and `approver_uid` of `workflow_executions`; `askedIn` and `approverUid` of the execution request |
+| The agent asks before it executes in manual mode, and its runs name the message they answer and who approved them | `execute_workflow` in `agent-service/src/agent/tools/workflow-execution-tools.ts`, `approvals.ts` and `texera-agent.ts` beside it |
+| An operation's records and the history of what one made, for whoever may read them | `OperatorExecution` in `api/catalog/operator-executions.tsp`; `OperatorExecutions` in `resource-catalog-service/` |
+| An operation's card lists its executions, and one opens to all it recorded; a result's card, and each version on it, has its history | `operator-executions.tsx`, `result-history.tsx` and `result-versions.tsx` in `frontend-react/src/features/execution/components/` |
+| A lineage built from the records: executed as they say, named as the version that ran named it, who asked and who approved, the versions of kept results a workflow reads, and among an execution's results the versions it made | `Lineages` in `resource-catalog-service/`; `WorkflowLineage` in `common/resource/`; `api/catalog/lineage.tsp`; `frontend-react/src/features/lineage/` |
+| A result on a lineage page opens its history beside the graph | `lineage-result-history.tsx` in `frontend-react/src/app/`, and the lineage routes |
+| The end-to-end tests: an operation's records, a result's history and the lineage's, and a run the agent asks for in manual mode with who approved it | `frontend-react/e2e/workflow/operation-records.spec.ts` |
+
 ## What Is Removed
 
 | Step | What goes |
@@ -401,6 +424,7 @@ It is built in three parts, each ending with the app working:
 | 1 | The SESSION kind and all that serves it; the Angular app and what builds, starts and documents it; the stack's old database |
 | 2 | The old document (operators, links, `operatorPositions`, part B's `resources`); `lib/workflow/plan.ts` and the agent service's plan building; the operator canvas and the Operators/Resources switch; the old examples; a version's path written by the app (`ResourceChip`, `lib/resource-path.ts`); a version's importance and the newest version rewritten by a move; `fast-json-patch` and `zjsonpatch`; the route that told who owns each dataset a workflow reads; `LogicalPlanPojo.upstreamOf` |
 | 3 | A kept result's expiry after a day (a result that is not kept still goes a day after its run); "0 rows" on an operation a run skips; the first output's rows shown for every output; the column statistics the live result updates carried, which only the Angular app read |
+| 4 | A lineage's guess of what ran from the results an execution kept, and its names and what feeds what from the workflow as it is now |
 
 ## Where This Comes From
 

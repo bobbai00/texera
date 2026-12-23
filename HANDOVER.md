@@ -1503,10 +1503,11 @@ of nodes, resources and operations, and no backward compatibility.
    7. changing a paused operator's settings during an execution (`POST /api/executions/{eid}/updates` on the
       Dashboard, `POST /compile/update` on the compiling service): it still takes a plan, as no app sends it.
 6. The test stack at http://127.0.0.1:18080 (Compose project `texera-react`) runs this branch: the images
-   `t20/texera-*:session2`, built from it with `bin/texera-2-0/build-images.sh` on December 22, 2026 at the end of step
-   3 (their label names `17a2f1906`, which became `739046726` when formatting fixes were folded into the commits
-   before it), the four services Compose builds from it, and the React app
-   from this worktree's `frontend-react/dist`, which the front serves through a bind mount, so a new
+   `t20/texera-*:session2`, built from it with `bin/texera-2-0/build-images.sh` on December 22, 2026 in step 4, at
+   `278910ad9`, with the catalog, the Dashboard service and the React front built again at `14c8c5dbe`, the
+   Dashboard service once more at `a0cc7fbcb` (its label says uncommitted changes: this note and the design note), and
+   the catalog and the React front once more at `0c0b3037e` (the same), the
+   four services Compose builds from it, and the React app from this worktree's `frontend-react/dist`, which the front serves through a bind mount, so a new
    `corepack yarn build` there changes what it serves. Single-node's gateway serves the same `dist` (`react-frontend`).
    The catalog and the agent find the shared editing service by `SHARED_EDITING_ENDPOINT` in `bin/single-node/.env`. On
    December 21, 2026 its database was made new from this branch's DDL (`yarn stack:down`, then `yarn stack:up`), as the
@@ -1529,7 +1530,15 @@ of nodes, resources and operations, and no backward compatibility.
    (`build-images.sh --only dashboard-service t20/session2`; its label names `801b77d69` with uncommitted changes,
    which were this note and the design note) and only its container made anew, with the key set as for
    `stack:up`: `IMAGE_REGISTRY=t20 IMAGE_TAG=session2 docker compose -f bin/single-node/docker-compose.yml -f
-   frontend-react/e2e/stack/compose.yml up -d --no-deps --force-recreate --wait dashboard-service`.
+   frontend-react/e2e/stack/compose.yml up -d --no-deps --force-recreate --wait dashboard-service`. In step 4 the
+   database was made new once more (`yarn stack:down`, then `yarn stack:up`), as step 4 added the table
+   `operator_executions` and three columns of `workflow_executions`, and the two demos and workflow 57 were loaded again
+   as above, with the same ids; workflow 197 went with the old database. A copy of workflow 57 as it stood before is in
+   `.claude/drafts/workflow-graph/step-4/workflow-57-before-step-4.json`. For step 4's pictures, alice made workflow
+   140, "TEST operation records for pictures", from 35's content outside the project, with executions 68 (hers) and
+   69 (the agent's, which she approved), and workflow 143, "TEST reads a kept result for pictures", whose sort reads
+   version 2 of the result 140 keeps (141), with execution 70; the agent's step made her chat "Execute this workflow
+   as…". All of them stay on the stack.
    Before step 1, it ran `t20/*:s3`, built on December 15 from `t20/catalog` at `a945f3180` in the main checkout, with
    the app of that checkout. To put that back, from the main checkout's `frontend-react/`, with `ANTHROPIC_API_KEY` set:
 
@@ -1728,7 +1737,117 @@ demo checks before it answers the question. It passed alone (1.2 minutes), and t
 not run after it, skipped itself alone as before. Bob's second unit, "End-to-end tests", is the one the diabetes demo
 gives each person; both demos check the agent's presence before they answer, a race older than this branch.
 
-Next: steps 4 and 5 of `design/workflow-graph.md`.
+Next: step 4, below.
+
+### Where Step 4 Stands
+
+On December 22, 2026, at the user's word ("Start step 4"), this session built step 4 of `design/workflow-graph.md`: an
+operation is a record. The note's "What Step 4 Has Built" says where each piece is. Its commits run from `c71f27d82`
+to `0c0b3037e`, with the commit of this note after them, signed and not pushed: the fork's branch is still at
+`8ae867f9a`.
+
+What it does, as the design says:
+
+1. Every run keeps the document it ran as a version of the workflow, unless the newest version holds it already but
+   for the places of its nodes, and the execution names that version. An operation's operator, settings and code, as
+   they ran, are its node there.
+2. As the Dashboard creates a run, it writes a row for each operation of the plan (`operator_executions`), saying
+   whether the run executes it or reads a saved result in its place; as it closes the run, how each ended: completed,
+   failed with the error the engine named it with, or stopped. It writes those with the close itself, and counts the
+   rows of the run's results and makes their versions just before, so that nothing reads a run as ended without them.
+   The first end-to-end run found a record that said "Ended, how is not known", and the second one that said "No rows
+   counted": the app stops asking once a record says it ended, and the close wrote both a moment after it committed,
+   until `c2432b261`.
+3. A run names who asked for it: a person, or the agent for the person whose chat message it answers, with that
+   message; and who approved it. In manual mode the agent now asks before it executes, and whoever picks Approve is
+   recorded. The Dashboard records the message and the approver only when that person may write in the chat and the
+   message is theirs.
+4. The catalog answers an operation's records, newest first, and the history of what one made, run by run, back
+   through the versions of kept results to other workflows, for whoever created the run or owns the workflow or was
+   given it.
+5. On the canvas, an operation's card has an Executions tab, and an execution opens to all it recorded; a result's
+   card has a History tab, for the rows shown or the version chosen. A record in a list says who approved on a line
+   of its own: the pictures found it cut off at 1600 wide, until `0c0b3037e`.
+6. The lineage pages are built from the records: what ran, named as it ran, with who asked and who approved; a version
+   of a kept result a workflow reads is among its sources, and a version an execution made is among its results; a
+   result on a lineage page opens its history beside the graph. The pictures found a lineage that said alice's first
+   execution kept nothing, though it made the first version of her kept result: her next run had taken the place of
+   its result for that port (step 3), which deletes the port's row. Until `a45ed89ab`, the record and the lineage read
+   only that row.
+
+Choices made in step 4, as they stand:
+
+1. A run by someone who may only read a workflow keeps its document as a version too, so running a workflow can add a
+   version of it, which holds what they ran.
+2. The record is the table `operator_executions`, after `operator_port_executions`. In the contract it is an
+   `OperatorExecution`, under the tag "Operator Executions", served by the catalog: "record" was not used, as the
+   app's records are rows of results.
+3. The request that creates a run carries `askedIn` (the chat and the message's place) and `approverUid`, which the
+   Dashboard checks against the chat; whether that person did approve, it takes from the agent service.
+4. An agent outside Texera, over MCP, is recorded as the person whose token it holds, until step 5 names it.
+5. An operation's outcome uses the execution's codes (completed 3, failed 4, killed 5); none means the run is open, or
+   was closed by a verdict (a unit lost, never started) with no ending of its log to say more.
+6. `execute_workflow` asks before it executes in manual mode, which brings a part of step 5 forward; whoever approves
+   a batch of edits approves the run that follows in the same tool call.
+7. A close reads the run's statistics once, for its counts and its operations' endings. Counting and making versions
+   come before the close, by each Dashboard that tries to close it, as neither is written twice; only the one that
+   closed it logs them.
+8. Records are read by whoever created the run, owns the workflow or was given it (`ExecutionRecords.mayRead`); a
+   public workflow's reader sees only their own. Within a record, the chat's words reach only the chat's readers, a
+   resource's name only its readers, and the unit only whoever may see it.
+9. A history is walked by the catalog, each record before those of what it read, up to 200, and names each operation
+   as its record has it.
+10. The new routes have no `x-mcp` until step 5.
+11. A read of a result made on the workflow names its `operation` even where the run reused it.
+12. On a lineage, an operation was executed when a shown execution recorded it completed, computed or reused, or
+    failed; its names, and what feeds what, are those of the version that ran.
+13. A lineage execution says whether the agent asked, for whom, and who approved; an approver adds a line to its box.
+    A version of a kept result a workflow reads is a row of `lineage`, drawn as the canvas draws a kept result
+    (Rows3Icon, the primary tint), with no page; its id is the version's, and it has no name but its number.
+14. The lineage pages open a result's history in a panel beside the graph, composed in `app/`, as the lineage and
+    execution features do not import each other.
+15. The operation card's tabs are "Settings" and "Executions"; the result card's are "Result" and "History".
+16. When a later run by the same person takes the place of a port's result, the earlier run's record and lineage take
+    what it made from the version of a kept result it became, with that version's rows. A result that became no
+    version says "No rows counted" on its record then, and is not among the run's results on the lineage.
+17. The two look questions still stay with the user.
+
+Not done, left as they are:
+
+1. Whether the person named as approver did approve is the agent service's word; the Dashboard checks only that they
+   may write in the chat.
+2. A run closed by a verdict has no endings for its operations until its log's ending replaces the verdict, and the
+   app, which stops asking once a record says it ended, shows that only when the card is opened again.
+3. The mock API answers neither records nor lineage.
+4. No `x-mcp` on the record routes, and an outside agent is recorded as its person: both step 5.
+5. The Python export still ignores a read of a version of a kept result (step 3).
+6. A result an execution reused and made a version of no longer says, on the lineage, which execution it was reused
+   from, once a later run takes its port's place.
+
+Checked on December 22, 2026, the app at `14c8c5dbe`: from `frontend-react/`, `tsc -b --force`, `lint` and
+`prettier --check .` pass, and so do the unit tests (123 files, 1,624 tests) and the storybook tests (17 files, 69);
+the end-to-end spec of `3b9d82eb2` passes `tsc -p tsconfig.node.json`, `eslint` and `prettier`. The agent service's
+`tsc` and `bun test` (868) pass, so does the MCP server's `tsc`, and `bun run check-drift` in `api/` (50 operations, 11
+kinds, 17 MCP tools). The Scala specs of what step 4 changed pass: the Resource module's (86, `WorkflowLineageSpec`
+among them), the catalog's (92, `LineageSpec` among them) and WorkflowCore's `ExecutionLogStoreSpec` (26). At
+`c2432b261`, with `scalafmtCheck` of the module and its tests, every spec of the Dashboard service's
+`org.apache.texera.web` ran: 2,057 passed and 2 failed. `ExecutionStartSpec` still expected the rule for saved results
+that step 3 changed, that a unit refuses a saved result in another warehouse: `a0cc7fbcb` brings it to step 3's rule,
+and it passes (18). `UnitStartReadsNoPostgresIntegrationSpec` starts a Python worker, which cannot start on this host,
+as at step 2. The module's whole `test`, with the engine's specs, does not finish here: `PlanTextIntegrationSpec` waits
+on a Python worker until the time limit. On the test stack, made anew from the branch with a new database (item 6 of
+this part), and with the Dashboard service built again at `a0cc7fbcb`, `operation-records.spec.ts` passed alone (2
+tests, 48.5 seconds), and `npx playwright test` with the key passed 39 and skipped 2 (the two that need Kubernetes) in
+8.5 minutes. The brain-imaging demo failed as in step 3: the agent asked bob which of his two units to execute on
+before it built anything, so it never showed among the people on the workflow, and the external-resource demo, which
+follows it, did not run. Alone, the brain-imaging demo passed (1.1 minutes), and the external-resource demo skipped
+itself, as before. After the fixes the pictures found, the catalog's specs pass at `a45ed89ab` (94, its two new cases
+among them), and at `0c0b3037e` the app's checks above pass again, with the same counts. With the catalog and the
+React front built again at `0c0b3037e`, their containers made anew and `dist` built again, `operation-records.spec.ts`
+passed again alone (2 tests, 45.4 seconds), and the pictures were taken again of workflows 140 and 143
+(`RESUME_WID=140 READER_WID=143`, which only takes the pictures).
+
+Next: step 5 of `design/workflow-graph.md`.
 
 ## How To Run And Check
 
