@@ -20,9 +20,9 @@
 # A diabetes research team: the demo
 
 This is the demo of the Texera 2.0 prototype (branch `texera-2-0`, same folder), on the working branch. The data and
-the story are the prototype's. What differs is where it happens: here the whole demo runs in the React app's
-workflow editor, with the agent in a panel beside the canvas. [What differs from the prototype](#what-differs-from-the-prototype)
-lists the rest.
+the story are the prototype's. What differs is where it happens: here the whole demo runs in one workflow of the React
+app, on its canvas, with the agent in a panel beside it. [What differs from the
+prototype](#what-differs-from-the-prototype) lists the rest.
 
 ## What this is about
 
@@ -30,7 +30,9 @@ lists the rest.
    people at high risk early. A risk model answers: from measurements taken at a routine visit, how likely is this
    person to be diagnosed within the next five years?
 2. **The story.** A research team keeps its datasets and its models in Texera. A researcher wants to know which of the
-   team's models suits some data, to apply it, and to see how well it does. A teammate joins her on the same workflow.
+   team's models suits some data, to apply it, and to see how well it does. A teammate joins her on the same workflow,
+   and so does an agent she runs outside Texera. Everyone sees what the others change, a person approves what an agent
+   executes, and each result says who did what to make it.
 3. **The team** is two people: Alice, who owns everything, and Bob, who may read it.
 
 What the team has, as `prepare.py` makes it and `load.py` loads it:
@@ -102,48 +104,71 @@ the version:
 
 ## The demo
 
-Sign in to the React app as alice (`http://127.0.0.1:18080/alpha/`), pick **Diabetes research** at the top of the
-sidebar, so that what she and the agent make goes into the project, then make a workflow and open it. The canvas is
-empty, and the **Agent** panel is docked on the right.
+It is one story in one workflow. Sign in to the React app as alice (`http://127.0.0.1:18080/alpha/`), pick **Diabetes
+research** at the top of the sidebar, so that what she and the agent make goes into the project, then make a workflow
+and open it. The canvas is empty, and the **Agent** panel is docked on the right.
 
 ### Part 1: what there is, and an inference (alice)
 
 1. Ask: *"What models do we have for screening people for diabetes?"* The ones that fit come back as cards.
 2. Ask: *"What data do we have on US adults that I could use one of them on?"* Cards again.
 3. Press **+** on **Undiagnosed-diabetes-risk** and on **NHANES-2017-18-metabolic-panel**: each card is marked and
-   stands above the message box. Say: *"Build a workflow that applies this model to this dataset. I want to know how
-   many people it flags as high risk, and whether that agrees with their HbA1c."*
-4. If alice has several computing units, the agent asks where to run and she picks one. With one unit it uses that one.
-5. Watch the canvas. The agent is among the people on the workflow ("TA" in the toolbar), and the canvas follows it:
-   each operation arrives as it adds it, after the version of the dataset or the model it reads, with the result it
-   makes after it. Do anything on the canvas to stop following.
-6. It answers with the numbers. The **Executions** and **Versions** views on the left hold every execution it ran and
-   every version it saved.
+   stands above the message box. Choose the mode **Manual** below it, and say: *"Build a workflow that applies this
+   model to this dataset. I want to know how many people it flags as high risk, and whether that agrees with their
+   HbA1c."*
+4. Watch the canvas. The agent is among the people on the workflow, as "Texera Agent, for Alice Liddell", and the canvas
+   follows it: each operation arrives as it adds it, after the version of the dataset or the model it reads, with the
+   result it makes after it. Its edits are drafts like anyone's, and nobody is asked about them. Do anything on the
+   canvas to stop following.
+5. What it wants to execute waits: a card in the chat, and over the canvas of whoever has the workflow open, says up to
+   which result and on which computing unit. Press **Approve**. With several units, the agent first asks which to use.
+6. It answers with the numbers. The **Executions** and **Versions** views on the left hold every execution it asked
+   for, with who approved it, and every version it saved.
 
 ### Part 2: together (a second browser, signed in as bob)
 
-Alice shares the workflow with bob (from the workflow list, with write access).
+Alice shares the workflow with bob, from the workflow list, and the chat, from its panel: **Can edit** for both.
 
 7. Bob opens the workflow. The chat is there as alice left it, her messages under her name, with the cards. Each
    sees the other in the toolbar, and the other's pointer on the canvas.
-8. Bob asks: *"What share of these people does it put above a 20% risk?"* Alice sees his words under his name, and
-   that the agent is answering him. The answer arrives on both screens.
+8. Bob asks: *"What share of these people does it put above a 20% risk? Work it out and tell me the number."* Alice
+   sees his words under his name, and that the agent is answering him. The answer arrives on both screens.
 9. Bob adds an operation from the menu of operators: it appears on alice's canvas at once.
 
-### Bring a file (alice, a new workflow)
+### Part 3: a file (alice)
 
 10. Press the paperclip and choose `~/texera-diabetes/uploads/screening_cohort.csv`. Say: *"Can you check what's in
-    this data? I want to analyze it using the models in our project. Which model do you think works best? Please go
-    ahead and run it."* The agent reads the file, says which model fits and why, and applies it.
+    this data? I want to analyze it using the models in our project, on this workflow, beside what is there. Which
+    model do you think works best? Please go ahead and run it."* The agent reads the file, says which model fits and
+    why, and applies it beside the first inference.
 11. Ask: *"How does that compare with what has been published on models like this? Cite what you find."* It searches
     PubMed and cites what it found, with each paper's PubMed id.
 12. Say: *"Please keep this file as a dataset called Screening cohort."* The dataset is named `Screening-cohort`, and
     the workflow reads it by that name from then on.
 
+### Part 4: an agent outside Texera (alice)
+
+Claude Code, or any other MCP client, joins the same workflow as alice's own agent. How it is connected is in
+[`mcp-service/README.md`](../../../../mcp-service/README.md#an-agent-outside-texera): `mcp_headers.py alice` signs in
+as her.
+
+13. In Claude Code, say: *"On my Texera workflow <its name>, draw a histogram of the risks the model gave, then
+    execute it on my computing unit."* Its edits arrive on both canvases like anyone's, and alice's follows it: it is
+    "Claude Code, for Alice Liddell".
+14. What it executes waits over both canvases. Bob, who may change the workflow, presses **Approve**. The chart appears
+    on alice's canvas, and Claude Code is told how the execution went.
+
+### Part 5: who did what (alice)
+
+15. Click the chart and open **History**: the chart's execution, asked for by Claude Code for alice and approved by bob,
+    then what made the rows it drew, back to the versions of the dataset and the model.
+16. Click any operation and open **Executions**: every execution of it, with who asked for it, who approved it and, for
+    the app's agent, the message in the chat that it answered.
+
 ## Run it as a test
 
-`frontend-react/e2e/ai/diabetes-demo.spec.ts` runs both stories through the real model, the first in two browsers. It
-skips itself where the data is not loaded or there is no model key.
+`frontend-react/e2e/ai/diabetes-demo.spec.ts` runs the whole story through the real model, in two browsers, with an MCP
+client in Claude Code's place. It skips itself where the data is not loaded or there is no model key.
 
 ```bash
 ANTHROPIC_API_KEY=<key> corepack yarn playwright test --project=demo --no-deps
@@ -154,17 +179,18 @@ ANTHROPIC_API_KEY=<key> corepack yarn playwright test --project=demo --no-deps
 1. **Where it happens.** The prototype has a project page, a chat page and a graph of what a chat made. Here there is
    the workflow editor: the chat is a panel in it, and the canvas shows what the prototype's graph showed: the
    versions of the datasets and models, the operations that read them, and the results they make.
-2. **Whose chat it is.** A chat belongs to a workflow. Everyone who may open the workflow reads it and writes in it,
-   so sharing the workflow shares its chats. The agent answers each message in the name of whoever wrote it.
+2. **Whose chat it is.** A chat is its creator's until they share it, as any resource is: whoever may read it watches,
+   and whoever may write in it asks. The agent answers each message in the name of whoever wrote it.
 3. **Applying a model.** The prototype has a `predict` operator. Here the agent reads the model's file with a File
-   Scan and gives it to a two-input Python UDF, which works on every deployment. A UDF can also take a model's
-   version as a parameter and find it mounted, but only a computing unit on Kubernetes can mount.
+   Scan and gives it to a two-input Python UDF. A UDF can also take a model's version as a parameter, which gives its
+   code the version's folder; the agent does not use that yet.
 4. **A file brought to the chat** becomes a dataset of the user's at once, named after the file, so that a workflow
    can read it. Keeping it gives it a name and a description. The prototype keeps it out of every list until then.
 5. **Computing units.** Each person executes on a unit of their own, since sharing units is off unless the deployment
    turns it on (`COMPUTING_UNIT_SHARING_ENABLED`). On single-node every unit is the deployment's one engine, so there
    are no sizes to pick.
-6. **Chats are kept in memory** by the Agent Service, and are gone when it restarts.
+6. **Agents are held to approval.** An agent's edits are drafts, and what it executes waits for a person, in its chat
+   and on the canvas, unless the person lets it go ahead (**Auto**).
 7. **Left out:** the project's brand, the team's own operators, and `verify.py`, `clean.py` and `scenario.py`.
    The fifteen workflows are Texera's here: the one that used the team's CGM operator counts and averages the
    readings with Aggregate instead.

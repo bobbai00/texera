@@ -35,6 +35,8 @@ export class AgentChat {
   readonly answers: Locator;
   /** The datasets and models picked to go with the next message. */
   readonly picked: Locator;
+  /** What waits for a person in manual mode: a question of the agent's own, or an execution it asks for. */
+  readonly waiting: Locator;
 
   constructor(page: Page) {
     this.page = page;
@@ -43,6 +45,9 @@ export class AgentChat {
     this.messages = this.panel.getByRole("region", { name: / said$/ });
     this.answers = this.panel.getByRole("region", { name: "Texera Agent answered" });
     this.picked = this.panel.getByRole("list", { name: "Picked to go with your message" }).getByRole("listitem");
+    this.waiting = this.panel.getByRole("group", {
+      name: /^(The agent asks before it goes on|An execution waits for approval)$/,
+    });
   }
 
   /** Says something in the chat, and waits until the chat shows it. */
@@ -61,6 +66,38 @@ export class AgentChat {
     const answer = this.answers.nth((await this.messages.count()) - 1);
     await expect(answer).toHaveAttribute("aria-busy", "false", { timeout });
     return answer;
+  }
+
+  /**
+   * Asks the agent for a dataset or a model and waits for its card. An answer that names it in a sentence only, as a
+   * model gives now and then, is followed by asking to see it.
+   */
+  async askFor(message: string, kind: "Dataset" | "Model", name: string): Promise<void> {
+    await this.ask(message);
+    if (!(await this.card(kind, name).isVisible())) await this.ask(`Show me ${name} as a card, please.`);
+    await expect(this.card(kind, name)).toBeVisible();
+  }
+
+  /** Says whether the agent waits for a person before it makes or executes something, or goes ahead. */
+  async setMode(mode: "Manual" | "Auto"): Promise<void> {
+    await this.panel.getByRole("button", { name: /^Mode: / }).click();
+    await this.page.getByRole("menuitemradio", { name: new RegExp(`^${mode}`) }).click();
+    await expect(this.panel.getByRole("button", { name: `Mode: ${mode}` })).toBeVisible();
+  }
+
+  /**
+   * Waits until the agent's answer to the last message is over, and lets it go on whenever it waits for a person: the
+   * first choice of what it asks is what it would do, and of an execution, to approve it.
+   */
+  async approveUntilAnswered(timeout = 900_000): Promise<Locator> {
+    const answer = this.answers.nth((await this.messages.count()) - 1);
+    const over = answer.and(this.page.locator('[aria-busy="false"]'));
+    for (;;) {
+      await expect(over.or(this.waiting).first()).toBeVisible({ timeout });
+      if ((await this.waiting.count()) === 0) return answer;
+      await this.waiting.first().getByRole("button").first().click();
+      await expect(this.waiting).toHaveCount(0, { timeout: 60_000 });
+    }
   }
 
   /** Says something and waits for the agent's whole answer to it. */

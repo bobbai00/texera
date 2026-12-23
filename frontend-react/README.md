@@ -366,15 +366,15 @@ E2E_GATEWAY=http://127.0.0.1:8080 E2E_REACT_URL=http://localhost:5173/alpha/ yar
 The tests in `e2e/ai/` need a real model. Start the backend with `ANTHROPIC_API_KEY` set and run the tests with it
 set too, or they are skipped.
 
-1. `diabetes-demo.spec.ts` is the demo of `bin/texera-2-0/examples/diabetes`, in this app's Agent panel, in two
-   stories. In the first, in two browsers, the agent finds the team's models and data, builds and executes the
-   workflow that applies one to the other while the canvas shows it, and a second person, who is on the workflow,
-   finds the chat once it is shared with them from its panel, asks, and adds an operation. In the second, a file is
-   brought to the chat: the agent applies the model that fits it, says
-   what is published, from PubMed, and keeps the file as a dataset. It needs the demo's data, which that folder's
-   `load.py` loads, and skips itself without it. It takes about eight minutes and the stronger model. It is the
-   project `demo`, which waits for the other tests: its agent executes one workflow after another on the one engine,
-   and beside it the other tests' executions outlast their waits.
+1. `diabetes-demo.spec.ts` is the demo of `bin/texera-2-0/examples/diabetes`, from end to end in one workflow and two
+   browsers. The agent finds the team's models and data, and builds the workflow that applies one to the other while the
+   canvas shows it; what it executes waits until a person approves it. A second person, who is on the workflow, finds
+   the chat once it is shared with them from its panel, asks, and adds an operation. A file is brought to the chat: the
+   agent applies the model that fits it beside the first, says what is published, from PubMed, and keeps the file as a
+   dataset. Then an agent outside Texera joins over MCP and adds a chart, whose execution the second person approves,
+   and the chart's history says who did what. It needs the demo's data, which that folder's `load.py` loads, and skips
+   itself without it. It is the project `demo`, which waits for the other tests: its agent executes one workflow after
+   another on the one engine, and beside it the other tests' executions outlast their waits.
 2. `brain-imaging-demo.spec.ts` is the demo of `bin/texera-2-0/examples/brain-imaging`, in two browsers, from the
    chat the app opens on. Bob asks which models and data are related to brain imaging, and the agent searches for
    them. He picks the bright spots a scan found in a mouse brain and the model that finds the neurons among them, and

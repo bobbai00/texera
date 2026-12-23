@@ -23,7 +23,7 @@ import { ReactApp } from "../support/apps/react-app.ts";
 import { WorkflowEditor } from "../support/apps/workflow-editor.ts";
 import { Backend, type Workflow } from "../support/backend.ts";
 import { expect, signedIn, test } from "../support/fixtures.ts";
-import { operationNames, versionReadBy } from "../support/workflow-content.ts";
+import { operationNames, versionsScannedBy } from "../support/workflow-content.ts";
 
 // The demo of bin/texera-2-0/examples/brain-imaging, through a real model and in two browsers. A lab that scans
 // whole mouse brains keeps its data and its model in Texera: the bright spots a scan found in one brain, most of them
@@ -149,16 +149,14 @@ test("the brain-imaging demo: in a chat, the agent finds what is related to brai
     // with several, he picks one.
     workflow = await movedToWorkflow(his, lab);
     await expect(his.chat.messages.filter({ hasText: BUILD })).toBeVisible();
-    await expect(his.editor.alsoEditing.getByRole("button", { name: "Follow Texera Agent" })).toBeVisible({
-      timeout: 120_000,
-    });
+    await expect(his.editor.follow(`Texera Agent, for ${bob.name}`)).toBeVisible({ timeout: 120_000 });
     await his.chat.answered();
     await his.chat.answerQuestion(/unit/i);
 
     // The workflow is on his canvas as the agent built it: the scans read a version of the spots and one of the model.
     const built = await lab.workflowContent(workflow);
     const readBy = async (type: string, kind: "dataset" | "model") => {
-      const version = versionReadBy(built, type);
+      const [version] = versionsScannedBy(built, type);
       return version && lab.nameOf(kind, version.rid);
     };
     expect(await readBy("CSVFileScan", "dataset")).toBe(dataset);
@@ -211,8 +209,8 @@ test("the brain-imaging demo: in a chat, the agent finds what is related to brai
     await expect(hers.chat.messages.filter({ hasText: BUILD })).toBeVisible();
     await expect(hers.chat.card("Model", model)).toBeVisible();
     for (const name of names) await expect(hers.editor.operation(name).first()).toBeVisible();
-    await expect(hers.editor.alsoEditing.getByRole("button", { name: `Follow ${bob.name}` })).toBeVisible();
-    await expect(his.editor.alsoEditing.getByRole("button", { name: `Follow ${alice.name}` })).toBeVisible();
+    await expect(hers.editor.follow(bob.name)).toBeVisible();
+    await expect(his.editor.follow(alice.name)).toBeVisible();
 
     // She asks the agent. He sees her words as hers, and that the agent is answering her; the answer reaches both.
     await hers.chat.say(ALICE_ASKS);

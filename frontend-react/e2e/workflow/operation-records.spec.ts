@@ -83,7 +83,7 @@ test("user's executions are records: an operation's card lists them, a result's 
   await expect(panel.getByRole("list", { name: "History" }).getByRole("listitem")).toHaveCount(2);
 });
 
-test("the agent asks before it executes in manual mode, and the execution records the message it answered and who approved it", async ({
+test("what the agent executes in manual mode waits until a person approves it, and the execution records the message it answered and who approved it", async ({
   editor,
   backend,
 }) => {
@@ -95,22 +95,18 @@ test("the agent asks before it executes in manual mode, and the execution record
   await editor.closeCard("Text Input");
   await editor.saved();
 
-  // In manual mode the agent asks before it executes, as before it makes or changes anything.
   const chat = new AgentChat(editor.page);
-  await chat.panel.getByRole("button", { name: "Mode: Auto" }).click();
-  await editor.page.getByRole("menuitemradio", { name: /^Manual/ }).click();
-  await expect(chat.panel.getByRole("button", { name: "Mode: Manual" })).toBeVisible();
+  await chat.setMode("Manual");
   const asked = "Execute this workflow as it is, and change nothing.";
   await chat.say(asked);
-  const approval = chat.panel.getByRole("group", { name: "The agent asks before it goes on" });
   // Where the admin has several units, the agent first asks which to execute on.
-  await expect(approval.or(chat.question)).toBeVisible({ timeout: 600_000 });
-  if (await chat.question.isVisible()) {
-    await chat.question.getByRole("button").first().click();
-    await expect(approval).toBeVisible({ timeout: 600_000 });
-  }
-  await expect(approval).toContainText("Execute the whole workflow?");
-  await approval.getByRole("button", { name: "Approve" }).click();
+  const execution = chat.waiting.filter({ hasText: "Texera Agent asks to execute this workflow" });
+  await expect(chat.waiting.or(chat.question).first()).toBeVisible({ timeout: 600_000 });
+  if ((await execution.count()) === 0) await chat.waiting.or(chat.question).getByRole("button").first().click();
+  await expect(execution).toContainText(/For texera, (all of it|up to the result of Text Input), on /, {
+    timeout: 600_000,
+  });
+  await execution.getByRole("button", { name: "Approve" }).click();
   await chat.answered();
 
   // The operation's record says the agent asked for it, for whom, who approved it, and the message it answered.

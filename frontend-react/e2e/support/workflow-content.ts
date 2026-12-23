@@ -20,18 +20,14 @@
 import type { VersionNode, WorkflowContent } from "../../src/lib/contract/gen/types.gen.ts";
 
 /**
- * The version that the first operation of a type on a workflow reads into one of its settings: the file it scans,
- * unless another setting is named. A version names its dataset or its model by the id the backend gives it.
+ * The versions that a workflow's operations of a type read a file of, as its scans do, in the order of the operations.
+ * A version names its dataset or its model by the id the backend gives it.
  */
-export function versionReadBy(
-  content: WorkflowContent,
-  operatorType: string,
-  setting = "fileName"
-): VersionNode | undefined {
-  const operation = content.operations.find(each => each.operatorType === operatorType);
-  const read = content.reads.find(each => each.operation === operation?.id && each.port === `setting:${setting}`);
-  return content.versions.find(each => each.id === read?.resource);
-}
+export const versionsScannedBy = (content: WorkflowContent, operatorType: string): VersionNode[] =>
+  content.operations
+    .filter(operation => operation.operatorType === operatorType)
+    .flatMap(({ id }) => content.reads.filter(read => read.operation === id && read.port === "setting:fileName"))
+    .flatMap(read => content.versions.filter(version => version.id === read.resource));
 
 /** The names of a workflow's operations that are named: the canvas shows each by its name. */
 export const operationNames = (content: WorkflowContent): string[] =>

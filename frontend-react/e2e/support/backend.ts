@@ -408,14 +408,15 @@ export class Backend {
     await this.api.post("/api/workflow/delete", { data: { wids: [wid] }, failOnStatusCode: false });
   }
 
-  /** Deletes every workflow of this user's that a test made, as its name tells. */
+  /** Deletes every workflow of this user's that a test made, as its name tells, with the chats about it. */
   async deleteTestWorkflows(): Promise<void> {
     const response = await this.api.get("/api/workflow/list");
-    const workflows = (await response.json()) as { workflow: Workflow; isOwner: boolean }[];
-    const wids = workflows
+    const made = ((await response.json()) as { workflow: Workflow; isOwner: boolean }[])
       .filter(({ workflow, isOwner }) => isOwner && workflow.name.startsWith(testDatasetPrefix))
-      .map(({ workflow }) => workflow.wid);
-    if (wids.length > 0) await this.api.post("/api/workflow/delete", { data: { wids } });
+      .map(({ workflow }) => workflow);
+    if (made.length === 0) return;
+    for (const workflow of made) await this.deleteChats(workflow);
+    await this.api.post("/api/workflow/delete", { data: { wids: made.map(({ wid }) => wid) } });
   }
 
   /** Deletes every dataset of this user's that a test made, as its name tells. */
