@@ -316,7 +316,7 @@ test("the demo, in one workflow: the agent finds the team's models and data and 
 
     await test.step("the chart's history says who did what", async () => {
       await hers.editor.openResult(chart, "Visualization");
-      await expect(hers.editor.result.getByTitle("Visualization")).toBeVisible({ timeout: 30_000 });
+      await expect(hers.editor.drawnChart).toBeVisible({ timeout: 30_000 });
       await hers.editor.result.getByRole("tab", { name: "History" }).click();
       const history = hers.editor.result.getByRole("list", { name: "History" }).getByRole("listitem");
       await expect(history.first()).toContainText(chart);

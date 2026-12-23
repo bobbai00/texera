@@ -306,6 +306,11 @@ export class WorkflowEditor {
     await expect(this.result).toBeVisible();
   }
 
+  /** The chart of the result that is open, once it is drawn: its page fetches what draws it from outside Texera. */
+  get drawnChart(): Locator {
+    return this.result.frameLocator('iframe[title="Visualization"]').locator(".main-svg").first();
+  }
+
   /** A cell of the result that is open, by its text. */
   resultCell(text: string): Locator {
     return this.result.getByRole("cell", { name: text, exact: true });

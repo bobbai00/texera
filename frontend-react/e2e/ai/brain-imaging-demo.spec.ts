@@ -242,11 +242,8 @@ test("the brain-imaging demo: in a chat, the agent finds what is related to brai
     const chartName = chart!.name ?? "Bar Chart";
     await hers.editor.executeUpTo(chartName);
     await hers.editor.openResult(chartName, "Visualization");
-    await expect(hers.editor.result.getByTitle("Visualization")).toBeVisible({ timeout: 30_000 });
-    // The chart was drawn: one that could not be is a page that says it is not available, and why.
-    await expect(hers.editor.result.frameLocator('iframe[title="Visualization"]').locator("body")).not.toContainText(
-      "not available"
-    );
+    // One that could not be made is a page that says it is not available, and why.
+    await expect(hers.editor.drawnChart).toBeVisible({ timeout: 30_000 });
 
     // She adds an operation: it arrives on his canvas, and the workflow that is saved has it.
     await hers.editor.addOperation("Limit");

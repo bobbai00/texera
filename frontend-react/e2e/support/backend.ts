@@ -17,6 +17,7 @@
  * under the License.
  */
 
+import { randomInt } from "node:crypto";
 import type { APIRequest, APIRequestContext } from "@playwright/test";
 import type { WorkflowContent } from "../../src/lib/contract/gen/types.gen.ts";
 
@@ -154,6 +155,14 @@ export interface ResourceAccess {
  */
 const testDatasetPrefix = "e2e-";
 
+/**
+ * A name that no other test uses, e2e-<task>-<random>. The random part is digits alone: the Dashboard's search looks for
+ * each part of a name by itself, and does not find one that starts with two letters and a digit, such as "ab12".
+ */
+function uniqueName(task: string): string {
+  return `${testDatasetPrefix}${task}-${randomInt(1e9)}`;
+}
+
 /** The computing unit the tests execute on. Its name does not start with the prefix: it is kept, not deleted. */
 const testUnitName = "End-to-end tests";
 
@@ -193,7 +202,7 @@ export class Backend {
 
   /** A dataset name that no other test uses, e2e-<task>-<random>. */
   datasetName(task: string): string {
-    return `${testDatasetPrefix}${task}-${crypto.randomUUID().slice(0, 8)}`;
+    return uniqueName(task);
   }
 
   /** Creates a private dataset with no versions. */
@@ -283,7 +292,7 @@ export class Backend {
 
   /** A workflow name that no other test uses, e2e-<task>-<random>. */
   workflowName(task: string): string {
-    return `${testDatasetPrefix}${task}-${crypto.randomUUID().slice(0, 8)}`;
+    return uniqueName(task);
   }
 
   /**
@@ -375,7 +384,7 @@ export class Backend {
 
   /** A project name that no other test uses, e2e-<task>-<random>. */
   projectName(task: string): string {
-    return `${testDatasetPrefix}${task}-${crypto.randomUUID().slice(0, 8)}`;
+    return uniqueName(task);
   }
 
   /** The project a resource is in, as the catalog says it to this user: its rid, or undefined for none. */
