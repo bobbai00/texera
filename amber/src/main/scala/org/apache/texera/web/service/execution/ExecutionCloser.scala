@@ -96,10 +96,14 @@ object ExecutionCloser {
   * Closes executions: what the closing job does about one once [[ExecutionClosing]] decided it.
   *
   * Whoever closes an execution writes its closing record with one conditional UPDATE
-  * ([[ExecutionRecords.close]]), so of several that try, one does; that one then emails the
-  * execution's user, if the execution asked for that, counts the rows of the results it keeps,
-  * records what the execution's tables hold and logs a line. The time an execution ended at
-  * comes from its unit's clock, so it is kept between the execution's creation and now.
+  * ([[ExecutionRecords.close]]), so of several that try, one does. An execution its log ends is
+  * closed with all that ending says of it, so that nothing reads it closed without it: the rows of
+  * the results it keeps are counted, and those its workflow keeps made versions, before the UPDATE,
+  * by each that tries, as neither is written twice; how each of its operations ended is written in
+  * the UPDATE's transaction. The one that closed it then emails the execution's user, if the
+  * execution asked for that, records what the execution's tables hold and logs a line. The time an
+  * execution ended at comes from its unit's clock, so it is kept between the execution's creation
+  * and now.
   *
   * A result is counted once its operator has completed: its table is whole then, whatever became
   * of the rest of the execution. In an execution that completed, every operator has. In one that
@@ -159,27 +163,38 @@ class ExecutionCloser(
 
   /**
     * Counts the rows of each result `execution` keeps, has not counted yet and wrote itself,
-    * whose operator completed in it, as it ended with `outcome`, keeps each counted result
-    * that its workflow keeps as a version of the workflow's result, and records how each of its
-    * operations ended ([[OperatorExecutions.endings]]). A result it reuses was counted when it
-    * was created.
+    * whose operator completed in it, as it ended with `outcome`, and keeps each counted result
+    * that its workflow keeps as a version of the workflow's result. A result it reuses was
+    * counted when it was created. A count is written only where there is none, and a version
+    * only where none has the run's key, so a second call writes nothing.
+    *
+    * @param done the operators its statistics say completed
+    * @return the versions that hold what it kept of the results its workflow keeps
     */
-  private def count(execution: ExecutionRecord, outcome: Short): Unit = {
-    // The operators its statistics say completed: read once, and only if a part asks.
-    lazy val done = Try(completed(execution.statisticsUri))
-    countRows(execution, outcome, done.get)
-    recordVersions(execution)
-    recordOperations(execution, outcome, done.get)
-  }
-
-  private def recordOperations(
+  private def count(
       execution: ExecutionRecord,
       outcome: Short,
       done: => Set[String]
-  ): Unit =
+  ): Seq[Results.Version] = {
+    countRows(execution, outcome, done)
+    recordVersions(execution)
+  }
+
+  /**
+    * How each operation of `execution` ended, as it ended with `outcome`
+    * ([[OperatorExecutions.endings]]); none where that cannot be read, which is logged.
+    *
+    * @param done the operators its statistics say completed
+    */
+  private def endingsOf(
+      execution: ExecutionRecord,
+      outcome: Short,
+      done: => Set[String]
+  ): Map[String, OperatorExecutions.Ended] =
     try {
       val operations = OperatorExecutions.of(execution.eid)
-      if (operations.nonEmpty) {
+      if (operations.isEmpty) Map.empty
+      else {
         // The errors of every row, the first of each operator's: a run that failed names in
         // them the operator each error came from.
         val errors =
@@ -188,10 +203,7 @@ class ExecutionCloser(
             rows(execution.logUri)
               .map(_.operatorErrors)
               .foldLeft(Map.empty[String, String])((first, more) => more ++ first)
-        OperatorExecutions.end(
-          execution.eid,
-          OperatorExecutions.endings(operations, outcome, done, errors)
-        )
+        OperatorExecutions.endings(operations, outcome, done, errors)
       }
     } catch {
       case NonFatal(failure) =>
@@ -199,6 +211,7 @@ class ExecutionCloser(
           s"How the operations of execution ${execution.eid} ended could not be recorded.",
           failure
         )
+        Map.empty
     }
 
   private def countRows(execution: ExecutionRecord, outcome: Short, done: => Set[String]): Unit =
@@ -221,25 +234,28 @@ class ExecutionCloser(
         )
     }
 
-  private def recordVersions(execution: ExecutionRecord): Unit =
-    try {
-      val versions = KeptResults.recordVersions(execution, columns)
-      if (versions.nonEmpty) {
-        logger.info(
-          s"Execution ${execution.eid} of workflow ${execution.wid} keeps " +
-            versions
-              .map(version => s"version ${version.vno} of result ${version.rid}")
-              .mkString(", ") +
-            "."
-        )
-      }
-    } catch {
+  private def recordVersions(execution: ExecutionRecord): Seq[Results.Version] =
+    try KeptResults.recordVersions(execution, columns)
+    catch {
       case NonFatal(failure) =>
         logger.warn(
           s"What execution ${execution.eid} computed of the results its workflow keeps could not " +
             "be kept as versions of them.",
           failure
         )
+        Seq.empty
+    }
+
+  /** Logs the versions of the results its workflow keeps that hold what `execution` kept. */
+  private def logVersions(execution: ExecutionRecord, versions: Seq[Results.Version]): Unit =
+    if (versions.nonEmpty) {
+      logger.info(
+        s"Execution ${execution.eid} of workflow ${execution.wid} keeps " +
+          versions
+            .map(version => s"version ${version.vno} of result ${version.rid}")
+            .mkString(", ") +
+          "."
+      )
     }
 
   /**
@@ -312,8 +328,16 @@ class ExecutionCloser(
     label(execution.logUri).flatMap(ExecutionClosing.endingIn).exists { ending =>
       val endedAtMs =
         ExecutionClosing.endedAtWithin(ending.endedAtMs, execution.startingTimeMs, now())
-      val revised =
-        ExecutionRecords.revise(execution.eid, ending.outcome, ending.reason, endedAtMs)
+      // The operators its statistics say completed: read once, and only if a part asks.
+      lazy val done = Try(completed(execution.statisticsUri))
+      val versions = count(execution, ending.outcome, done.get)
+      val revised = ExecutionRecords.revise(
+        execution.eid,
+        ending.outcome,
+        ending.reason,
+        endedAtMs,
+        endingsOf(execution, ending.outcome, done.get)
+      )
       if (revised) {
         logger.info(
           s"Execution ${execution.eid} of workflow ${execution.wid}, closed as " +
@@ -321,12 +345,12 @@ class ExecutionCloser(
             s"ended as ${describe(ending.outcome, ending.reason)} by its log, which is " +
             "recorded in the verdict's place."
         )
+        logVersions(execution, versions)
         email(
           execution,
           ending.copy(endedAtMs = endedAtMs),
           corrects = execution.closing.map(was => Corrected(was.outcome, was.reason))
         )
-        count(execution, ending.outcome)
         measure(execution)
       }
       revised
@@ -341,20 +365,27 @@ class ExecutionCloser(
   ): Boolean = {
     val endedAtMs =
       ExecutionClosing.endedAtWithin(ending.endedAtMs, execution.startingTimeMs, now())
+    // The operators its statistics say completed: read once, and only if a part asks.
+    lazy val done = Try(completed(execution.statisticsUri))
+    val versions =
+      if (fromLog) count(execution, ending.outcome, done.get) else Seq.empty[Results.Version]
     val closed = ExecutionRecords.close(
       execution.eid,
       ending.outcome,
       ending.reason,
       endedAtMs,
-      fromLog
+      fromLog,
+      operations =
+        if (fromLog) endingsOf(execution, ending.outcome, done.get)
+        else Map.empty[String, OperatorExecutions.Ended]
     )
     if (closed) {
       logger.info(
         s"Execution ${execution.eid} of workflow ${execution.wid} is closed as " +
           describe(ending.outcome, ending.reason) + (if (fromLog) ", as its log says." else ".")
       )
+      logVersions(execution, versions)
       if (emailed) email(execution, ending.copy(endedAtMs = endedAtMs), corrects = None)
-      if (fromLog) count(execution, ending.outcome)
       if (measured) measure(execution)
     }
     closed

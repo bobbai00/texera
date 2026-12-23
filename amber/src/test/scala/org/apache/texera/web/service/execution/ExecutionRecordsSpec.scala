@@ -20,6 +20,7 @@
 package org.apache.texera.web.service.execution
 
 import org.apache.texera.dao.jooq.generated.Tables.{
+  OPERATOR_EXECUTIONS,
   OPERATOR_PORT_EXECUTIONS,
   RESOURCE,
   USER_WAREHOUSE,
@@ -182,6 +183,18 @@ class ExecutionRecordsSpec
       .execute()
     eid.toLong
   }
+
+  /** How each operation of execution `eid` ended, as its record says, with its error. */
+  private def endedOf(eid: Long): Map[String, (Option[Short], Option[String])] =
+    getDSLContext
+      .selectFrom(OPERATOR_EXECUTIONS)
+      .where(OPERATOR_EXECUTIONS.WORKFLOW_EXECUTION_ID.eq(Integer.valueOf(eid.toInt)))
+      .fetch()
+      .asScala
+      .map(row =>
+        row.getOperatorId -> ((Option(row.getOutcome).map(_.shortValue), Option(row.getError)))
+      )
+      .toMap
 
   private def row(eid: Long): WorkflowExecutions =
     new WorkflowExecutionsDao(getDSLContext.configuration())
@@ -433,6 +446,52 @@ class ExecutionRecordsSpec
 
     record(eid).closing shouldBe Some(ClosingRecord(completed, None, createdAtMs + 1000L, true))
     row(eid).getOutcomeReason shouldBe null
+  }
+
+  it should "write how its operations ended in the close that closes it, and in no other" in {
+    val eid = insertExecution()
+    OperatorExecutions.record(eid, Map("scan" -> false, "search" -> false))
+    val ended = Map(
+      "scan" -> OperatorExecutions.Ended(completed, None),
+      "search" -> OperatorExecutions.Ended(failed, Some("no such column"))
+    )
+
+    ExecutionRecords.close(
+      eid,
+      failed,
+      None,
+      createdAtMs + 1000L,
+      fromLog = true,
+      operations = ended
+    ) shouldBe
+      true
+    endedOf(eid) shouldBe Map(
+      "scan" -> ((Some(completed), None)),
+      "search" -> ((Some(failed), Some("no such column")))
+    )
+
+    // A close of an execution closed already writes nothing of its operations.
+    val closed = insertExecution()
+    OperatorExecutions.record(closed, Map("scan" -> false))
+    ExecutionRecords.close(closed, failed, Some("unit lost"), createdAtMs + 1000L, fromLog = false)
+    ExecutionRecords.close(
+      closed,
+      completed,
+      None,
+      createdAtMs + 2000L,
+      fromLog = true,
+      operations = Map("scan" -> OperatorExecutions.Ended(completed, None))
+    ) shouldBe false
+    endedOf(closed) shouldBe Map("scan" -> ((None, None)))
+    // The ending its log holds takes the verdict's place, with how its operations ended.
+    ExecutionRecords.revise(
+      closed,
+      completed,
+      None,
+      createdAtMs + 3000L,
+      Map("scan" -> OperatorExecutions.Ended(completed, None))
+    ) shouldBe true
+    endedOf(closed) shouldBe Map("scan" -> ((Some(completed), None)))
   }
 
   it should "close an execution once: a second close changes nothing" in {

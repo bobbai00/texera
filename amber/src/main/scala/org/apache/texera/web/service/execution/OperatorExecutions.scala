@@ -23,6 +23,7 @@ import org.apache.texera.amber.core.workflow.PhysicalPlan
 import org.apache.texera.amber.core.virtualidentity.PhysicalOpIdentity
 import org.apache.texera.dao.{SqlServer, WorkflowExecutionStatus}
 import org.apache.texera.dao.jooq.generated.Tables.OPERATOR_EXECUTIONS
+import org.jooq.DSLContext
 
 import scala.jdk.CollectionConverters._
 
@@ -30,7 +31,8 @@ import scala.jdk.CollectionConverters._
   * The record of each operation a run had (design/workflow-graph.md, "Step 4"): a row of
   * `operator_executions` for each operation of an execution's plan. The Dashboard service writes
   * the rows when it creates the execution ([[record]]), as a unit writes no row, and how each
-  * operation ended when it closes the execution from what its log shows ([[end]]).
+  * operation ended when it closes the execution from what its log shows, in the transaction that
+  * closes it ([[end]]).
   */
 object OperatorExecutions {
 
@@ -121,12 +123,12 @@ object OperatorExecutions {
     }
   }
 
-  /** Writes how each operation of execution `eid` that `ended` names ended. */
-  def end(eid: Long, ended: Map[String, Ended]): Unit =
+  /** Writes, in `ctx`, how each operation of execution `eid` that `ended` names ended. */
+  def end(ctx: DSLContext, eid: Long, ended: Map[String, Ended]): Unit =
     if (ended.nonEmpty) {
       val updates = ended.toSeq.sortBy(_._1).map {
         case (id, Ended(outcome, error)) =>
-          context
+          ctx
             .update(OPERATOR_EXECUTIONS)
             .set(OPERATOR_EXECUTIONS.OUTCOME, java.lang.Short.valueOf(outcome))
             .set(OPERATOR_EXECUTIONS.ERROR, error.orNull)
@@ -136,6 +138,6 @@ object OperatorExecutions {
                 .and(OPERATOR_EXECUTIONS.OPERATOR_ID.eq(id))
             )
       }
-      context.batch(updates.asJava).execute()
+      ctx.batch(updates.asJava).execute()
     }
 }

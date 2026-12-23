@@ -49,6 +49,7 @@ import org.apache.texera.amber.operator.source.scan.csv.CSVScanSourceOpDesc
 import org.apache.texera.amber.operator.{LogicalOp, TestOperators}
 import org.apache.texera.common.compiler.model.{LogicalLink, LogicalPlanPojo}
 import org.apache.texera.dao.jooq.generated.Tables.{
+  OPERATOR_EXECUTIONS,
   OPERATOR_PORT_EXECUTIONS,
   USER_WAREHOUSE,
   WORKFLOW_COMPUTING_UNIT,
@@ -83,7 +84,7 @@ import java.net.URI
 import java.nio.file.Files
 import java.sql.Timestamp
 import java.util.UUID
-import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicLong}
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicLong, AtomicReference}
 import java.util.concurrent.{
   ConcurrentHashMap,
   ConcurrentLinkedQueue,
@@ -453,15 +454,28 @@ class ExecutionClosingJobSpec
   private def beat(execution: ExecutionRecord, afterMs: Long): Unit =
     ExecutionLogStore.beat(execution.logUri, execution.startingTimeMs + afterMs)
 
-  private def error(message: String): WorkflowFatalError =
+  /** An error of the run, which the operator `operator` gave. */
+  private def error(message: String, operator: String = "op"): WorkflowFatalError =
     WorkflowFatalError(
       EXECUTION_FAILURE,
       ProtoTimestamp(1794873600L, 0),
       message,
       "<trace>",
-      "op",
+      operator,
       "w"
     )
+
+  /** How each operation of `execution` ended, as its record says, with its error. */
+  private def endedOf(execution: ExecutionRecord): Map[String, (Option[Short], Option[String])] =
+    getDSLContext
+      .selectFrom(OPERATOR_EXECUTIONS)
+      .where(OPERATOR_EXECUTIONS.WORKFLOW_EXECUTION_ID.eq(Integer.valueOf(execution.eid.toInt)))
+      .fetch()
+      .asScala
+      .map(row =>
+        row.getOperatorId -> ((Option(row.getOutcome).map(_.shortValue), Option(row.getError)))
+      )
+      .toMap
 
   /** Gives `execution` a result table with `rows` rows, where its plan stores a port. */
   private def withResult(execution: ExecutionRecord, rows: Int): URI = {
@@ -1269,9 +1283,82 @@ class ExecutionClosingJobSpec
         "execution reuses them.",
       s"How the operations of execution ${execution.eid} ended could not be recorded."
     )
+    endedOf(execution).values.toSet shouldBe Set((None, None))
     fixture.statisticsReads.get() shouldBe 1
     // Measured all the same.
     row(execution).getStoredBytes.longValue() should be > 0L
+  }
+
+  it should "count the results of an execution its log ends before it closes it, so that nothing reads it closed and its results not counted" in {
+    val watched = new AtomicReference[ExecutionRecord]()
+    // What the database held as the closer read the log's rows, which it does last before the
+    // UPDATE, for how the operations of a run that failed ended.
+    val seen = new ConcurrentLinkedQueue[(Option[ClosingRecord], Seq[Option[Long]])]()
+    val fixture = new Fixture(rows = uri => {
+      Option(watched.get()).filter(_.logUri == uri).foreach { execution =>
+        seen.add((closingOf(execution), KeptResults.of(execution.eid).map(_.rowCount)))
+      }
+      ExecutionLogStore.read(uri)
+    })
+    val execution = running()
+    watched.set(execution)
+    withKeptResult(execution, rows = 7)
+    withStatistics(execution, "scan" -> completed, "search" -> completed)
+    append(execution, "FAILED", 9000L, errors = Seq(error("boom")))
+
+    fixture.tick()
+
+    seen.asScala.toSeq shouldBe Seq((None, Seq(Some(7L))))
+    closingOf(execution).map(_.outcome) shouldBe Some(failed)
+  }
+
+  it should "close an execution with how each of its operations ended, as its log says" in {
+    val fixture = new Fixture()
+    val done = running()
+    append(done, "COMPLETED", 9000L)
+    // The scan completed, as its statistics say, and the search failed, as its error says.
+    val broke = running()
+    withStatistics(broke, "scan" -> completed, "search" -> atWork)
+    append(broke, "FAILED", 9000L, errors = Seq(error("no such column", operator = "search")))
+    // Stopped once the scan had completed.
+    val stopped = running()
+    withStatistics(stopped, "scan" -> completed)
+    append(stopped, "KILLED", 9000L)
+    Seq(done, broke, stopped).foreach { execution =>
+      endedOf(execution) shouldBe Map("scan" -> ((None, None)), "search" -> ((None, None)))
+    }
+
+    fixture.tick()
+
+    endedOf(done) shouldBe Map(
+      "scan" -> ((Some(completed), None)),
+      "search" -> ((Some(completed), None))
+    )
+    endedOf(broke) shouldBe Map(
+      "scan" -> ((Some(completed), None)),
+      "search" -> ((Some(failed), Some("no such column")))
+    )
+    endedOf(stopped) shouldBe Map(
+      "scan" -> ((Some(completed), None)),
+      "search" -> ((Some(killed), None))
+    )
+  }
+
+  it should "close an execution by a verdict with nothing of how its operations ended, until its log's ending takes the verdict's place" in {
+    val fixture = new Fixture()
+    val execution = running()
+    fixture.tick(lostAfterTicks + 1)
+    closingOf(execution).map(_.fromLog) shouldBe Some(false)
+    endedOf(execution) shouldBe Map("scan" -> ((None, None)), "search" -> ((None, None)))
+
+    append(execution, "COMPLETED", 9000L)
+    fixture.tick()
+
+    closingOf(execution).map(_.fromLog) shouldBe Some(true)
+    endedOf(execution) shouldBe Map(
+      "scan" -> ((Some(completed), None)),
+      "search" -> ((Some(completed), None))
+    )
   }
 
   "ExecutionCloser.completedOperatorsAt" should "name the operators whose newest statistics say completed" in {

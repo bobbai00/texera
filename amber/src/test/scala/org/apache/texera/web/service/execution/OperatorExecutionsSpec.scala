@@ -171,6 +171,7 @@ class OperatorExecutionsSpec
     OperatorExecutions.record(eid, Map("scan" -> false, "search" -> false, "sink" -> false))
 
     OperatorExecutions.end(
+      getDSLContext,
       eid,
       Map("scan" -> Ended(Completed, None), "search" -> Ended(Failed, Some("no such column")))
     )

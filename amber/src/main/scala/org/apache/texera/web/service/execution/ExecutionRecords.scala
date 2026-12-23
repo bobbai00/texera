@@ -216,6 +216,8 @@ object ExecutionRecords {
   /**
     * Closes execution `eid`, unless it is closed already.
     *
+    * @param operations  how each of its operations ended, as its log says: written in the same
+    *                    transaction, so that it is never read closed without them
     * @param unstartable no unit can ever start it, as its create failed and no unit took its
     *                    plan: in the same transaction its results are marked expired and the rows
     *                    of the results it was to keep deleted, so nothing looks for tables it
@@ -230,7 +232,8 @@ object ExecutionRecords {
       reason: Option[String],
       endedAtMs: Long,
       fromLog: Boolean,
-      unstartable: Boolean = false
+      unstartable: Boolean = false,
+      operations: Map[String, OperatorExecutions.Ended] = Map.empty
   ): Boolean = {
     requireOutcome(outcome)
     require(!(unstartable && fromLog), "an execution that never started has no log to end in")
@@ -251,6 +254,7 @@ object ExecutionRecords {
       val closed = unstarted
         .where(rowOf(eid).and(WORKFLOW_EXECUTIONS.ENDED_AT.isNull))
         .execute() == 1
+      if (closed) OperatorExecutions.end(transaction, eid, operations)
       if (closed && unstartable) {
         transaction
           .deleteFrom(OPERATOR_PORT_EXECUTIONS)
@@ -267,23 +271,35 @@ object ExecutionRecords {
     * Replaces the verdict execution `eid` was closed by with the ending its log holds, unless
     * its outcome is from its log already, or its results are marked expired.
     *
+    * @param operations how each of its operations ended, as its log says, written in the same
+    *                   transaction
     * @return whether this call replaced it
     */
-  def revise(eid: Long, outcome: Short, reason: Option[String], endedAtMs: Long): Boolean = {
+  def revise(
+      eid: Long,
+      outcome: Short,
+      reason: Option[String],
+      endedAtMs: Long,
+      operations: Map[String, OperatorExecutions.Ended] = Map.empty
+  ): Boolean = {
     requireOutcome(outcome)
-    context
-      .update(WORKFLOW_EXECUTIONS)
-      .set(WORKFLOW_EXECUTIONS.OUTCOME, Short.box(outcome))
-      .set(WORKFLOW_EXECUTIONS.OUTCOME_REASON, reason.orNull)
-      .set(WORKFLOW_EXECUTIONS.ENDED_AT, timeOf(endedAtMs))
-      .set(WORKFLOW_EXECUTIONS.OUTCOME_FROM_LOG, java.lang.Boolean.TRUE)
-      .where(
-        rowOf(eid)
-          .and(WORKFLOW_EXECUTIONS.ENDED_AT.isNotNull)
-          .and(WORKFLOW_EXECUTIONS.OUTCOME_FROM_LOG.isFalse)
-          .and(WORKFLOW_EXECUTIONS.RESULTS_EXPIRED_AT.isNull)
-      )
-      .execute() == 1
+    withTransaction(context) { transaction =>
+      val revised = transaction
+        .update(WORKFLOW_EXECUTIONS)
+        .set(WORKFLOW_EXECUTIONS.OUTCOME, Short.box(outcome))
+        .set(WORKFLOW_EXECUTIONS.OUTCOME_REASON, reason.orNull)
+        .set(WORKFLOW_EXECUTIONS.ENDED_AT, timeOf(endedAtMs))
+        .set(WORKFLOW_EXECUTIONS.OUTCOME_FROM_LOG, java.lang.Boolean.TRUE)
+        .where(
+          rowOf(eid)
+            .and(WORKFLOW_EXECUTIONS.ENDED_AT.isNotNull)
+            .and(WORKFLOW_EXECUTIONS.OUTCOME_FROM_LOG.isFalse)
+            .and(WORKFLOW_EXECUTIONS.RESULTS_EXPIRED_AT.isNull)
+        )
+        .execute() == 1
+      if (revised) OperatorExecutions.end(transaction, eid, operations)
+      revised
+    }
   }
 
   /**
