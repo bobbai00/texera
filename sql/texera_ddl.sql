@@ -656,22 +656,30 @@ CREATE INDEX idx_environment_build_base ON environment_build (base_bid) WHERE ba
 --   vid           the version of the workflow the run sent: the Dashboard keeps what a run sends
 --                 as a version, unless the newest holds it already (design/workflow-graph.md,
 --                 "Step 4")
---   uid           who asked for it: the person, from the app, or the person whose message the
---                 agent answered when it asked
+--   target        the result it runs up to, by its id on the workflow; NULL for the whole workflow
+--   uid           who asked for it: the person, from the app, or the person the agent works for
+--                 that asked
+--   agent         the agent that asked for it for that person, by its name; NULL for a run a person
+--                 asked for themselves
 --   cid,          the chat message the agent answered when it asked for the run, by the chat and
---   message_seq   the message's place in it; NULL for a run a person asked for themselves
---   approver_uid  who approved the run the agent asked for, in manual mode; NULL for one nobody
---                 was asked about
+--   message_seq   the message's place in it; NULL where it answered none
+--   awaits_approval  whether a person has to approve it before it runs, as one that an agent asks
+--                 for in manual mode: until then it has no plan and no unit has it. It stays TRUE
+--                 for one that is closed without having been approved
+--   approver_uid  who approved it; NULL for one nobody was asked about
 CREATE TABLE IF NOT EXISTS workflow_executions
 (
     eid                 SERIAL PRIMARY KEY,
     vid                 INT NOT NULL,
+    target              TEXT,
     uid                 INT NOT NULL,
+    agent               VARCHAR(100),
     cid                 INT,
     message_seq         INT,
+    awaits_approval     BOOLEAN NOT NULL DEFAULT FALSE,
     approver_uid        INT,
     cuid                INT,
-    starting_time       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,   -- when it was created
+    starting_time       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,   -- when it was created, or approved
     bookmarked          BOOLEAN DEFAULT FALSE,
     name                VARCHAR(128) NOT NULL DEFAULT 'Untitled Execution',
     log_location        TEXT,              -- where its replay log is, when it keeps one
@@ -688,6 +696,7 @@ CREATE TABLE IF NOT EXISTS workflow_executions
     results_expired_at  TIMESTAMP,         -- when its results were dropped; its log and statistics stay
     notification        TEXT,              -- {"email","workflowName","workflowUrl"}; NULL sends no email
     CHECK ((cid IS NULL) = (message_seq IS NULL)),
+    CHECK (NOT awaits_approval OR (agent IS NOT NULL AND approver_uid IS NULL)),
     FOREIGN KEY (vid) REFERENCES workflow_version(vid) ON DELETE CASCADE,
     FOREIGN KEY (uid) REFERENCES "user"(uid) ON DELETE CASCADE,
     -- A chat that is deleted takes its messages with it: the run then names none.

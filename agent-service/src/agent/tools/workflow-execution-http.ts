@@ -23,6 +23,7 @@
 
 import { createAuthHeaders, createUnitHeaders } from "../../api/auth-api";
 import { getBackendConfig } from "../../api/backend-api";
+import { chatAgentName } from "../../chat/chat";
 import { env } from "../../config/env";
 import {
   adaptCreateExecutionFailure,
@@ -170,7 +171,7 @@ export async function executeWorkflowHttp(
       warehouseId: config.warehouseId,
       emailNotificationEnabled: false,
       ...(target !== undefined && { target }),
-      ...(config.askedIn && { askedIn: config.askedIn }),
+      agent: { name: chatAgentName, ...(config.askedIn && { askedIn: config.askedIn }) },
       ...(approverUid !== undefined && { approverUid }),
     };
 

@@ -146,6 +146,7 @@ describe("executeWorkflowHttp - create, then wait", () => {
       target: "op3:output-0",
       computingUnitId: 3,
       emailNotificationEnabled: false,
+      agent: { name: "Texera Agent" },
     });
     // The unit is sent no workflow: the Dashboard handed it the plan as it started the execution. It answers for the
     // operations the execution executes. 4200 rather than a round 4500: with 4500 the time holds for rounding up,
@@ -187,13 +188,16 @@ describe("executeWorkflowHttp - create, then wait", () => {
       ...upToOp3(),
       approverUid: 6,
     });
-    expect(createBody(0)).toMatchObject({ askedIn: { conversation: 9, seq: 4 }, approverUid: 6 });
+    expect(createBody(0)).toMatchObject({
+      agent: { name: "Texera Agent", askedIn: { conversation: 9, seq: 4 } },
+      approverUid: 6,
+    });
     // The unit is told neither: the Dashboard records them with the execution.
-    expect(Object.keys(waitBody(1))).not.toContain("askedIn");
+    expect(Object.keys(waitBody(1))).not.toContain("agent");
 
     routeFetch(createdResponse(), completed());
     await executeWorkflowHttp(makeConfig({ computingUnitId: 3 }), upToOp3());
-    expect(Object.keys(createBody(2))).not.toContain("askedIn");
+    expect(createBody(2).agent).toEqual({ name: "Texera Agent" });
     expect(Object.keys(createBody(2))).not.toContain("approverUid");
   });
 

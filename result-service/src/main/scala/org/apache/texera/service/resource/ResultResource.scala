@@ -130,8 +130,9 @@ class ResultResource extends LazyLogging {
 
   /**
     * The caller's own latest finished execution of a workflow: the newest the Dashboard service
-    * has closed, however it ended. It names only an execution the caller started, so it needs no
-    * access check of its own.
+    * has closed, however it ended. One that an agent asked for and nobody approved never started,
+    * so it does not count. It names only an execution the caller started, so it needs no access
+    * check of its own.
     */
   @GET
   @Path("/workflows/{wid}/latest-execution")
@@ -147,6 +148,7 @@ class ResultResource extends LazyLogging {
       .where(WORKFLOW_VERSION.WID.eq(wid))
       .and(WORKFLOW_EXECUTIONS.UID.eq(user.getUid))
       .and(WORKFLOW_EXECUTIONS.ENDED_AT.isNotNull)
+      .and(WORKFLOW_EXECUTIONS.AWAITS_APPROVAL.isFalse)
       .orderBy(WORKFLOW_EXECUTIONS.EID.desc())
       .limit(1)
       .fetchOneInto(classOf[Integer])

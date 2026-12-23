@@ -336,7 +336,10 @@ class OperatorUpdatesSpec
 
   private def resource(
       fixtureUpdates: OperatorUpdates = new FixtureUpdates()
-  ): ExecutionResource = new ExecutionResource(new FixtureCreator(), fixtureUpdates)
+  ): ExecutionResource = {
+    val creator = new FixtureCreator()
+    new ExecutionResource(creator, new ExecutionApprovals(creator), fixtureUpdates)
+  }
 
   private def named[T <: LogicalOp](op: T, id: String): T = {
     op.setOperatorId(id)

@@ -139,13 +139,15 @@ class ComputingUnitIdleCleanupSpec extends DatabaseFlatSpec(cleanupAfterEach = t
 
   /**
     * An execution on `unit`, open unless `endedMinutesBefore` says when it was closed, as
-    * `outcome`. The sweep reads nothing else of it.
+    * `outcome`; with `awaitsApproval`, one an agent asked for and nobody has approved. The sweep
+    * reads nothing else of it.
     */
   private def insertExecution(
       unit: WorkflowComputingUnit,
       startingMinutesBefore: Long,
       endedMinutesBefore: Option[Long] = None,
-      outcome: Short = 3
+      outcome: Short = 3,
+      awaitsApproval: Boolean = false
   ): Unit = {
     val execution = new WorkflowExecutions
     execution.setVid(testVersion.getVid)
@@ -156,6 +158,8 @@ class ComputingUnitIdleCleanupSpec extends DatabaseFlatSpec(cleanupAfterEach = t
       execution.setOutcome(outcome)
       execution.setEndedAt(timestampMinutesBefore(minutes))
     }
+    if (awaitsApproval) execution.setAgent("Texera Agent")
+    execution.setAwaitsApproval(awaitsApproval)
     execution.setBookmarked(false)
     execution.setName("execution-" + UUID.randomUUID().toString.substring(0, 8))
     workflowExecutionsDao.insert(execution)
@@ -353,6 +357,19 @@ class ComputingUnitIdleCleanupSpec extends DatabaseFlatSpec(cleanupAfterEach = t
       .terminateIdleKubernetesComputingUnits(idleTimeoutMinutes, now, k8s)
       .map(_.cuid) shouldBe List(unit.getCuid)
     verify(k8s).deleteUnit(unit.getCuid)
+  }
+
+  it should "collect a unit whose only open execution waits for approval, once nobody has asked for one within the timeout" in {
+    val unit = insertComputingUnit("waiting-execution")
+    val asked = insertComputingUnit("asked-recently")
+    insertExecution(unit, startingMinutesBefore = 180, awaitsApproval = true)
+    insertExecution(asked, startingMinutesBefore = 5, awaitsApproval = true)
+    val k8s = stubKubernetesClient()
+
+    ComputingUnitManagingResource
+      .terminateIdleKubernetesComputingUnits(idleTimeoutMinutes, now, k8s)
+      .map(_.cuid) shouldBe List(unit.getCuid)
+    verify(k8s, never()).deleteUnit(asked.getCuid)
   }
 
   it should "omit an empty owner name from terminated unit info" in {

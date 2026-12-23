@@ -20,7 +20,8 @@
 package org.apache.texera.web.model.http.response.execution
 
 /**
-  * An execution created by `POST /api/executions` (201) and started on its computing unit: its
-  * id. Its plan went from the Dashboard service to the unit, and is no part of the answer.
+  * An execution created by `POST /api/executions` (201), or approved: its id. It is started on
+  * its computing unit, unless it waits for a person to approve it. Its plan went from the
+  * Dashboard service to the unit, and is no part of the answer.
   */
 case class CreateExecutionResponse(eid: Long)

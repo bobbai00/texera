@@ -25,6 +25,7 @@ import org.apache.texera.web.service.execution.ExecutionClosing.{
   CheckRowsThenLose,
   CloseEnded,
   CloseNeverStarted,
+  CloseUnapproved,
   CloseUnavailable,
   Decision,
   Read,
@@ -73,7 +74,7 @@ final class OpenExecutionLook(
     * A read of its lake that fails is logged, and decides nothing.
     */
   def decide(execution: ExecutionRecord, watch: Option[Watch]): Decided =
-    ExecutionClosing.withoutReading(execution, settings) match {
+    ExecutionClosing.withoutReading(execution, settings, now()) match {
       case Some(decision) => Decided(decision, watch, label = None)
       case None =>
         val read =
@@ -105,6 +106,7 @@ final class OpenExecutionLook(
       case Wait                      => false
       case CloseEnded(ending)        => closer.close(execution, ending, fromLog = true)
       case CloseNeverStarted         => closer.closeNeverStarted(execution)
+      case CloseUnapproved(reason)   => closer.closeUnapproved(execution, reason)
       case CheckRowsThenLose(reason) => closer.loseUnlessEnded(execution, reason, decided.label)
       case CloseUnavailable          => closer.closeUnavailable(execution)
     }

@@ -53,6 +53,7 @@ import org.apache.texera.resource.{
 }
 import org.apache.texera.web.model.http.request.execution.{
   AskedIn,
+  AskingAgent,
   CreateExecutionRequest,
   ReplayExecutionInfo
 }
@@ -100,6 +101,9 @@ object ExecutionCreator {
 
   /** The longest text the execution's row keeps as its name. */
   val MaxColumnLength = 128
+
+  /** The longest name the execution's row keeps of the agent that asked for it. */
+  val MaxAgentNameLength = 100
 
   /**
     * How long the compiling service may take to answer a workflow's plan: half of the 120
@@ -181,9 +185,66 @@ object ExecutionCreator {
       emailNotificationEnabled: Boolean,
       warehouseId: Option[Int],
       replay: Option[ReplayExecutionInfo],
-      askedIn: Option[AskedIn],
+      agent: Option[AskingAgent],
       approverUid: Option[Int]
   )
+
+  /**
+    * An execution whose row exists, and whose plan no computing unit has yet.
+    *
+    * @param uid       the user it is created for
+    * @param cuid      the computing unit it is to run on
+    * @param warehouse the warehouse it writes into; None for the shared one
+    * @param replay    the replay log it replays
+    * @param replayLog where it writes its own
+    */
+  private[execution] final case class Unstarted(
+      eid: ExecutionIdentity,
+      wid: WorkflowIdentity,
+      uid: Int,
+      cuid: Int,
+      warehouse: Option[String],
+      workflow: JsonNode,
+      target: Option[String],
+      replay: Option[ReplaySource],
+      replayLog: Option[URI]
+  )
+
+  /**
+    * Refuses a run of workflow `wid` on computing unit `cuid` by user `uid`: 403 without the right
+    * to read the workflow or to run workflows on the unit, also for a unit that does not exist, and
+    * 409 for a unit that is terminated.
+    *
+    * @param who the user, as whoever is told of the refusal knows them
+    */
+  private[execution] def requireAllowed(
+      wid: Long,
+      cuid: Int,
+      uid: Integer,
+      who: String = "You"
+  ): Unit = {
+    if (Workflows.levelOf(Integer.valueOf(wid.toInt), uid) < AccessLevel.Read) {
+      throw new ForbiddenException(s"$who may not read workflow $wid.")
+    }
+    if (ComputingUnits.levelOf(Integer.valueOf(cuid), uid) < AccessLevel.Write) {
+      throw new ForbiddenException(s"$who may not run workflows on computing unit $cuid.")
+    }
+    val terminated = SqlServer
+      .getInstance()
+      .createDSLContext()
+      .fetchExists(
+        WORKFLOW_COMPUTING_UNIT,
+        WORKFLOW_COMPUTING_UNIT.CUID
+          .eq(Integer.valueOf(cuid))
+          .and(WORKFLOW_COMPUTING_UNIT.TERMINATE_TIME.isNotNull)
+      )
+    if (terminated) {
+      throw new WebApplicationException(
+        s"Computing unit $cuid is terminated.",
+        Response.Status.CONFLICT
+      )
+    }
+  }
 
   /**
     * The plan of an execution as its computing unit is handed it, with the saved results it
@@ -236,17 +297,24 @@ final class WorkflowNotCompiled(
   *     workflow is not read here: what is wrong with it is the compiling service's to say.
   *  1. The user must be able to read the workflow and run workflows on the unit (403, also for a
   *     unit that does not exist), and the unit must not be terminated (409).
-  *  1. A run the agent asks for names the chat message it answers, which must be the user's own
-  *     in a chat they may write in, and whoever approved it, who must be able to write in that
-  *     chat; a run asked for in no chat is approved by no one (400).
+  *  1. A run an agent asks for names the agent, and the chat message it answers where it answers
+  *     one, which must be the user's own in a chat they may write in; and whoever approved it,
+  *     who must be able to write in that chat; a run asked for in no chat is approved by no one
+  *     (400).
   *  1. The warehouse the run writes into and the replay log it replays, which is one of the
   *     user's own executions of the workflow, are checked (400).
   *  1. The execution's row is inserted, as Created, with where it writes its replay log when
   *     replay logs are kept, and where the email about how its run ended goes when the request
   *     asks for one. It names the version of the workflow that holds what the request sent, the
   *     newest unless that is more than the newest with its nodes moved, which is then kept as a
-  *     new version (design/workflow-graph.md, "Step 4"), and the chat message and the approver
-  *     the request names. No row is left by a request refused before this.
+  *     new version (design/workflow-graph.md, "Step 4"), and the agent, the chat message and
+  *     the approver the request names. No row is left by a request refused before this.
+  *  1. A run an agent asks for that a person has to approve goes no further: its workflow is
+  *     compiled, as the steps below have it, so that nobody is asked about one that does not
+  *     compile, and it waits, with its id answered (201). It takes the place of what the agent
+  *     asked for before, for the same user, of the same workflow, and that waits still, which is
+  *     closed as stopped, "replaced by execution …". Once a person approves it, it goes through
+  *     the steps below ([[ExecutionApprovals]]).
   *  1. Off the request's thread, the closing job's look is taken at each of the user's earlier
   *     executions of the workflow that is still open, on whatever unit, and one whose log shows
   *     how it ended is closed, without waiting for the job ([[OpenExecutionLook.closeIfEnded]]):
@@ -360,10 +428,13 @@ class ExecutionCreator(
     AttachRefusals,
     CheckedRequest,
     Looks,
+    MaxAgentNameLength,
     MaxColumnLength,
     PlanTooLarge,
     Planned,
-    ReuseAttempts
+    ReuseAttempts,
+    Unstarted,
+    requireAllowed
   }
   import PhysicalPlanCodec.MaxPlanBytes
 
@@ -399,7 +470,7 @@ class ExecutionCreator(
     }
     val checked = checkedRequest(request)
     val wid = WorkflowIdentity(checked.wid)
-    requireAllowed(checked, uid)
+    requireAllowed(checked.wid, checked.computingUnitId, uid)
     requireAskedIn(checked, uid)
     val warehouse =
       try {
@@ -425,7 +496,8 @@ class ExecutionCreator(
       checked.warehouseId,
       replayLogRoot,
       notification,
-      checked.askedIn,
+      checked.target,
+      checked.agent,
       checked.approverUid
     )
     logger.info(
@@ -434,26 +506,85 @@ class ExecutionCreator(
     )
     // From here the row exists: whatever fails before a unit may have the plan closes it as
     // failed, with why, so it does not stay open although no unit can ever start it.
+    val execution = Unstarted(
+      eid,
+      wid,
+      uid,
+      checked.computingUnitId,
+      warehouse,
+      checked.workflow,
+      checked.target,
+      replay,
+      replayLog
+    )
+    checked.agent.filter(_.awaitsApproval) match {
+      case Some(agent) => awaitApproval(execution, agent, authorization)
+      case None        => start(execution, authorization)
+    }
+    CreateExecutionResponse(eid.id)
+  }
+
+  /**
+    * Has `execution`, which `agent` asked for, wait for a person to approve it. What was compiled is
+    * not kept: the plan is made when the execution is started, with what holds by then.
+    */
+  private def awaitApproval(
+      execution: Unstarted,
+      agent: AskingAgent,
+      authorization: String
+  ): Unit = {
+    import execution.{eid, uid, warehouse, wid}
+    closingOnFailure(eid, warehouse, planNotMade) {
+      compiled(execution, authorization)
+      ExecutionRecords.awaitApproval(eid.id)
+    }
+    ExecutionRecords.closeUnapprovedBefore(
+      eid.id,
+      wid.id,
+      uid,
+      agent.name,
+      ExecutionClosing.replacedBy(eid.id),
+      System.currentTimeMillis()
+    )
+    logger.info(
+      s"Execution ${eid.id} of workflow ${wid.id} waits for a person to approve it: " +
+        s"${agent.name} asked for it for user $uid."
+    )
+  }
+
+  /** The plan the compiling service makes for `execution`, as the service writes it. */
+  private def compiled(execution: Unstarted, authorization: String): String =
+    compiling.planToRun(
+      PlanRequest(
+        execution.wid.id,
+        execution.eid.id,
+        execution.warehouse,
+        execution.workflow,
+        execution.target,
+        gpu = ComputingUnitNodes.hasGpu(
+          SqlServer.getInstance().createDSLContext(),
+          Integer.valueOf(execution.cuid)
+        )
+      ),
+      authorization,
+      compileDeadline
+    )
+
+  /**
+    * Starts `execution` on its computing unit: the steps this class describes from the looks at
+    * the user's earlier executions on.
+    *
+    * @param authorization the `Authorization` header with a token of the user it is created for
+    * @throws WebApplicationException as [[create]] does, with the status of the step that failed
+    */
+  private[execution] def start(execution: Unstarted, authorization: String): Unit = {
+    import execution.{cuid, eid, replay, replayLog, uid, warehouse, wid}
     val earlierClosed = closingEarlier(eid, wid, uid)
     val planned = closingOnFailure(eid, warehouse, planNotMade) {
-      val hints = costHints.load(checked.wid, uid)
-      val made = compiling.planToRun(
-        PlanRequest(
-          checked.wid,
-          eid.id,
-          warehouse,
-          checked.workflow,
-          checked.target,
-          gpu = ComputingUnitNodes.hasGpu(
-            SqlServer.getInstance().createDSLContext(),
-            Integer.valueOf(checked.computingUnitId)
-          )
-        ),
-        authorization,
-        compileDeadline
-      )
+      val hints = costHints.load(wid.id, uid)
+      val made = compiled(execution, authorization)
       awaitClosed(earlierClosed, eid)
-      val graph = WorkflowContents.graphOf(checked.workflow)
+      val graph = WorkflowContents.graphOf(execution.workflow)
       val keeps =
         Results.keptAs(
           SqlServer.getInstance().createDSLContext(),
@@ -468,7 +599,7 @@ class ExecutionCreator(
     if (planned.inputPlaces.nonEmpty || planned.inputVersions.nonEmpty) {
       closingOnFailure(eid, warehouse, filesNotAttached)(
         files.attach(
-          checked.computingUnitId,
+          cuid,
           planned.inputPlaces,
           planned.inputVersions,
           authorization,
@@ -476,16 +607,15 @@ class ExecutionCreator(
         )
       )
       logger.info(
-        s"Computing unit ${checked.computingUnitId} has the ${planned.inputPlaces.size} files " +
-          s"and the ${planned.inputVersions.size} versions of datasets and of models execution " +
+        s"Computing unit $cuid has the ${planned.inputPlaces.size} files and the " +
+          s"${planned.inputVersions.size} versions of datasets and of models execution " +
           s"${eid.id} reads."
       )
     }
     val catalogToken = closingOnFailure(eid, warehouse, planNotMade)(
       access.open(eid.id, warehouse, planned.read.map(_.uri) ++ planned.inputResults)
     )
-    handOver(eid, checked.computingUnitId, planned.text, uid, warehouse, catalogToken)
-    CreateExecutionResponse(eid.id)
+    handOver(eid, cuid, planned.text, uid, warehouse, catalogToken)
   }
 
   /**
@@ -995,6 +1125,16 @@ class ExecutionCreator(
         refuse(s"The replay of execution ${info.eid} names no interaction to replay up to.")
       }
     }
+    val agent = Option(request.agent).flatten
+    agent.foreach { asking =>
+      if (asking.name == null || asking.name.isBlank) refuse("The agent has no name.")
+      if (asking.name.length > MaxAgentNameLength) {
+        refuse(s"The agent's name is longer than $MaxAgentNameLength characters.")
+      }
+      if (asking.awaitsApproval && replay.isDefined) {
+        refuse("A run that replays an execution cannot wait for approval.")
+      }
+    }
     CheckedRequest(
       wid = request.wid,
       computingUnitId = request.computingUnitId,
@@ -1004,38 +1144,13 @@ class ExecutionCreator(
       emailNotificationEnabled = request.emailNotificationEnabled,
       warehouseId = Option(request.warehouseId).flatten,
       replay = replay,
-      askedIn = Option(request.askedIn).flatten,
+      agent = agent,
       approverUid = Option(request.approverUid).flatten
     )
   }
 
-  private def requireAllowed(request: CheckedRequest, uid: Integer): Unit = {
-    val (wid, cuid) = (request.wid, request.computingUnitId)
-    if (Workflows.levelOf(Integer.valueOf(wid.toInt), uid) < AccessLevel.Read) {
-      throw new ForbiddenException(s"You do not have access to workflow $wid.")
-    }
-    if (ComputingUnits.levelOf(Integer.valueOf(cuid), uid) < AccessLevel.Write) {
-      throw new ForbiddenException(s"You may not run workflows on computing unit $cuid.")
-    }
-    val terminated = SqlServer
-      .getInstance()
-      .createDSLContext()
-      .fetchExists(
-        WORKFLOW_COMPUTING_UNIT,
-        WORKFLOW_COMPUTING_UNIT.CUID
-          .eq(Integer.valueOf(cuid))
-          .and(WORKFLOW_COMPUTING_UNIT.TERMINATE_TIME.isNotNull)
-      )
-    if (terminated) {
-      throw new WebApplicationException(
-        s"Computing unit $cuid is terminated.",
-        Response.Status.CONFLICT
-      )
-    }
-  }
-
   /**
-    * Refuses (400) a chat message or an approver that `request` may not name. The agent asks for a
+    * Refuses (400) a chat message or an approver that `request` may not name. An agent asks for a
     * run for the person whose message it answers, so the message must be one user `uid` sent, in a
     * chat they may write in. Whoever approved the run must be able to write in that chat, as only
     * those may pick what the agent asks; and only a run asked for in a chat is approved by anyone.
@@ -1050,10 +1165,10 @@ class ExecutionCreator(
         person,
         ResourceKindEnum.CONVERSATION
       ) >= AccessLevel.Write
-    request.askedIn match {
+    request.agent.flatMap(asking => Option(asking.askedIn).flatten) match {
       case None =>
         if (request.approverUid.nonEmpty) {
-          refuse("Only a run the agent asks for in a chat is approved by someone.")
+          refuse("Only a run an agent asks for in a chat is approved by someone.")
         }
       case Some(AskedIn(cid, seq)) =>
         if (!writes(uid, cid)) refuse(s"You may not write in chat $cid.")

@@ -166,7 +166,8 @@ static_resources:
                         # plan, which compiles it and reads the files it scans (the Dashboard
                         # waits up to 60s), then links the plan's files and hands the plan to
                         # the computing unit, which starts the execution (the Dashboard waits up
-                        # to 30s): together they can take longer than a minute.
+                        # to 30s): together they can take longer than a minute. Approving one that
+                        # waits does the same.
                         # The Dashboard reaches the compiling service and the unit directly, not
                         # through this gateway. The method keeps the other /api/executions
                         # routes on the route below.
@@ -175,6 +176,8 @@ static_resources:
                             headers:
                               - name: ":method"
                                 string_match: { exact: POST }
+                          route: { cluster: dashboard-service, timeout: 120s, idle_timeout: 3600s }
+                        - match: { safe_regex: { regex: "/api/executions/[0-9]+/approval" } }
                           route: { cluster: dashboard-service, timeout: 120s, idle_timeout: 3600s }
                         - match: { prefix: /api/ }
                           route: { cluster: dashboard-service, timeout: 0s, idle_timeout: 60s }

@@ -23,17 +23,20 @@ import io.dropwizard.auth.Auth
 import org.apache.texera.auth.SessionUser
 import org.apache.texera.web.model.http.request.execution.{
   CreateExecutionRequest,
+  ExecutionApprovalRequest,
   OperatorUpdateRequestBody,
   SavedResultsRequest
 }
 import org.apache.texera.web.model.http.response.execution.{
   CreateExecutionFailure,
+  CreateExecutionResponse,
   ExecutionConsoleResponse,
   ExecutionLogResponse,
   ExecutionStateResponse,
   SavedOperatorResult
 }
 import org.apache.texera.web.service.execution.{
+  ExecutionApprovals,
   ExecutionCreator,
   ExecutionRecordReader,
   OperatorUpdates,
@@ -44,6 +47,7 @@ import org.apache.texera.web.service.execution.{
 import javax.annotation.security.RolesAllowed
 import javax.ws.rs.core.{Context, HttpHeaders, MediaType, Response, UriInfo}
 import javax.ws.rs.{
+  BadRequestException,
   Consumes,
   DefaultValue,
   GET,
@@ -59,6 +63,7 @@ object ExecutionResource {
 
   // Jersey makes a resource for each request; these are the service's, shared by them all.
   private lazy val creator = new ExecutionCreator()
+  private lazy val approvals = new ExecutionApprovals(creator)
   private lazy val updates = new OperatorUpdates()
   private lazy val records = new ExecutionRecordReader()
   private lazy val savedResults = new SavedResultLookup()
@@ -66,15 +71,16 @@ object ExecutionResource {
 
 /**
   * Executions as the Dashboard service creates them and starts them on their computing units,
-  * the changes it makes to their operators while they are paused, the results of earlier ones
-  * that still hold for a workflow, and what each one recorded: its state, its log and its
-  * console output, which are answered whether or not its computing unit is still there.
+  * the answers people give to those that wait for one, the changes it makes to their operators
+  * while they are paused, the results of earlier ones that still hold for a workflow, and what
+  * each one recorded: its state, its log and its console output, which are answered whether or
+  * not its computing unit is still there.
   *
   * Registered only by the Dashboard, as is [[WorkflowExecutionsResource]], whose path it
   * shares; Jersey merges the two, and none of their methods share a path and a method. The
   * first path segment after `/executions` is a workflow's id in that resource's routes and an
-  * execution's id in this one's, whose last segments (`updates`, `state`, `log`, `console`) are
-  * none of that resource's; `saved-results` is no id of either.
+  * execution's id in this one's, whose last segments (`approval`, `updates`, `state`, `log`,
+  * `console`) are none of that resource's; `saved-results` is no id of either.
   *
   * A request that is not served is answered `{code, message}`, whatever its status.
   */
@@ -83,6 +89,7 @@ object ExecutionResource {
 @Produces(Array(MediaType.APPLICATION_JSON))
 class ExecutionResource(
     creator: ExecutionCreator,
+    approvals: ExecutionApprovals,
     updates: OperatorUpdates,
     records: ExecutionRecordReader = new ExecutionRecordReader(),
     savedResults: SavedResultLookup = new SavedResultLookup()
@@ -92,14 +99,15 @@ class ExecutionResource(
   def this() =
     this(
       ExecutionResource.creator,
+      ExecutionResource.approvals,
       ExecutionResource.updates,
       ExecutionResource.records,
       ExecutionResource.savedResults
     )
 
   /**
-    * Creates an execution of a workflow and starts it on a computing unit (see
-    * [[ExecutionCreator]]).
+    * Creates an execution of a workflow and starts it on a computing unit, unless it waits for a
+    * person to approve it (see [[ExecutionCreator]]).
     *
     * @return 201 with `{eid}`. Otherwise 400 when the request is malformed or names a
     *         warehouse or a replay it may not; 400 when the workflow is not one the compiler can
@@ -121,16 +129,46 @@ class ExecutionResource(
       @Context uriInfo: UriInfo,
       @HeaderParam(HttpHeaders.AUTHORIZATION) authorization: String
   ): Response =
-    try {
-      val created = creator.create(request, user.getUser, uriInfo.getRequestUri, authorization)
-      Response.status(Response.Status.CREATED).entity(created).build()
-    } catch {
+    answering(Response.Status.CREATED) {
+      creator.create(request, user.getUser, uriInfo.getRequestUri, authorization)
+    }
+
+  /**
+    * Approves execution `eid`, which waits for a person to, and starts it, or declines it (see
+    * [[ExecutionApprovals]]).
+    *
+    * @return 200 with `{eid}`. Otherwise 400 without a body; 403 unless the caller may answer it,
+    *         also for an execution there is not, and unless the user it is asked for may still
+    *         run it; 409 when it does not wait, or its unit is terminated; and what a create that
+    *         cannot start its execution answers.
+    */
+  @POST
+  @Path("/{eid}/approval")
+  @RolesAllowed(Array("REGULAR", "ADMIN"))
+  def answerApproval(
+      @PathParam("eid") eid: Long,
+      request: ExecutionApprovalRequest,
+      @Auth user: SessionUser
+  ): Response =
+    answering(Response.Status.OK) {
+      if (request == null) throw new BadRequestException("The request has no body.")
+      if (request.approved) approvals.approve(eid, user.getUser)
+      else approvals.decline(eid, user.getUser)
+      CreateExecutionResponse(eid)
+    }
+
+  /** `status` with the execution `started` answers, or how its workflow does not compile. */
+  private def answering(
+      status: Response.Status
+  )(started: => CreateExecutionResponse): Response =
+    try Response.status(status).entity(started).build()
+    catch {
       case failed: WorkflowNotCompiled =>
-        val status = failed.getResponse.getStatus
+        val code = failed.getResponse.getStatus
         Response
-          .status(status)
+          .status(code)
           .entity(
-            CreateExecutionFailure(status, failed.getMessage, failed.eid, failed.operatorErrors)
+            CreateExecutionFailure(code, failed.getMessage, failed.eid, failed.operatorErrors)
           )
           .build()
     }

@@ -42,6 +42,20 @@ case class ReplayExecutionInfo(
 case class AskedIn(conversation: Int, seq: Int)
 
 /**
+  * The agent that asks for a run for its user (design/workflow-graph.md, "Step 5").
+  *
+  * @param name           what it goes by
+  * @param askedIn        the chat message it answers by asking, where it answers one
+  * @param awaitsApproval whether a person has to approve the run before it starts, as in the
+  *                       agent's manual mode
+  */
+case class AskingAgent(
+    name: String,
+    askedIn: Option[AskedIn] = None,
+    awaitsApproval: Boolean = false
+)
+
+/**
   * The body of `POST /api/executions`: an execution of workflow `wid` to create, to run on
   * computing unit `computingUnitId`.
   *
@@ -57,9 +71,10 @@ case class AskedIn(conversation: Int, seq: Int)
   * @param target        the result the run executes up to ("Execute To"): only the operation
   *                      that makes it and the operations upstream of it are compiled. None for
   *                      the whole workflow.
-  * @param askedIn       the chat message the agent answers by asking for the run; None for a run
-  *                      a person asks for themselves
-  * @param approverUid   who approved the run the agent asks for, when someone was asked to
+  * @param agent         the agent that asks for the run for its user; None for a run a person
+  *                      asks for themselves
+  * @param approverUid   who approved the run before it was asked for, when the agent asked
+  *                      someone in the chat
   */
 case class CreateExecutionRequest(
     wid: Long,
@@ -71,7 +86,7 @@ case class CreateExecutionRequest(
     warehouseId: Option[Int],
     replayFromExecution: Option[ReplayExecutionInfo],
     target: Option[String] = None,
-    askedIn: Option[AskedIn] = None,
+    agent: Option[AskingAgent] = None,
     @JsonDeserialize(contentAs = classOf[java.lang.Integer])
     approverUid: Option[Int] = None
 )

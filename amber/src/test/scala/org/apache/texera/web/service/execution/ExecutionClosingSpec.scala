@@ -40,6 +40,7 @@ class ExecutionClosingSpec extends AnyFlatSpec with Matchers {
     intervalSeconds = 30,
     lostAfterSeconds = 180,
     neverStartedAfterSeconds = 600,
+    unapprovedAfterSeconds = 86400,
     reviseVerdictForSeconds = 3600,
     resultTtlSeconds = 86400,
     expiryIntervalSeconds = 7200,
@@ -50,7 +51,8 @@ class ExecutionClosingSpec extends AnyFlatSpec with Matchers {
       warehouse: Option[String] = None,
       terminated: Option[WorkflowComputingUnitTerminationReasonEnum] = None,
       unitTerminatedAtMs: Option[Long] = None,
-      closing: Option[ClosingRecord] = None
+      closing: Option[ClosingRecord] = None,
+      awaitsApproval: Boolean = false
   ): ExecutionRecord =
     ExecutionRecord(
       eid = 345,
@@ -59,6 +61,7 @@ class ExecutionClosingSpec extends AnyFlatSpec with Matchers {
       cuid = Some(3),
       warehouse = warehouse,
       startingTimeMs = createdAtMs,
+      awaitsApproval = awaitsApproval,
       notification = None,
       unitTerminatedAtMs = unitTerminatedAtMs.orElse(terminated.map(_ => nowMs - 1000L)),
       unitTerminationReason = terminated,
@@ -98,29 +101,48 @@ class ExecutionClosingSpec extends AnyFlatSpec with Matchers {
   // --- before anything is read ---
 
   "ExecutionClosing.withoutReading" should "close an execution in a per-user warehouse while those are disabled" in {
-    withoutReading(execution(warehouse = Some("user-1-7")), settings) shouldBe Some(
-      CloseUnavailable
-    )
+    withoutReading(execution(warehouse = Some("user-1-7")), settings, nowMs) shouldBe
+      Some(CloseUnavailable)
   }
 
   it should "close an execution whose row names no warehouse while warehouses are enabled: its warehouse was deleted" in {
-    withoutReading(execution(), settings.copy(warehousesEnabled = true)) shouldBe
+    withoutReading(execution(), settings.copy(warehousesEnabled = true), nowMs) shouldBe
       Some(CloseUnavailable)
   }
 
   it should "leave an execution whose warehouse can be reached to be read" in {
-    withoutReading(execution(), settings) shouldBe None
+    withoutReading(execution(), settings, nowMs) shouldBe None
     withoutReading(
       execution(warehouse = Some("user-1-7")),
-      settings.copy(warehousesEnabled = true)
+      settings.copy(warehousesEnabled = true),
+      nowMs
     ) shouldBe None
   }
 
   it should "close an unreachable execution whatever became of its unit" in {
     withoutReading(
       execution(warehouse = Some("user-1-7"), terminated = Some(USER_REQUESTED)),
-      settings
+      settings,
+      nowMs
     ) shouldBe Some(CloseUnavailable)
+  }
+
+  it should "leave an execution that waits for approval waiting, until nobody has approved it for long enough" in {
+    val waiting = execution(awaitsApproval = true)
+    val limitMs = createdAtMs + 86400000L
+
+    withoutReading(waiting, settings, nowMs) shouldBe Some(Wait)
+    withoutReading(waiting, settings, limitMs - 1) shouldBe Some(Wait)
+    withoutReading(waiting, settings, limitMs) shouldBe
+      Some(CloseUnapproved("nobody approved it"))
+  }
+
+  it should "close an execution that waits for approval once its unit is terminated" in {
+    withoutReading(
+      execution(awaitsApproval = true, terminated = Some(USER_REQUESTED)),
+      settings,
+      nowMs
+    ) shouldBe Some(CloseUnapproved(UnitTerminated))
   }
 
   // --- an ending in the label ---
@@ -403,12 +425,14 @@ class ExecutionClosingSpec extends AnyFlatSpec with Matchers {
     an[IllegalArgumentException] should be thrownBy settings.copy(intervalSeconds = -30)
     an[IllegalArgumentException] should be thrownBy settings.copy(lostAfterSeconds = -1)
     an[IllegalArgumentException] should be thrownBy settings.copy(neverStartedAfterSeconds = -1)
+    an[IllegalArgumentException] should be thrownBy settings.copy(unapprovedAfterSeconds = -1)
     an[IllegalArgumentException] should be thrownBy settings.copy(reviseVerdictForSeconds = -1)
     an[IllegalArgumentException] should be thrownBy settings.copy(resultTtlSeconds = -1)
     an[IllegalArgumentException] should be thrownBy settings.copy(expiryIntervalSeconds = 0)
     noException should be thrownBy settings.copy(
       lostAfterSeconds = 0,
       neverStartedAfterSeconds = 0,
+      unapprovedAfterSeconds = 0,
       reviseVerdictForSeconds = 0,
       resultTtlSeconds = 0
     )

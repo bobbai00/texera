@@ -80,6 +80,7 @@ object AdminExecutionResource {
 
   /** The names the admin page shows and filters by, for each status an execution can have. */
   private val statusNames: Seq[(Short, String)] = Seq(
+    WorkflowExecutionStatus.Waiting -> "WAITING",
     WorkflowExecutionStatus.Created -> "CREATED",
     WorkflowExecutionStatus.Initializing -> "READY",
     WorkflowExecutionStatus.Running -> "RUNNING",
@@ -171,6 +172,7 @@ class AdminExecutionResource(openStatuses: OpenExecutionStatuses, now: () => Lon
         RESOURCE.NAME,
         WORKFLOW_EXECUTIONS.EID,
         WORKFLOW_EXECUTIONS.STARTING_TIME,
+        WORKFLOW_EXECUTIONS.AWAITS_APPROVAL,
         WORKFLOW_EXECUTIONS.ENDED_AT,
         WORKFLOW_EXECUTIONS.OUTCOME,
         WORKFLOW_EXECUTIONS.OUTCOME_REASON,
@@ -223,7 +225,8 @@ class AdminExecutionResource(openStatuses: OpenExecutionStatuses, now: () => Lon
             workflowRecord.get(WORKFLOW_EXECUTIONS.EID).longValue(),
             workflowRecord.get(WORKFLOW_VERSION.WID).longValue(),
             Option(workflowRecord.get(USER_WAREHOUSE.LAKEKEEPER_WAREHOUSE_NAME)),
-            workflowRecord.get(WORKFLOW_EXECUTIONS.STARTING_TIME).getTime
+            workflowRecord.get(WORKFLOW_EXECUTIONS.STARTING_TIME).getTime,
+            workflowRecord.get(WORKFLOW_EXECUTIONS.AWAITS_APPROVAL).booleanValue()
           )
         )
     )

@@ -159,6 +159,14 @@ object ComputingUnitManagingResource {
     )
   }
 
+  /**
+    * The condition that an execution may be on its unit: it is open, and waits for no person to
+    * approve it. One that waits is on no unit yet, and keeps none: only its being asked for counts
+    * as a use of its unit.
+    */
+  private def executionActive: Condition =
+    WORKFLOW_EXECUTIONS.ENDED_AT.isNull.and(WORKFLOW_EXECUTIONS.AWAITS_APPROVAL.isFalse)
+
   private[resource] def idleKubernetesComputingUnitCandidates(
       cutoff: Timestamp
   ): List[IdleComputingUnitCandidate] = {
@@ -170,8 +178,7 @@ object ComputingUnitManagingResource {
     val latestEndTime = max(WORKFLOW_EXECUTIONS.ENDED_AT)
     val latestStartTime = max(WORKFLOW_EXECUTIONS.STARTING_TIME)
     // A unit with no execution is joined to a row of nulls, which is no open execution.
-    val hasActiveExecution =
-      boolOr(WORKFLOW_EXECUTIONS.EID.isNotNull.and(WORKFLOW_EXECUTIONS.ENDED_AT.isNull))
+    val hasActiveExecution = boolOr(WORKFLOW_EXECUTIONS.EID.isNotNull.and(executionActive))
 
     withTransaction(context) { ctx =>
       ctx
@@ -216,7 +223,7 @@ object ComputingUnitManagingResource {
 
   /**
     * Every execution row that would have kept `cuid` out of the scan's result: one that is
-    * open, or one that was created or ended at or after `cutoff`. Re-asserted inside the
+    * active, or one that was created or ended at or after `cutoff`. Re-asserted inside the
     * terminating UPDATE so a run started between the scan and the update takes the unit off the
     * table -- the scan reads every candidate before terminating any of them, so that window is as
     * wide as the whole sweep, not an instant.
@@ -229,7 +236,7 @@ object ComputingUnitManagingResource {
           WORKFLOW_EXECUTIONS.CUID
             .eq(cuid)
             .and(
-              WORKFLOW_EXECUTIONS.ENDED_AT.isNull
+              executionActive
                 .or(WORKFLOW_EXECUTIONS.STARTING_TIME.ge(cutoff))
                 .or(WORKFLOW_EXECUTIONS.ENDED_AT.ge(cutoff))
             )

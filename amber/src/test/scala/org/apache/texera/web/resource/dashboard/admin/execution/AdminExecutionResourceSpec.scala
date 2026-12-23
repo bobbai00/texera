@@ -294,6 +294,19 @@ class AdminExecutionResourceSpec extends DatabaseFlatSpec(cleanupAfterEach = tru
     list(filter = filterOf("READY", "RUNNING")) shouldBe empty
   }
 
+  it should "name an execution that waits for approval, reading no log for it" in {
+    val waiting = seedOpenExecution(name = "asked-run")
+    waiting.setAgent("Texera Agent")
+    waiting.setAwaitsApproval(true)
+    workflowExecutionsDao.update(waiting)
+    val before = labelsRead.size
+
+    list().map(_.executionStatus) shouldBe List("WAITING")
+    list(filter = filterOf("WAITING")).map(_.executionName) shouldBe List("asked-run")
+    list(filter = filterOf("CREATED")) shouldBe empty
+    labelsRead.size shouldBe before
+  }
+
   it should "name a closed execution by its outcome, whatever its log says" in {
     Seq[(Short, String)]((3, "COMPLETED"), (4, "FAILED"), (5, "KILLED")).foreach {
       case (outcome, name) =>

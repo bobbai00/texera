@@ -93,6 +93,14 @@ class ExecutionRecordReader(
           closing.reason,
           closing.endedAtMs
         )
+      case None if execution.awaitsApproval =>
+        ExecutionStateResponse(
+          eid,
+          WorkflowExecutionStatus.Waiting,
+          open = true,
+          None,
+          execution.startingTimeMs
+        )
       case None =>
         val unread =
           ExecutionStateResponse(

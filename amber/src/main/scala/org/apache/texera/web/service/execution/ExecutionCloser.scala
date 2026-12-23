@@ -274,6 +274,21 @@ class ExecutionCloser(
     )
 
   /**
+    * Closes `execution`, which waits for a person to approve it, as stopped for `reason`, unless
+    * someone approved it since. No email is sent, as nothing ran.
+    */
+  def closeUnapproved(execution: ExecutionRecord, reason: String): Boolean = {
+    val closed = ExecutionRecords.closeUnapproved(execution.eid, reason, now())
+    if (closed) {
+      logger.info(
+        s"Execution ${execution.eid} of workflow ${execution.wid}, which waited for approval, is " +
+          s"closed as ${describe(WorkflowExecutionStatus.Killed, Some(reason))}."
+      )
+    }
+    closed
+  }
+
+  /**
     * Closes `execution`, whose unit is gone, as failed for `reason`, as of the unit's last
     * sign of life, unless the rows of its log hold an ending: a unit can write its last row and
     * be gone before the label is read.

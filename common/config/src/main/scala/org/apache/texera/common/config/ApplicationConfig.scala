@@ -103,6 +103,8 @@ object ApplicationConfig {
     getConfSource.getInt("execution-closing.lost-after-seconds")
   val executionClosingNeverStartedAfterInSecs: Int =
     getConfSource.getInt("execution-closing.never-started-after-seconds")
+  val executionClosingUnapprovedAfterInSecs: Int =
+    getConfSource.getInt("execution-closing.unapproved-after-seconds")
   val executionClosingReviseVerdictForInSecs: Int =
     getConfSource.getInt("execution-closing.revise-verdict-for-seconds")
 

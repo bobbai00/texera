@@ -29,6 +29,7 @@ import org.apache.texera.amber.core.workflow.WorkflowContext
 import org.apache.texera.amber.engine.e2e.TestUtils
 import org.apache.texera.amber.operator.{LogicalOp, TestOperators}
 import org.apache.texera.amber.util.JSONUtils.objectMapper
+import org.apache.texera.auth.JwtParser
 import org.apache.texera.common.compiler.model.LogicalPlanPojo
 import org.apache.texera.common.compiler.workflow.WorkflowContent
 import org.apache.texera.common.compiler.{
@@ -55,9 +56,10 @@ object FixtureCompilingService {
   /** The `Authorization` header a spec sends for user `uid`, which names the user to the fixture. */
   def authorizationOf(uid: Int): String = s"$Scheme$uid"
 
-  /** The user `authorization` names, as [[authorizationOf]] wrote it. */
+  /** The user `authorization` names, as [[authorizationOf]] wrote it, or with a token of theirs. */
   def userOf(authorization: String): Integer =
-    Integer.valueOf(authorization.stripPrefix(Scheme))
+    if (authorization.startsWith(Scheme)) Integer.valueOf(authorization.stripPrefix(Scheme))
+    else JwtParser.parseToken(authorization.stripPrefix("Bearer ")).get().getUid
 }
 
 /**

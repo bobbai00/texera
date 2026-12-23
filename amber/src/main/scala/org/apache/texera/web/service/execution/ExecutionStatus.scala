@@ -87,7 +87,8 @@ final case class OpenExecution(
     eid: Long,
     wid: Long,
     warehouse: Option[String],
-    startingTimeMs: Long
+    startingTimeMs: Long,
+    awaitsApproval: Boolean
 ) {
 
   def logUri: URI =
@@ -98,7 +99,9 @@ final case class OpenExecution(
   * What a list shows of an open execution.
   *
   * @param status      its status code ([[ExecutionStatus.ofOpen]]);
-  *                    [[WorkflowExecutionStatus.Unknown]] when its log cannot be read
+  *                    [[WorkflowExecutionStatus.Waiting]] for one that waits for a person to
+  *                    approve it, and [[WorkflowExecutionStatus.Unknown]] when its log cannot be
+  *                    read
   * @param stateTimeMs when it took that state ([[ExecutionStatus.stateTimeOfOpen]]); when it
   *                    was created, when its log cannot be read
   */
@@ -132,9 +135,10 @@ object OpenExecutionStatuses {
 
 /**
   * Reads what the lists of executions show of the open ones: the history of a workflow, its
-  * latest execution and the admin list. A closed execution's status is in its row; an open
-  * one's is the newest state in the label of its log, which is one small read of the lake
-  * each, made at most [[OpenExecutionStatuses.Concurrency]] at a time.
+  * latest execution and the admin list. A closed execution's status is in its row, and so is
+  * that one waits for a person to approve it; any other open one's is the newest state in the
+  * label of its log, which is one small read of the lake each, made at most
+  * [[OpenExecutionStatuses.Concurrency]] at a time.
   *
   * A list is never failed or held up by the lake: an execution whose log cannot be read in
   * `readLimit`, or whose warehouse cannot be reached
@@ -152,7 +156,8 @@ class OpenExecutionStatuses(
 
   /** What is shown of each of `open`, by its execution id. */
   def of(open: Seq[OpenExecution]): Map[Long, OpenStatus] = {
-    val (unreachable, readable) = open.partition(execution =>
+    val (waiting, started) = open.partition(_.awaitsApproval)
+    val (unreachable, readable) = started.partition(execution =>
       ExecutionClosing.warehouseUnavailable(execution.warehouse, warehousesEnabled)
     )
     val read = readable.grouped(OpenExecutionStatuses.Concurrency).flatMap { batch =>
@@ -179,7 +184,9 @@ class OpenExecutionStatuses(
           execution.eid -> status
       }
     }
-    (unreachable.map(execution => execution.eid -> unknown(execution)) ++ read).toMap
+    (waiting.map(execution =>
+      execution.eid -> OpenStatus(WorkflowExecutionStatus.Waiting, execution.startingTimeMs)
+    ) ++ unreachable.map(execution => execution.eid -> unknown(execution)) ++ read).toMap
   }
 
   private def shown(execution: OpenExecution): OpenStatus = {

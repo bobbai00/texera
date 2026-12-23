@@ -50,6 +50,13 @@ export interface AskedIn {
   seq: number;
 }
 
+/** The agent that asks for a run. Mirrors amber's `AskingAgent`. */
+export interface AskingAgent {
+  name: string;
+  // The person's message the agent answers by asking for the run, which the run is recorded as asked in.
+  askedIn?: AskedIn;
+}
+
 /** The body of `POST /api/executions` on the Dashboard service. Mirrors amber's `CreateExecutionRequest`. */
 export interface CreateExecutionRequest {
   wid: number;
@@ -64,8 +71,7 @@ export interface CreateExecutionRequest {
   // refused while they are disabled.
   warehouseId?: number;
   emailNotificationEnabled: boolean;
-  // The person's message the agent answers by asking for the run, which the run is recorded as asked in.
-  askedIn?: AskedIn;
+  agent: AskingAgent;
   // Who approved the run, where the agent asked someone: one who may write in the chat it is asked in.
   approverUid?: number;
 }

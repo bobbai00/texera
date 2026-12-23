@@ -149,6 +149,9 @@ object WorkflowExecutionsResource {
         .toSeq
     ).headOption
 
+  /** The user who approved an execution, beside the one it was created for. */
+  private val APPROVER = USER.as("approver")
+
   /** The rows of `workflow_executions`, each with what an entry of a history is made of. */
   private def entryRows(context: DSLContext) =
     context
@@ -158,6 +161,8 @@ object WorkflowExecutionsResource {
       .on(WORKFLOW_VERSION.VID.eq(WORKFLOW_EXECUTIONS.VID))
       .join(USER)
       .on(WORKFLOW_EXECUTIONS.UID.eq(USER.UID))
+      .leftJoin(APPROVER)
+      .on(WORKFLOW_EXECUTIONS.APPROVER_UID.eq(APPROVER.UID))
       .leftJoin(USER_WAREHOUSE)
       .on(USER_WAREHOUSE.WHID.eq(WORKFLOW_EXECUTIONS.WHID))
 
@@ -170,6 +175,11 @@ object WorkflowExecutionsResource {
     WORKFLOW_EXECUTIONS.UID,
     USER.NAME,
     USER.AVATAR,
+    WORKFLOW_EXECUTIONS.AGENT,
+    WORKFLOW_EXECUTIONS.CID,
+    WORKFLOW_EXECUTIONS.TARGET,
+    WORKFLOW_EXECUTIONS.AWAITS_APPROVAL,
+    APPROVER.NAME,
     WORKFLOW_EXECUTIONS.STARTING_TIME,
     WORKFLOW_EXECUTIONS.BOOKMARKED,
     WORKFLOW_EXECUTIONS.NAME,
@@ -198,7 +208,8 @@ object WorkflowExecutionsResource {
             row.get(WORKFLOW_EXECUTIONS.EID).longValue(),
             wid.longValue(),
             Option(row.get(USER_WAREHOUSE.LAKEKEEPER_WAREHOUSE_NAME)),
-            row.get(WORKFLOW_EXECUTIONS.STARTING_TIME).getTime
+            row.get(WORKFLOW_EXECUTIONS.STARTING_TIME).getTime,
+            row.get(WORKFLOW_EXECUTIONS.AWAITS_APPROVAL).booleanValue()
           )
         )
     )
@@ -218,8 +229,13 @@ object WorkflowExecutionsResource {
         vId = row.get(WORKFLOW_EXECUTIONS.VID),
         cuId = row.get(WORKFLOW_EXECUTIONS.CUID),
         whId = row.get(WORKFLOW_EXECUTIONS.WHID),
+        uId = row.get(WORKFLOW_EXECUTIONS.UID),
         userName = row.get(USER.NAME),
         avatar = row.get(USER.AVATAR),
+        agent = row.get(WORKFLOW_EXECUTIONS.AGENT),
+        cId = row.get(WORKFLOW_EXECUTIONS.CID),
+        target = row.get(WORKFLOW_EXECUTIONS.TARGET),
+        approvedBy = row.get(APPROVER.NAME),
         status = status.toByte,
         reason = if (own || granted) row.get(WORKFLOW_EXECUTIONS.OUTCOME_REASON) else null,
         startingTime = row.get(WORKFLOW_EXECUTIONS.STARTING_TIME),
@@ -246,7 +262,8 @@ object WorkflowExecutionsResource {
     val executions = eids.toSeq.distinct.flatMap(eid => ExecutionRecords.find(eid.longValue()))
     executions.find(_.closing.isEmpty).foreach { open =>
       throw new WebApplicationException(
-        s"execution ${open.eid} is still open; kill it first",
+        if (open.awaitsApproval) s"execution ${open.eid} waits for approval; decline it first"
+        else s"execution ${open.eid} is still open; kill it first",
         Response.Status.CONFLICT
       )
     }
@@ -266,6 +283,14 @@ object WorkflowExecutionsResource {
   /**
     * An execution as a workflow's history lists it, for one user.
     *
+    * @param uId            the user it was created for, whose name and picture follow
+    * @param agent          the agent that asked for it for its user, by its name; null for one
+    *                       its user asked for themselves
+    * @param cId            the chat whose message the agent answered when it asked; else null
+    * @param target         the result it runs up to, by its id on the workflow; null for the
+    *                       whole workflow
+    * @param approvedBy     the name of the user who approved it, when an agent had to ask; else
+    *                       null
     * @param status         a code of [[org.apache.texera.dao.WorkflowExecutionStatus]]: how it
     *                       ended, once it is closed; while it is open, what its log shows
     *                       ([[org.apache.texera.web.service.execution.OpenStatus]])
@@ -282,8 +307,13 @@ object WorkflowExecutionsResource {
       vId: Integer,
       cuId: Integer,
       whId: Integer,
+      uId: Integer,
       userName: String,
       avatar: String,
+      agent: String,
+      cId: Integer,
+      target: String,
+      approvedBy: String,
       status: Byte,
       reason: String,
       startingTime: Timestamp,

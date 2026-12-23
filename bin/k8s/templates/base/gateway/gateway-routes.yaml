@@ -158,17 +158,21 @@ spec:
     # Creating an execution asks the compiling service for the workflow's plan, which compiles
     # it and reads the files it scans (the Dashboard waits up to 60s), then links the plan's
     # files and hands the plan to the computing unit, which starts the execution (the Dashboard
-    # waits up to 30s): together they can take longer than Envoy's 15s default. The Dashboard
-    # reaches the compiling service at its own Service and the unit at its pod, not through this
-    # gateway, so no route's timeout applies between them. An exact match outranks the /api
-    # catch-all below, and the method keeps the other /api/executions routes on it. The gateway
-    # sets no limit on the size of the body, the workflow, here or on any other route; neither
-    # does the single-node gateway (bin/single-node/envoy.yaml).
+    # waits up to 30s): together they can take longer than Envoy's 15s default. Approving one
+    # that waits does the same. The Dashboard reaches the compiling service at its own Service
+    # and the unit at its pod, not through this gateway, so no route's timeout applies between
+    # them. An exact match and a regex outrank the /api catch-all below, and the method keeps the
+    # other /api/executions routes on it. The gateway sets no limit on the size of the body, the
+    # workflow, here or on any other route; neither does the single-node gateway
+    # (bin/single-node/envoy.yaml).
     - matches:
         - path:
             type: Exact
             value: /api/executions
           method: POST
+        - path:
+            type: RegularExpression
+            value: "^/api/executions/\\d+/approval$"
       timeouts:
         request: "120s"
       backendRefs:

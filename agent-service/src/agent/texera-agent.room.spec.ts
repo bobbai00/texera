@@ -1575,11 +1575,11 @@ describe("an agent whose executions are asked for in a chat of the catalog", () 
     const created = state.asked.filter(each => each.path === "/api/executions").map(each => each.body);
     expect(created).toHaveLength(2);
     expect(created[0]).toMatchObject({
-      askedIn: { conversation: 41, seq: placeOf("Load the cohort") },
+      agent: { askedIn: { conversation: 41, seq: placeOf("Load the cohort") } },
       approverUid: bob.author.uid,
     });
     // In auto mode nobody is asked, so nobody approved it.
-    expect(created[1]).toMatchObject({ askedIn: { conversation: 41, seq: placeOf("Load it again") } });
+    expect(created[1]).toMatchObject({ agent: { askedIn: { conversation: 41, seq: placeOf("Load it again") } } });
     expect(created[1]).not.toHaveProperty("approverUid");
   });
 });

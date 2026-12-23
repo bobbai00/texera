@@ -125,6 +125,9 @@ class ApplicationConfigSpec extends AnyFlatSpec with Matchers {
     ifUnset("EXECUTION_CLOSING_NEVER_STARTED_AFTER_SECONDS")(
       ApplicationConfig.executionClosingNeverStartedAfterInSecs shouldBe 600
     )
+    ifUnset("EXECUTION_CLOSING_UNAPPROVED_AFTER_SECONDS")(
+      ApplicationConfig.executionClosingUnapprovedAfterInSecs shouldBe 86400
+    )
     ifUnset("EXECUTION_CLOSING_REVISE_VERDICT_FOR_SECONDS")(
       ApplicationConfig.executionClosingReviseVerdictForInSecs shouldBe 3600
     )

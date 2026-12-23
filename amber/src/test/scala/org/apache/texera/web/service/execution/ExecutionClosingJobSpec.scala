@@ -136,6 +136,7 @@ class ExecutionClosingJobSpec
     intervalSeconds = 30,
     lostAfterSeconds = 180,
     neverStartedAfterSeconds = 600,
+    unapprovedAfterSeconds = 86400,
     reviseVerdictForSeconds = 3600,
     resultTtlSeconds = 86400,
     expiryIntervalSeconds = 7200,
@@ -1034,6 +1035,37 @@ class ExecutionClosingJobSpec
 
     an[IllegalStateException] should be thrownBy fixture.job.tick()
     noException should be thrownBy fixture.job.runScheduledTick()
+  }
+
+  // --- never approved ---
+
+  it should "close an execution that waits for approval once nobody has approved it in time, and read no log for it" in {
+    val fixture = new Fixture()
+    val execution = inserted()
+    getDSLContext
+      .update(WORKFLOW_EXECUTIONS)
+      .set(WORKFLOW_EXECUTIONS.AGENT, "Texera Agent")
+      .set(WORKFLOW_EXECUTIONS.AWAITS_APPROVAL, java.lang.Boolean.TRUE)
+      .where(WORKFLOW_EXECUTIONS.EID.eq(Integer.valueOf(execution.eid.toInt)))
+      .execute()
+
+    fixture.clock.set(execution.startingTimeMs + 86399999L)
+    fixture.tick()
+    closingOf(execution) shouldBe None
+
+    fixture.clock.set(execution.startingTimeMs + 86400000L)
+    fixture.tick()
+
+    closingOf(execution) shouldBe Some(
+      ClosingRecord(
+        killed,
+        Some("nobody approved it"),
+        execution.startingTimeMs + 86400000L,
+        fromLog = false
+      )
+    )
+    fixture.readLabelOf(execution) shouldBe false
+    fixture.emails.asScala shouldBe empty
   }
 
   // --- never started ---

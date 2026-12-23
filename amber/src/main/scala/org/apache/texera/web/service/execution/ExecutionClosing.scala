@@ -33,7 +33,8 @@ import org.apache.texera.dao.jooq.generated.enums.WorkflowComputingUnitTerminati
   * a verdict of the Dashboard service's own, when its warehouse is gone, when its computing
   * unit was terminated or shows no sign of life, or when no unit started it in time. A verdict
   * gives way to the log: an execution closed as lost whose log shows an ending later is given
-  * that ending ([[revisable]]).
+  * that ending ([[revisable]]). One that waits for a person to approve it has no log, and is
+  * closed as stopped once its unit is terminated or it has waited long enough.
   */
 object ExecutionClosing {
 
@@ -46,6 +47,7 @@ object ExecutionClosing {
   val UnitLost = "unit lost"
   val UnitTerminated = "unit terminated"
   val NeverStarted = "never started"
+  val Unapproved = "nobody approved it"
   val WarehouseUnavailable = "its warehouse is no longer available"
 
   /**
@@ -68,6 +70,12 @@ object ExecutionClosing {
   def filesNotAttached(why: String): String =
     s"its computing unit was not given its files: ${cut(why)}"
 
+  /** Why an execution that waited for approval is closed once `person` declined it. */
+  def declinedBy(person: String): String = s"declined by $person"
+
+  /** Why an execution that waited for approval is closed once execution `eid` took its place. */
+  def replacedBy(eid: Long): String = s"replaced by execution $eid"
+
   /** `message`, cut to [[ExecutionLogStore.MaxReasonLength]] characters. */
   private def cut(message: String): String = {
     val limit = ExecutionLogStore.MaxReasonLength
@@ -82,6 +90,7 @@ object ExecutionClosing {
     * @param lostAfterSeconds         how long a unit may show no sign of life before its run is
     *                                 closed as lost
     * @param neverStartedAfterSeconds how long an execution may wait for a unit to start it
+    * @param unapprovedAfterSeconds   how long an execution may wait for a person to approve it
     * @param reviseVerdictForSeconds  how long after a verdict the job still reads the log for
     *                                 an ending to put in its place
     * @param resultTtlSeconds         how long after an execution ended its results are kept
@@ -92,6 +101,7 @@ object ExecutionClosing {
       intervalSeconds: Int,
       lostAfterSeconds: Int,
       neverStartedAfterSeconds: Int,
+      unapprovedAfterSeconds: Int,
       reviseVerdictForSeconds: Int,
       resultTtlSeconds: Int,
       expiryIntervalSeconds: Int,
@@ -108,6 +118,10 @@ object ExecutionClosing {
     require(
       neverStartedAfterSeconds >= 0,
       s"execution-closing.never-started-after-seconds must be >= 0 (got $neverStartedAfterSeconds)"
+    )
+    require(
+      unapprovedAfterSeconds >= 0,
+      s"execution-closing.unapproved-after-seconds must be >= 0 (got $unapprovedAfterSeconds)"
     )
     require(
       reviseVerdictForSeconds >= 0,
@@ -131,6 +145,7 @@ object ExecutionClosing {
         intervalSeconds = ApplicationConfig.executionClosingIntervalInSecs,
         lostAfterSeconds = ApplicationConfig.executionClosingLostAfterInSecs,
         neverStartedAfterSeconds = ApplicationConfig.executionClosingNeverStartedAfterInSecs,
+        unapprovedAfterSeconds = ApplicationConfig.executionClosingUnapprovedAfterInSecs,
         reviseVerdictForSeconds = ApplicationConfig.executionClosingReviseVerdictForInSecs,
         resultTtlSeconds = ApplicationConfig.sinkStorageTTLInSecs,
         expiryIntervalSeconds = ApplicationConfig.sinkStorageCleanUpCheckIntervalInSecs,
@@ -179,6 +194,9 @@ object ExecutionClosing {
     */
   case object CloseNeverStarted extends Decision
 
+  /** Nobody approved it, and nobody will: close it as stopped for `reason`. */
+  final case class CloseUnapproved(reason: String) extends Decision
+
   /** Its unit is gone: close it as failed for `reason`, unless the log's rows hold an ending. */
   final case class CheckRowsThenLose(reason: String) extends Decision
 
@@ -195,13 +213,26 @@ object ExecutionClosing {
     warehouse.isDefined != warehousesEnabled
 
   /**
-    * What is decided about `execution` before its lake is read: [[CloseUnavailable]], or None,
-    * when it is to be read and [[decide]] decides.
+    * What is decided about `execution` before its lake is read: [[CloseUnavailable]], or what
+    * is decided about one that waits for a person to approve it, which has nothing in the lake;
+    * None when it is to be read and [[decide]] decides.
+    *
+    * @param nowMs the Dashboard service's clock
     */
-  def withoutReading(execution: ExecutionRecord, settings: Settings): Option[Decision] =
-    Option.when(warehouseUnavailable(execution.warehouse, settings.warehousesEnabled))(
-      CloseUnavailable
-    )
+  def withoutReading(
+      execution: ExecutionRecord,
+      settings: Settings,
+      nowMs: Long
+  ): Option[Decision] =
+    if (warehouseUnavailable(execution.warehouse, settings.warehousesEnabled))
+      Some(CloseUnavailable)
+    else Option.when(execution.awaitsApproval)(waiting(execution, settings, nowMs))
+
+  private def waiting(execution: ExecutionRecord, settings: Settings, nowMs: Long): Decision =
+    if (execution.unitTerminatedAtMs.isDefined) CloseUnapproved(UnitTerminated)
+    else if (nowMs - execution.startingTimeMs >= settings.unapprovedAfterSeconds * 1000L)
+      CloseUnapproved(Unapproved)
+    else Wait
 
   /**
     * What to do about the open `execution`, whose lake a tick read as `read`, and what the job

@@ -201,12 +201,14 @@ class ResultResourceSpec extends DatabaseFlatSpec() {
 
   /**
     * An execution of the workflow, on the owner's computing unit unless `on` says otherwise:
-    * closed with `outcome`, or open while it has none.
+    * closed with `outcome`, or open while it has none. With `unapproved`, an agent asked for it
+    * and nobody approved it.
     */
   private def insertExecution(
       startedBy: User,
       outcome: Option[Short] = Some(Completed),
-      on: Option[Integer] = Some(unit)
+      on: Option[Integer] = Some(unit),
+      unapproved: Boolean = false
   ): Integer = {
     val execution = new WorkflowExecutions
     execution.setVid(vid)
@@ -216,6 +218,8 @@ class ResultResourceSpec extends DatabaseFlatSpec() {
       execution.setOutcome(Short.box(ended))
       execution.setEndedAt(new Timestamp(System.currentTimeMillis()))
     }
+    if (unapproved) execution.setAgent("Texera Agent")
+    execution.setAwaitsApproval(unapproved)
     new WorkflowExecutionsDao(getDSLContext.configuration()).insert(execution)
     execution.getEid
   }
@@ -352,6 +356,13 @@ class ResultResourceSpec extends DatabaseFlatSpec() {
       val eid = insertExecution(owner, Some(outcome))
       getJson(owner, latestExecutionPath).get("eid").asInt shouldBe eid
     }
+  }
+
+  it should "pass over an execution that nobody approved, which never started" in {
+    val finished = insertExecution(owner)
+    insertExecution(owner, Some(Killed), unapproved = true)
+
+    getJson(owner, latestExecutionPath).get("eid").asInt shouldBe finished
   }
 
   it should "answer 404 while the caller has no finished execution" in {

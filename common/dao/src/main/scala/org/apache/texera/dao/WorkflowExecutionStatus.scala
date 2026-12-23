@@ -22,7 +22,8 @@ package org.apache.texera.dao
 /**
   * The codes of an execution's status. No column holds a status: a closed execution's is the
   * outcome of its closing record (`workflow_executions.outcome`, one of [[Ended]]), and an open
-  * one's is read from its log in the lake (`OpenExecutionStatuses` in the Dashboard service).
+  * one's is read from its log in the lake (`OpenExecutionStatuses` in the Dashboard service),
+  * unless it waits for approval ([[Waiting]]), which its row tells.
   * They live beside the table because every service that tells a status needs them. The frontend
   * names them in `frontend-react/src/features/execution/api.ts`.
   */
@@ -33,6 +34,13 @@ object WorkflowExecutionStatus {
     * never be started: nothing that asks for runs in progress counts it.
     */
   val Created: Short = 6
+
+  /**
+    * An agent asked for the execution, and it waits for a person to approve it
+    * (`workflow_executions.awaits_approval`): no computing unit has it, and nothing that asks
+    * for runs in progress counts it.
+    */
+  val Waiting: Short = 7
 
   /** A computing unit has started the execution and is setting its run up. */
   val Initializing: Short = 0

@@ -25,7 +25,7 @@ import org.apache.texera.dao.jooq.generated.Tables._
 import org.apache.texera.dao.jooq.generated.enums.{ResourceKindEnum, UserWarehouseFlavorEnum}
 import org.apache.texera.dao.jooq.generated.tables.daos.{UserDao, WorkflowExecutionsDao}
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
-import org.apache.texera.web.model.http.request.execution.AskedIn
+import org.apache.texera.web.model.http.request.execution.{AskedIn, AskingAgent}
 import org.jooq.JSON
 import org.jooq.exception.DataAccessException
 import org.jooq.impl.{DSL, DefaultExecuteListenerProvider}
@@ -351,7 +351,7 @@ class ExecutionsMetadataPersistServiceSpec
     workflowExecutionsDao.fetchOneByEid(again.id.toInt).getVid shouldBe vid
   }
 
-  it should "name the chat message the agent answered and who approved the run" in {
+  it should "name the agent, the chat message it answered, and who approved the run" in {
     val cid = chatWithMessage()
 
     val (id, _) = ExecutionsMetadataPersistService.insertCreatedExecution(
@@ -362,11 +362,14 @@ class ExecutionsMetadataPersistServiceSpec
       computingUnitId = seededCuid,
       warehouseId = None,
       replayLogRoot = None,
-      askedIn = Some(AskedIn(cid, 1)),
+      target = Some("scan:output-0"),
+      agent = Some(AskingAgent("Texera Agent", askedIn = Some(AskedIn(cid, 1)))),
       approverUid = Some(testUid)
     )
 
     val stored = workflowExecutionsDao.fetchOneByEid(id.id.toInt)
+    stored.getAgent shouldBe "Texera Agent"
+    stored.getTarget shouldBe "scan:output-0"
     stored.getCid shouldBe cid
     stored.getMessageSeq shouldBe 1
     stored.getApproverUid shouldBe testUid
@@ -382,7 +385,7 @@ class ExecutionsMetadataPersistServiceSpec
       computingUnitId = seededCuid,
       warehouseId = None,
       replayLogRoot = None,
-      askedIn = Some(AskedIn(cid, 1))
+      agent = Some(AskingAgent("Texera Agent", askedIn = Some(AskedIn(cid, 1))))
     )
 
     getDSLContext.deleteFrom(RESOURCE).where(RESOURCE.RID.eq(cid)).execute()

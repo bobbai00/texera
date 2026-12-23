@@ -65,7 +65,9 @@ final case class ClosingRecord(
   * @param uid                the user who created it
   * @param warehouse          the name of the warehouse it writes into; None when its row names
   *                           none, or names one that was deleted since
-  * @param startingTimeMs     when it was created, in epoch milliseconds
+  * @param startingTimeMs     when it was created, or approved, in epoch milliseconds
+  * @param awaitsApproval     whether a person has to approve it before it runs: while it is open, it
+  *                           waits for that and no unit has it, and once it is closed, nobody did
   * @param notification       where its email goes, as JSON; None sends none
   * @param closing            how it ended; None while it is open
   * @param resultsExpiredAtMs when its results and its console output were dropped, in epoch
@@ -78,6 +80,7 @@ final case class ExecutionRecord(
     cuid: Option[Int],
     warehouse: Option[String],
     startingTimeMs: Long,
+    awaitsApproval: Boolean,
     notification: Option[String],
     unitTerminatedAtMs: Option[Long],
     unitTerminationReason: Option[WorkflowComputingUnitTerminationReasonEnum],
@@ -267,6 +270,88 @@ object ExecutionRecords {
     }
   }
 
+  /** Has open execution `eid` wait for a person to approve it. */
+  def awaitApproval(eid: Long): Unit =
+    context
+      .update(WORKFLOW_EXECUTIONS)
+      .set(WORKFLOW_EXECUTIONS.AWAITS_APPROVAL, java.lang.Boolean.TRUE)
+      .where(rowOf(eid).and(WORKFLOW_EXECUTIONS.ENDED_AT.isNull))
+      .execute()
+
+  /**
+    * Has execution `eid`, which waits for a person to approve it, approved by user `approverUid`
+    * at `atMs`. What counts from its creation, such as how long a unit may take to start it,
+    * counts from then on.
+    *
+    * @return whether this call approved it: it waited still
+    */
+  def approve(eid: Long, approverUid: Int, atMs: Long): Boolean =
+    context
+      .update(WORKFLOW_EXECUTIONS)
+      .set(WORKFLOW_EXECUTIONS.AWAITS_APPROVAL, java.lang.Boolean.FALSE)
+      .set(WORKFLOW_EXECUTIONS.APPROVER_UID, Integer.valueOf(approverUid))
+      .set(WORKFLOW_EXECUTIONS.STARTING_TIME, timeOf(atMs))
+      .where(rowOf(eid).and(waits))
+      .execute() == 1
+
+  /**
+    * Closes execution `eid`, which waits for a person to approve it, as stopped at `atMs` for
+    * `reason`.
+    *
+    * @return whether this call closed it: it waited still
+    */
+  def closeUnapproved(eid: Long, reason: String, atMs: Long): Boolean =
+    closeWaiting(rowOf(eid), reason, atMs) == 1
+
+  /**
+    * Closes what `agent` asked for, for user `uid`, of workflow `wid` before execution `eid` and
+    * that waits for a person to approve it, as stopped at `atMs` for `reason`.
+    */
+  def closeUnapprovedBefore(
+      eid: Long,
+      wid: Long,
+      uid: Int,
+      agent: String,
+      reason: String,
+      atMs: Long
+  ): Unit =
+    closeWaiting(
+      WORKFLOW_EXECUTIONS.EID
+        .lt(Integer.valueOf(Math.toIntExact(eid)))
+        .and(WORKFLOW_EXECUTIONS.UID.eq(Integer.valueOf(uid)))
+        .and(WORKFLOW_EXECUTIONS.AGENT.eq(agent))
+        .and(
+          WORKFLOW_EXECUTIONS.VID.in(
+            DSL
+              .select(WORKFLOW_VERSION.VID)
+              .from(WORKFLOW_VERSION)
+              .where(WORKFLOW_VERSION.WID.eq(Integer.valueOf(Math.toIntExact(wid))))
+          )
+        ),
+      reason,
+      atMs
+    )
+
+  /**
+    * Closes the executions that meet `condition` and wait for a person to approve them, as
+    * stopped at `atMs` for `reason`. Each is marked to hold no results, as one that no unit
+    * started is ([[close]]): it has no plan, so it recorded none.
+    *
+    * @return how many it closed
+    */
+  private def closeWaiting(condition: Condition, reason: String, atMs: Long): Int = {
+    val endedAt = timeOf(atMs)
+    context
+      .update(WORKFLOW_EXECUTIONS)
+      .set(WORKFLOW_EXECUTIONS.OUTCOME, Short.box(WorkflowExecutionStatus.Killed))
+      .set(WORKFLOW_EXECUTIONS.OUTCOME_REASON, reason)
+      .set(WORKFLOW_EXECUTIONS.ENDED_AT, endedAt)
+      .set(WORKFLOW_EXECUTIONS.RESULTS_EXPIRED_AT, endedAt)
+      .set(WORKFLOW_EXECUTIONS.STORED_BYTES, Long.box(0L))
+      .where(condition.and(waits))
+      .execute()
+  }
+
   /**
     * Replaces the verdict execution `eid` was closed by with the ending its log holds, unless
     * its outcome is from its log already, or its results are marked expired.
@@ -365,6 +450,10 @@ object ExecutionRecords {
   private def rowOf(eid: Long): Condition =
     WORKFLOW_EXECUTIONS.EID.eq(Integer.valueOf(Math.toIntExact(eid)))
 
+  /** The condition that a row is one of an execution that waits for a person to approve it. */
+  private def waits: Condition =
+    WORKFLOW_EXECUTIONS.AWAITS_APPROVAL.isTrue.and(WORKFLOW_EXECUTIONS.ENDED_AT.isNull)
+
   /**
     * The condition that a row is closed and its results are not marked expired; with
     * `pastAge`, also that they are past that age.
@@ -405,6 +494,7 @@ object ExecutionRecords {
         WORKFLOW_EXECUTIONS.CUID,
         USER_WAREHOUSE.LAKEKEEPER_WAREHOUSE_NAME,
         WORKFLOW_EXECUTIONS.STARTING_TIME,
+        WORKFLOW_EXECUTIONS.AWAITS_APPROVAL,
         WORKFLOW_EXECUTIONS.NOTIFICATION,
         WORKFLOW_COMPUTING_UNIT.TERMINATE_TIME,
         WORKFLOW_COMPUTING_UNIT.TERMINATION_REASON,
@@ -434,6 +524,7 @@ object ExecutionRecords {
       cuid = Option(row.get(WORKFLOW_EXECUTIONS.CUID)).map(_.intValue()),
       warehouse = Option(row.get(USER_WAREHOUSE.LAKEKEEPER_WAREHOUSE_NAME)),
       startingTimeMs = row.get(WORKFLOW_EXECUTIONS.STARTING_TIME).getTime,
+      awaitsApproval = row.get(WORKFLOW_EXECUTIONS.AWAITS_APPROVAL).booleanValue(),
       notification = Option(row.get(WORKFLOW_EXECUTIONS.NOTIFICATION)),
       unitTerminatedAtMs = Option(row.get(WORKFLOW_COMPUTING_UNIT.TERMINATE_TIME)).map(_.getTime),
       unitTerminationReason = Option(row.get(WORKFLOW_COMPUTING_UNIT.TERMINATION_REASON)),

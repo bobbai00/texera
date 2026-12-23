@@ -25,7 +25,7 @@ import org.apache.texera.dao.SqlServer.withTransaction
 import org.apache.texera.dao.SqlServer
 import org.apache.texera.dao.jooq.generated.Tables.WORKFLOW_EXECUTIONS
 import org.apache.texera.dao.jooq.generated.enums.OutputModeEnum
-import org.apache.texera.web.model.http.request.execution.AskedIn
+import org.apache.texera.web.model.http.request.execution.AskingAgent
 import org.apache.texera.web.resource.dashboard.user.workflow.WorkflowVersionResource.keep
 
 import java.net.URI
@@ -60,8 +60,11 @@ object ExecutionsMetadataPersistService {
     * @param replayLogRoot      where runs keep their replay logs; None when they keep none
     * @param notification       where the email about how the run ended goes, as JSON
     *                           `{"email", "workflowName", "workflowUrl"}`; None sends none
-    * @param askedIn            the chat message the agent answered by asking for the execution
-    * @param approverUid        who approved the execution the agent asked for
+    * @param target             the result the execution runs up to, by its id on the workflow; None
+    *                           for the whole workflow
+    * @param agent              the agent that asked for it for `uid`; None for one they asked for
+    *                           themselves
+    * @param approverUid        who approved it before it was asked for
     * @return the execution's id, and where it writes its replay log
     */
   def insertCreatedExecution(
@@ -73,15 +76,19 @@ object ExecutionsMetadataPersistService {
       warehouseId: Option[Int],
       replayLogRoot: Option[URI],
       notification: Option[String] = None,
-      askedIn: Option[AskedIn] = None,
+      target: Option[String] = None,
+      agent: Option[AskingAgent] = None,
       approverUid: Option[Int] = None
   ): (ExecutionIdentity, Option[URI]) =
     withTransaction(context) { transaction =>
       val vid = keep(transaction, Math.toIntExact(workflowId.id), ran)
+      val askedIn = agent.flatMap(_.askedIn)
       val insert = transaction
         .insertInto(WORKFLOW_EXECUTIONS)
         .set(WORKFLOW_EXECUTIONS.VID, vid)
+        .set(WORKFLOW_EXECUTIONS.TARGET, target.orNull)
         .set(WORKFLOW_EXECUTIONS.UID, uid)
+        .set(WORKFLOW_EXECUTIONS.AGENT, agent.map(_.name).orNull)
         .set(
           WORKFLOW_EXECUTIONS.CID,
           askedIn.map(asked => Integer.valueOf(asked.conversation)).orNull

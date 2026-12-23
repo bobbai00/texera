@@ -225,6 +225,7 @@ class ExecutionRecordsSpec
       cuid = Some(liveCuid),
       warehouse = None,
       startingTimeMs = createdAtMs,
+      awaitsApproval = false,
       notification = Some("""{"email":"creator@example.com"}"""),
       unitTerminatedAtMs = None,
       unitTerminationReason = None,
@@ -595,6 +596,77 @@ class ExecutionRecordsSpec
       unstartable = true
     )
     record(eid).closing shouldBe None
+  }
+
+  // --- approval ---
+
+  /** An execution that waits for a person to approve it: `agent` asked for it for `uid`. */
+  private def insertWaiting(
+      agent: String = "Texera Agent",
+      wid: Int = testWid,
+      uid: Int = creatorUid
+  ): Long = {
+    val eid = insertExecution(wid = wid, uid = uid)
+    getDSLContext
+      .update(WORKFLOW_EXECUTIONS)
+      .set(WORKFLOW_EXECUTIONS.AGENT, agent)
+      .where(WORKFLOW_EXECUTIONS.EID.eq(Integer.valueOf(eid.toInt)))
+      .execute()
+    ExecutionRecords.awaitApproval(eid)
+    eid
+  }
+
+  "ExecutionRecords.approve" should "approve an execution that waits, once, from when it counts as created" in {
+    val eid = insertWaiting()
+    record(eid).awaitsApproval shouldBe true
+
+    ExecutionRecords.approve(eid, ownerUid, createdAtMs + 5000L) shouldBe true
+
+    record(eid).awaitsApproval shouldBe false
+    record(eid).startingTimeMs shouldBe createdAtMs + 5000L
+    row(eid).getApproverUid shouldBe ownerUid
+    ExecutionRecords.approve(eid, grantedUid, createdAtMs + 6000L) shouldBe false
+    ExecutionRecords.closeUnapproved(eid, "declined by someone", createdAtMs + 6000L) shouldBe false
+    row(eid).getApproverUid shouldBe ownerUid
+    record(eid).closing shouldBe None
+  }
+
+  it should "approve none that waits for nobody, or that is closed" in {
+    ExecutionRecords.approve(insertExecution(), ownerUid, createdAtMs) shouldBe false
+    val declined = insertWaiting()
+    ExecutionRecords.closeUnapproved(declined, "declined by someone", createdAtMs + 5000L) shouldBe
+      true
+
+    ExecutionRecords.approve(declined, ownerUid, createdAtMs + 6000L) shouldBe false
+    record(declined).closing shouldBe
+      Some(ClosingRecord(killed, Some("declined by someone"), createdAtMs + 5000L, false))
+    record(declined).resultsExpiredAtMs shouldBe Some(createdAtMs + 5000L)
+  }
+
+  "ExecutionRecords.closeUnapprovedBefore" should "close what the agent asked for before, for the person, of the workflow, and that waits" in {
+    val before = insertWaiting()
+    val started = insertExecution()
+    val others = Seq(
+      insertWaiting(agent = "claude-code"),
+      insertWaiting(uid = ownerUid),
+      insertWaiting(wid = publicWid)
+    )
+    val eid = insertWaiting()
+    val after = insertWaiting()
+
+    ExecutionRecords.closeUnapprovedBefore(
+      eid,
+      testWid,
+      creatorUid,
+      "Texera Agent",
+      s"replaced by execution $eid",
+      createdAtMs + 5000L
+    )
+
+    record(before).closing.flatMap(_.reason) shouldBe Some(s"replaced by execution $eid")
+    (Seq(started, eid, after) ++ others).foreach { open =>
+      withClue(s"$open: ")(record(open).closing shouldBe None)
+    }
   }
 
   "ExecutionRecords.setStoredBytes" should "record what the execution's tables hold" in {

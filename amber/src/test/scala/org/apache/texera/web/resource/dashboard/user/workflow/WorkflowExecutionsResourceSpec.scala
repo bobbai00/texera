@@ -101,7 +101,6 @@ import java.util.UUID
 import java.util.concurrent.{ConcurrentHashMap, ConcurrentLinkedQueue, TimeUnit}
 import scala.collection.mutable.ArrayBuffer
 import scala.concurrent.duration.DurationInt
-import scala.concurrent.{Await, ExecutionContext, Future}
 import scala.jdk.CollectionConverters._
 import scala.util.Try
 
@@ -244,7 +243,8 @@ class WorkflowExecutionsResourceSpec
 
   /**
     * An execution of the test workflow, open unless `endedOffsetMillis` says how long ago it
-    * was closed, as `outcome` for `outcomeReason`.
+    * was closed, as `outcome` for `outcomeReason`. With `waitsFor`, that agent asked for it and a
+    * person has to approve it.
     */
   private def insertExecution(
       name: String = s"Execution-${UUID.randomUUID().toString.substring(0, 8)}",
@@ -255,12 +255,17 @@ class WorkflowExecutionsResourceSpec
       outcomeReason: String = null,
       cuid: Integer = null,
       whid: Integer = null,
-      uid: Integer = testUser.getUid
+      uid: Integer = testUser.getUid,
+      waitsFor: Option[String] = None
   ): WorkflowExecutions = {
     val execution = new WorkflowExecutions
     execution.setVid(testVersion.getVid)
     execution.setUid(uid)
     execution.setLogLocation(logLocation)
+    waitsFor.foreach { agent =>
+      execution.setAgent(agent)
+      execution.setAwaitsApproval(true)
+    }
     val now = System.currentTimeMillis()
     execution.setStartingTime(new Timestamp(now - startOffsetMillis))
     endedOffsetMillis.foreach { off =>
@@ -534,6 +539,20 @@ class WorkflowExecutionsResourceSpec
       assert(hasRow(open))
       assert(binariesDeletedFor.isEmpty)
     } finally Seq(closed, open).foreach(execution => expiry.dropAll(execution.getEid.longValue()))
+  }
+
+  it should "refuse to delete an execution that waits for approval, with 409" in {
+    val waiting = insertExecution(waitsFor = Some("Texera Agent"))
+
+    val refused = intercept[WebApplicationException] {
+      WorkflowExecutionsResource.removeAllExecutionFiles(Array(waiting.getEid), expiry)
+    }
+
+    assert(refused.getResponse.getStatus == 409)
+    assert(
+      refused.getMessage == s"execution ${waiting.getEid} waits for approval; decline it first"
+    )
+    assert(hasRow(waiting))
   }
 
   it should "keep the row of an execution whose tables could not be dropped, to find them by" in {
@@ -863,6 +882,41 @@ class WorkflowExecutionsResourceSpec
       assert(entry.status == WorkflowExecutionStatus.Created.toByte)
       assert(entry.completionTime == execution.getStartingTime)
     }
+  }
+
+  it should "answer an execution that waits for approval as waiting, with the agent that asked for it and no read of the lake" in {
+    grantReadAccess()
+    val waiting = insertExecution(waitsFor = Some("Texera Agent"))
+    waiting.setTarget("filter:output-0")
+    workflowExecutionsDao.update(waiting)
+    val before = labelsRead.size
+
+    val entry = entryOf(waiting)
+
+    assert(entry.status == WorkflowExecutionStatus.Waiting.toByte)
+    assert(entry.uId == testUser.getUid)
+    assert(entry.agent == "Texera Agent")
+    assert(entry.target == "filter:output-0")
+    assert(entry.cId == null)
+    assert(entry.approvedBy == null)
+    assert(entry.completionTime == waiting.getStartingTime)
+    assert(labelsRead.size == before)
+    val asked = entryOf(insertExecution())
+    assert(asked.agent == null && asked.target == null && asked.approvedBy == null)
+  }
+
+  it should "name who approved an execution beside the user it was created for" in {
+    grantReadAccess()
+    val approved = insertExecution(waitsFor = Some("Claude Code"))
+    approved.setAwaitsApproval(false)
+    approved.setApproverUid(workflowOwnerUid)
+    workflowExecutionsDao.update(approved)
+
+    val entry = entryOf(approved)
+
+    assert(entry.userName == testUser.getName)
+    assert(entry.agent == "Claude Code")
+    assert(entry.approvedBy == "workflow_owner")
   }
 
   // A state's time is from its unit's clock, and the history subtracts the start from it.

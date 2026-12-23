@@ -108,7 +108,9 @@ import org.apache.texera.dao.jooq.generated.tables.pojos.{User, WorkflowExecutio
 import org.apache.texera.resource.Environments
 import org.apache.texera.web.model.http.request.execution.{
   AskedIn,
+  AskingAgent,
   CreateExecutionRequest,
+  ExecutionApprovalRequest,
   ReplayExecutionInfo,
   SavedResultsRequest
 }
@@ -136,12 +138,16 @@ import org.apache.texera.web.service.execution.ComputingUnitClient.{
 }
 import org.apache.texera.web.service.execution.FileServiceClient.{AttachRefused, AttachUnanswered}
 import org.apache.texera.web.service.execution.RecordingFileService.Attached
-import org.apache.texera.web.service.execution.WorkflowCompilingService.CompileRefused
+import org.apache.texera.web.service.execution.WorkflowCompilingService.{
+  CompileRefused,
+  PlanRequest
+}
 import org.apache.texera.web.service.execution.{
   ClosingRecord,
   ComputingUnitClient,
   CostHintsLoader,
   CreatedExecution,
+  ExecutionApprovals,
   ExecutionCatalogAccess,
   ExecutionCloser,
   ExecutionClosing,
@@ -641,8 +647,22 @@ class ExecutionResourceSpec
       uid: Int = creatorUid,
       creator: FixtureCreator = new FixtureCreator()
   ): Response =
-    new ExecutionResource(creator, new OperatorUpdates())
+    resource(creator)
       .create(request, sessionUser(uid), uriInfo, FixtureCompilingService.authorizationOf(uid))
+
+  /** The resource, whose executions `creator` creates, and starts once they are approved. */
+  private def resource(
+      creator: FixtureCreator = new FixtureCreator(),
+      records: ExecutionRecordReader = new ExecutionRecordReader(),
+      savedResults: SavedResultLookup = new SavedResultLookup()
+  ): ExecutionResource =
+    new ExecutionResource(
+      creator,
+      new ExecutionApprovals(creator),
+      new OperatorUpdates(),
+      records,
+      savedResults
+    )
 
   private def named[T <: LogicalOp](op: T, id: String): T = {
     op.setOperatorId(id)
@@ -1494,15 +1514,20 @@ class ExecutionResourceSpec
     OperatorExecutions.of(execution.eid) shouldBe Map("scan" -> false, "search" -> false)
   }
 
-  it should "name the chat message the agent answered, and who approved the run" in {
+  /** The app's agent, as it asks for a run by answering message `seq` of chat `cid`. */
+  private def answering(cid: Int, seq: Int = 1): Option[AskingAgent] =
+    Some(AskingAgent("Texera Agent", askedIn = Some(AskedIn(cid, seq))))
+
+  it should "name the agent, the chat message it answered, and who approved the run" in {
     val cid = chatWithMessageOf(creatorUid)
     ResourceFixtures.share(getDSLContext, cid, readerUid, PrivilegeEnum.WRITE)
 
     val execution = created(
-      post(request().copy(askedIn = Some(AskedIn(cid, 1)), approverUid = Some(readerUid)))
+      post(request().copy(agent = answering(cid), approverUid = Some(readerUid)))
     )
 
     val stored = row(execution.eid)
+    stored.getAgent shouldBe "Texera Agent"
     stored.getCid shouldBe cid
     stored.getMessageSeq shouldBe 1
     stored.getApproverUid shouldBe readerUid
@@ -1510,20 +1535,19 @@ class ExecutionResourceSpec
 
   it should "refuse a chat message that is not the user's own, in a chat they may write in, and an approver who may not write there" in {
     val cid = chatWithMessageOf(creatorUid)
-    val asked = Some(AskedIn(cid, 1))
-    val readers = request(cuid = readerCuid).copy(askedIn = asked)
+    val readers = request(cuid = readerCuid).copy(agent = answering(cid))
 
     // The reader may not write in the chat, and then may, but the message is not theirs.
     refused(400)(post(readers, uid = readerUid)) should include(s"chat $cid")
     ResourceFixtures.share(getDSLContext, cid, readerUid, PrivilegeEnum.WRITE)
     refused(400)(post(readers, uid = readerUid)) should include("not one you sent")
     // A message the chat does not hold.
-    refused(400)(post(request().copy(askedIn = Some(AskedIn(cid, 9))))) should include(
+    refused(400)(post(request().copy(agent = answering(cid, seq = 9)))) should include(
       "not one you sent"
     )
     // Someone who may not write in the chat did not approve the run, and only a run asked for
     // in a chat is approved by anyone.
-    refused(400)(post(request().copy(askedIn = asked, approverUid = Some(strangerUid))))
+    refused(400)(post(request().copy(agent = answering(cid), approverUid = Some(strangerUid))))
     refused(400)(post(request().copy(approverUid = Some(readerUid)))) should include(
       "approved"
     )
@@ -1573,7 +1597,7 @@ class ExecutionResourceSpec
       noAddress.getUser.setEmail(email)
       val fixture = new FixtureCreator()
 
-      val response = new ExecutionResource(fixture, new OperatorUpdates())
+      val response = resource(fixture)
         .create(
           request(emailNotificationEnabled = true),
           noAddress,
@@ -2810,9 +2834,9 @@ class ExecutionResourceSpec
   it should "refuse a user who may not read the workflow" in {
     refused(403) {
       post(request(cuid = strangerCuid), uid = strangerUid)
-    } shouldBe s"You do not have access to workflow $testWid."
+    } shouldBe s"You may not read workflow $testWid."
     // Nor a workflow that does not exist.
-    refused(403)(post(request(wid = 9698))) shouldBe "You do not have access to workflow 9698."
+    refused(403)(post(request(wid = 9698))) shouldBe "You may not read workflow 9698."
   }
 
   it should "refuse a user who may not run workflows on the unit" in {
@@ -2981,7 +3005,7 @@ class ExecutionResourceSpec
     val sent = SavedResultsRequest(testWid, TestUtils.sentWorkflow(searchPlan()), None)
     val authorization = FixtureCompilingService.authorizationOf(readerUid)
 
-    new ExecutionResource(new FixtureCreator(), new OperatorUpdates(), savedResults = lookup)
+    resource(savedResults = lookup)
       .findSavedResults(sent, sessionUser(readerUid), authorization) shouldBe found.toList
 
     asked.toList shouldBe List((sent, Integer.valueOf(readerUid), authorization))
@@ -3001,7 +3025,7 @@ class ExecutionResourceSpec
   /** The resource, reading what executions recorded through `records`. */
   private def recorded(
       records: ExecutionRecordReader = new ExecutionRecordReader(warehousesEnabled = false)
-  ): ExecutionResource = new ExecutionResource(new FixtureCreator(), new OperatorUpdates(), records)
+  ): ExecutionResource = resource(records = records)
 
   /** When execution `eid` was created, as its row says. */
   private def createdAt(eid: Long): Long = row(eid).getStartingTime.getTime
@@ -3676,6 +3700,72 @@ class ExecutionResourceSpec
         route.getAnnotation(classOf[javax.annotation.security.RolesAllowed]).value().toSet shouldBe
           Set("REGULAR", "ADMIN")
     }
+  }
+
+  // --- approving and declining ---
+
+  "Answering a run that waits" should "answer 200 with its id, started when it is approved and stopped when it is declined" in {
+    val waiting = Some(AskingAgent("Texera Agent", awaitsApproval = true))
+    val reader = sessionUser(readerUid)
+    // The reader's own runs, which they may answer though they may not change the workflow.
+    def asked(): Long =
+      post(request(cuid = readerCuid).copy(agent = waiting), uid = readerUid).getEntity
+        .asInstanceOf[CreateExecutionResponse]
+        .eid
+    def answer(eid: Long, approved: Boolean): Response =
+      resource().answerApproval(eid, ExecutionApprovalRequest(approved), reader)
+
+    val approved = asked()
+    val started = answer(approved, approved = true)
+    (started.getStatus, started.getEntity) shouldBe ((200, CreateExecutionResponse(approved)))
+    handedOver.planOf(approved) should not be None
+
+    val declined = asked()
+    answer(declined, approved = false).getStatus shouldBe 200
+    row(declined).getOutcome shouldBe WorkflowExecutionStatus.Killed
+
+    intercept[BadRequestException](resource().answerApproval(declined, null, reader))
+  }
+
+  it should "answer with each operator's error when the workflow compiles no longer" in {
+    val waiting = Some(AskingAgent("Texera Agent", awaitsApproval = true))
+    val eid = post(request().copy(agent = waiting)).getEntity
+      .asInstanceOf[CreateExecutionResponse]
+      .eid
+    val broken = new FixtureCreator(
+      compiling = Some(new FixtureCompilingService() {
+        override def planToRun(
+            request: PlanRequest,
+            authorization: String,
+            deadline: FiniteDuration
+        ): String = throw new CompileRefused(400, "It does not compile.", Map("scan" -> boom))
+      })
+    )
+
+    val failure = compileFailure(
+      resource(broken)
+        .answerApproval(eid, ExecutionApprovalRequest(approved = true), sessionUser(creatorUid))
+    )
+
+    failure.eid shouldBe eid
+    failure.operatorErrors.keySet shouldBe Set("scan")
+    row(eid).getOutcome shouldBe WorkflowExecutionStatus.Failed
+  }
+
+  "A run an agent asks for" should "be read with the agent, the chat message and whether it waits, each left out or not" in {
+    def agentIn(agent: String): Option[AskingAgent] =
+      dashboardMapper
+        .readValue(
+          s"""{"wid": 12, "computingUnitId": 3, "workflow": {}, "agent": $agent}""",
+          classOf[CreateExecutionRequest]
+        )
+        .agent
+
+    agentIn("""{"name": "claude-code"}""") shouldBe Some(AskingAgent("claude-code"))
+    agentIn(
+      """{"name": "Texera Agent", "askedIn": {"conversation": 7, "seq": 3}, "awaitsApproval": true}"""
+    ) shouldBe Some(AskingAgent("Texera Agent", Some(AskedIn(7, 3)), awaitsApproval = true))
+    agentIn("null") shouldBe None
   }
 
   // --- as written ---
