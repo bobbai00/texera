@@ -141,19 +141,20 @@ Choices made while building, which the design leaves open and nobody has confirm
 The prototype's demo (`bin/texera-2-0/examples/diabetes`, with a README of its own) runs in the React app's workflow
 editor. What is built:
 
-1. Chat: The editor has an Agent panel. A chat of a workflow is for everyone who may open the workflow: they see the
-   same messages, each under its author's name, and the agent's answer as it arrives. The agent answers one person at
-   a time. A chat lives in the agent service's memory. A chat can also start on the start page, with no workflow
-   ([Starting From A Chat](#starting-from-a-chat)), and becomes the workflow's when the agent
+1. Chat: The editor has an Agent panel. A chat is a conversation of the catalog
+   ([Unified Resources](#unified-resources-shared-chats-and-the-result-cache)): its creator's until they share it.
+   Those it is shared with see the same messages, each under its author's name, and the agent's answer as it arrives,
+   and whoever may write in it asks too. The agent answers one person at a time. A chat can also start on the start
+   page, with no workflow ([Starting From A Chat](#starting-from-a-chat)), and becomes the workflow's when the agent
    starts one.
 2. Cards and picks: The agent shows the datasets and models it finds as cards. A card's button puts it with the next
    message, and the agent receives it as a reference with its owner, version and path.
 3. Questions: The agent can end an answer on a question whose choices are buttons, such as which computing unit to
    execute on when the person has several.
-4. Editing in the room: With `SHARED_EDITING_ENDPOINT` set, the agent reads the workflow from its room on the shared
-   editing service before each step and sends what it changed after each. An operator is on everyone's canvas as soon
-   as the agent adds it, the agent is among the people on the workflow, and the editor follows it until the viewer
-   moves. The room saves the workflow; the agent no longer saves it through the Dashboard Service.
+4. Editing in the room: Since step 5 of the new workflow ([Where Step 5 Stands](#where-step-5-stands)) the agent reads,
+   changes and executes a workflow with the contract's tools, which the shared editing service does in the workflow's
+   room. An operation is on everyone's canvas as soon as the agent adds it, the agent is among the people on the
+   workflow, and the editor of the person it works for follows it until they move. The room saves the workflow.
 5. Applying a model: The agent reads the model's file with a File Scan and loads it in a two-input Python UDF. The
    canvas shows the dataset's and the model's chips above the scans, and the execution's results below.
 6. A file brought to the chat: The paperclip makes the file a dataset of the user's and puts it with the message.
@@ -167,16 +168,16 @@ Where the code is:
 | Concern | Files |
 | --- | --- |
 | The chat panel | `frontend-react/src/features/agent/` (`protocol.ts`, `chat-client.ts`, `turns.ts`, `use-agent-chat.ts`, `components/`) |
-| The panel in the editor, and following the agent | `frontend-react/src/routes/_signed-in/workflows/$workflowId.tsx`, `workflow-editor.tsx` (`agent`, `guide`) |
+| The panel in the editor, and following the agent | `frontend-react/src/routes/_anyone/workflows/$workflowId.tsx`, `workflow-editor.tsx` (`agent`), `use-following.ts` |
 | A file as a dataset | `frontend-react/src/features/dataset/file-dataset.ts` |
-| The rooms' HTTP API | `frontend-react/shared-editing-service/room-api.ts`, `server.ts` (`onRequest`) |
+| What the shared editing service does for an agent | `frontend-react/shared-editing-service/api.ts`, with `graph-api.ts`, `execution-api.ts` and `operator-types.ts` |
 | Applying only what changed | `frontend-react/src/lib/workflow/document.ts` (`applyChanges`) |
 | Chats and their socket | `agent-service/src/chat/` (`chat.ts`, `chat-routes.ts`), `src/types/chat.ts` |
 | The start page and its move | `frontend-react/src/features/agent/components/start-chat.tsx`, `start-deck.tsx`, `chat-body.tsx`, `use-own-chat.ts`; `src/routes/_signed-in/_dashboard/index.tsx` |
 | Starting a workflow | `agent-service/src/agent/tools/conversation-tools.ts` (`start_workflow`), `texera-agent.ts` (`startWorkflow`) |
-| The agent in a room | `agent-service/src/agent/texera-agent.ts` (`readFromRoom`, `writeToRoom`, `showInRoom`), `src/api/room-api.ts` |
+| The agents at work in a room | `frontend-react/shared-editing-service/agents.ts` |
 | Datasets, models, files and units | `agent-service/src/api/resource-api.ts`, `src/agent/tools/resource-tools.ts`, `conversation-tools.ts` |
-| What the agent is told | `agent-service/src/agent/prompts.ts` (`CONVERSATION_INSTRUCTIONS`), `src/agent/util/context-utils.ts` |
+| What the agent is told | `agent-service/src/agent/prompts.ts`, `src/skills/`, `src/agent/util/context-utils.ts` |
 | MCP servers | `agent-service/src/mcp/mcp-tools.ts`, `bio-mcp-service/` |
 | The demo's data | `bin/texera-2-0/examples/diabetes/` (`prepare.py`, `load.py`, `README.md`) |
 | The test stack | `frontend-react/e2e/stack/compose.yml`, `litellm-config.yaml` |
@@ -184,16 +185,14 @@ Where the code is:
 
 Choices made while building, which nobody has confirmed yet:
 
-1. The routes: The chats are at `/api/agents/chats`, each with a socket. A call about a workflow's chat checks that
-   the token's user may open the workflow; a chat without a workflow is its creator's alone.
-2. The rooms' API: `GET /rooms/<wid>`, `POST /rooms/<wid>/changes` with what the agent started from and what it made,
-   and `PUT /rooms/<wid>/presence`. The service makes only the difference, so a person's edit to another operator in
-   the meantime stays. A change someone may not make is refused, and the agent is told that the workflow was not
-   changed.
-3. Placing: In a chat the agent places only the operator it adds, one card-sized step from what feeds it, and leaves
-   the rest where people put them.
-4. Models: The test stack's LiteLLM lists Claude Sonnet 5.5 and Claude Haiku 4.5, and the chat's first message
-   chooses between them.
+1. The routes: Each chat has a socket at the agent service, `/api/agents/chats/<rid>/socket`, its only route. Who may
+   read a chat and write in it is the catalog's to say.
+2. A change of the agent's makes only the difference, so a person's edit to another operation in the meantime stays. A
+   change someone may not make is refused, and the agent is told that the workflow was not changed.
+3. Placing: Only the operation the agent adds is placed, one step from what it reads, and the rest stays where people
+   put it.
+4. Models: The test stack's LiteLLM lists Claude Haiku 5.5, Claude Sonnet 5.5 and Claude Haiku 4.5, and the chat's
+   first message chooses among them; the first is the one a chat has unless it chooses.
 5. The model's file: The agent reads a model as a file, with a `FileScan`, as its skill says (`using-models.md`). A
    parameter of a UDF's code can give the code the model's folder instead, on Docker too
    ([The File Space](#the-file-space), item 12); the agent's skills do not use that yet.
@@ -357,10 +356,8 @@ two in 5.0, and the brain-imaging demo in 4.0.
 | Without a workflow | its creator | the start page, `/?chat=<id>` |
 | With a workflow | everyone who may open the workflow | the workflow's editor, in its Agent panel |
 
-The chats are one collection of the agent service, which replaces `/api/agents/workflows/<wid>/chats`:
-`GET /api/agents/chats?workflowId=<wid>` (a workflow's chats; without it, the caller's own),
-`POST /api/agents/chats {modelType, workflowId?}`, `DELETE /api/agents/chats/<id>` (its creator), and the socket
-`/api/agents/chats/<id>/socket`.
+The chats were one collection of the agent service then. They are conversations of the catalog now (the next part), and
+the agent service has only their sockets, `/api/agents/chats/<rid>/socket`.
 
 ## Unified Resources, Shared Chats And The Result Cache
 
@@ -555,9 +552,9 @@ private to its author's account), from five points the user raised that day.
    Agent panel alike (`frontend-react/src/components/use-follow-end.ts`). Only the reader stops that, by scrolling up,
    and "Latest" brings the end back; a new message is always brought into view.
 3. Batch edits and parallel tool calls: the agent changes the workflow with `edit_workflow`, one batch checked as a
-   whole and made as one change, each operator written with the ports it reads from (`inputs: { "0": ["op1"] }`), and
-   the batch is executed once; `execute_workflow` executes the workflow again without changing it. Lookups written in
-   one step are executed at the same time, and a change alone, in the place it was written
+   whole and made as one change, each operator written with the ports it reads from, and the batch was executed once
+   (since step 5 of the new workflow an edit executes nothing); `execute_workflow` executes the workflow as it is.
+   Lookups written in one step are executed at the same time, and a change alone, in the place it was written
    (`agent-service/src/agent/tools/call-order.ts`). Both tools answer each operator's rows and columns and the records
    of the last or named operators. A long result is shown in part, and the rules tell the agent to sort or filter in
    the workflow to see rows it was not shown, and never to answer from them.
@@ -637,23 +634,22 @@ say whose each resource is, without external resources for now.
 1. Manual and auto mode: the mode is a message's. The React app sends it with each message, and a change of it
    reaches the answer under way, when the answer is to a message of the person's own
    (`frontend-react/src/features/agent/mode.ts`, `chat-client.ts`). The browser keeps the choice (`texera.agent.mode`),
-   and it is manual until the person chooses auto. A message with no mode is answered in auto, so the Angular app and
-   the end-to-end tests, whose signed-in storage state sets auto (`e2e/support/fixtures.ts`), go on as before.
+   and it is manual until the person chooses auto. A message with no mode is answered in auto. The end-to-end tests'
+   signed-in storage state sets auto (`e2e/support/fixtures.ts`).
 2. What is asked in manual mode (`agent-service/src/agent/approvals.ts`, one thing at a time): the tool waits, the
    chat tells what it waits for (`ChatInfo.asking`: a question, lines of detail, options, the first being what the
    agent would do), and the person's pick comes back as `decide`. Switching to auto takes the first option of what is
    waited for. A stop ends the wait.
-   1. Where to execute, asked by the service before the workflow is started or the first batch is made, while no
-      unit is chosen (`createUnitChoice` in `tools/conversation-tools.ts`): a Running unit of the person's is
-      recommended, else a new Small unit, beside their other Running units and a new unit of each size the deployment
-      makes. `use_computing_unit` and `create_computing_unit` show the same card with the agent's choice first, unless
-      the person settled on that unit before.
+   1. Where to execute, when the agent chooses a unit or makes one (`use_computing_unit`, `create_computing_unit` in
+      `tools/conversation-tools.ts`), unless the person settled on that unit before: its choice first, beside the
+      person's other Running units and a new unit of each size the deployment makes.
    2. `start_workflow`: "Start a new workflow named …?", Approve or Decline.
-   3. `edit_workflow`, after the batch passed its check: "Add 2 operators to the workflow?" with a line for each
-      operator added, changed or deleted.
-   4. Every other tool that is not a lookup, as keeping a file as a dataset: "Go on with …?" with what it was given.
-   5. Never asked: lookups, `execute_workflow`, `ask_user`. What is declined answers the model with an error that
-      tells it to ask the person.
+   3. Every other tool that makes or shares something, as keeping a file as a dataset: "Go on with …?" with what it
+      was given.
+   4. Never asked: lookups, `edit_workflow`, whose changes are drafts everyone on the workflow sees, and `ask_user`.
+      What is declined answers the model with an error that tells it to ask the person.
+   5. What it executes waits as an execution, over the canvas and in the chat, until a person approves it (step 5 of
+      the new workflow).
 3. In the chat (`chat-thread.tsx`, `chat-composer.tsx`): what is waited for is a card at the end of the answer under
    way, its first option the primary button, in place of the line that says what the agent is at. The mode is a menu
    in the box ([the next round](#the-chat-in-its-window-cards-from-a-line-and-the-prompt-box)); it works while the
@@ -850,15 +846,19 @@ On branch `t20/catalog`, built December 8, 2026. From the user's thought of "ano
 how you can plug in Claude to Texera resources", with "whatever else accepts the MCP protocol", and the shape agreed
 for a long call: one call that executes and waits a short while, and one that reads the execution and may wait.
 
+Since step 5 of the new workflow ([Where Step 5 Stands](#where-step-5-stands)) an outside agent also reads and changes a
+workflow, is seen at work on it by its name, and has what it executes approved by a person. This part is how executing
+one was built, with what has changed since.
+
 1. Three operations in the contract (`api/catalog/kinds/execution.tsp`, tag `Executions`), each a tool of the Texera
-   MCP Server, which now has 17:
+   MCP Server:
    1. `execute_workflow` (`POST /api/v1/workflows/{rid}/executions`, with `computingUnit` and `waitSeconds`, from 0
       to 50, 30 when left out) answers the execution: its eid, its state, who started it, and what each operator
       did, in flow order. It waits for the execution to end, and answers one that is still under way as it stands.
       A workflow that does not compile is answered as its failed execution, whose operators say what is wrong.
    2. `get_execution` (`GET …/executions/{eid}`, with `waitSeconds`) reads it again, at once or after waiting.
-   3. `read_execution_result` (`GET …/executions/{eid}/operators/{operatorId}/result`, with `page` and `limit`, 20
-      rows when left out and 200 at most) reads the rows an operator kept. A visualization is refused with 409.
+   3. `read_execution_result` (`GET …/executions/{eid}/results/{result}`, with `page` and `limit`, 20 rows when left
+      out and 200 at most) reads the rows of a result it kept. A chart is refused with 409.
 2. No second execution: while an execution of the workflow is under way (created, initializing, running or paused),
    `execute_workflow` creates none and answers that one, whoever started it. A unit has one place per workflow and
    gives it to the newer execution, so a second start would kill the first. This also makes a start that is sent
@@ -866,7 +866,7 @@ for a long call: one call that executes and waits a short while, and one that re
 3. Who answers them: the Resource Catalog Service, as it answers every route of the contract. The user, December
    8: the catalog "should be supporting all the resource-related semantics". It checks the caller and hands the
    request to the shared editing service, inside the cluster, which does the work.
-   1. The catalog's handler (`resource/ExecutionsResource.scala`) implements the generated `ExecutionsApi`. The
+   1. The catalog's handler (`resource/SharedEditingResource.scala`) implements the generated `ExecutionsApi`. The
       permission filter has checked that the caller may read the resource, and the handler checks that it is a
       workflow. `backend/SharedEditingService.scala` makes the call:
       1. As the caller, with the caller's token, which the Dashboard Service and the result service still check.
@@ -878,7 +878,7 @@ for a long call: one call that executes and waits a short while, and one that re
       4. A row keeps a cell that holds nothing (`KeepsEmptyCells`), where the catalog otherwise leaves out what is
          absent.
    2. The shared editing service (`frontend-react/shared-editing-service/execution-api.ts`) does the work at
-      `/rooms/{workflow}/executions…`, beside its rooms' API. The gateway sends it nothing but the rooms' sockets.
+      `/rooms/{workflow}/executions…`, beside a workflow's graph. The gateway sends it nothing but the rooms' sockets.
       It holds the workflow as it stands in its room, saved or not, and makes the plan with the app's own
       `logicalPlan`, so the tool executes what the Run button would. It cannot tell the catalog from another
       caller inside the cluster, so it still opens the workflow as the person whose token the request carries.
@@ -889,8 +889,7 @@ for a long call: one call that executes and waits a short while, and one that re
    5. The service takes the contract's shapes from types generated for the app's shared code (`src/lib/contract/gen/`,
       types alone, since step 2 of the new plan): it may import from the app only what `lib/` holds. `api/README.md` has the steps ("An Operation
       Another Service Does The Work Of").
-   6. `http.ts` holds what the room API and the execution API share, and `api.ts` sends a request to the one it is
-      for. `upstreamFirst` moved to `lib/workflow/plan.ts`, for the service and the app's execution client alike.
+   6. `http.ts` holds what the service's HTTP APIs share, and `api.ts` sends a request to the one it is for.
    7. The service reaches the backend through the gateway (`TEXERA_GATEWAY=http://gateway-svc`, in the chart and on
       the cluster): the Dashboard Service's own address has no result service behind it.
    8. Not done: the design has the catalog send an execution's plan to the computing unit. On the branch the
@@ -900,8 +899,7 @@ for a long call: one call that executes and waits a short while, and one that re
 4. Warehouses (my choice): where the deployment keeps results in warehouses, the execution keeps them in the first
    of the caller's, as the app's Run does where none was chosen, and a caller with none is refused with 409. The
    request names no warehouse: a warehouse is not a resource of the catalog, so a caller could not find one to name.
-5. Texera's own agent is not offered the three (`TEXERA_MCP_TOOLS` is an allow-list): it executes through its
-   session with the canvas.
+5. Texera's own agent uses the same tools since step 5 of the new workflow.
 6. Claude Code, hooked up: a configuration file with the endpoint (`<gateway>/api/mcp`) and a person's token as
    the `Authorization` header, then `claude --mcp-config <file>`; `mcp-service/README.md` has the steps ("An Agent
    Outside Texera"). Tried headless as charlie against the local cluster (`claude -p … --mcp-config <file>
@@ -961,11 +959,8 @@ for a long call: one call that executes and waits a short while, and one that re
        that signs in afresh instead (item 6.4), which needs the person's password where it runs. An app that is not
        on the user's machine, such as claude.ai or ChatGPT, would need the endpoint on a public address and a
        sign-in of its own (not looked into).
-    5. The end-to-end stack (`frontend-react/e2e/stack/compose.yml`) does not tell its catalog where the shared
-       editing service is, and its shared editing service has the Dashboard Service's address, where no result
-       service answers: the three tools do not work there.
-    6. A way to remove an ended unit from the catalog (item 8.3).
-    7. A body the catalog cannot read is refused in the contract's shape, saying what is wrong (item 8.4).
+    5. A way to remove an ended unit from the catalog (item 8.3).
+    6. A body the catalog cannot read is refused in the contract's shape, saying what is wrong (item 8.4).
 
 ## Environments, Builds And What Each Execution Ran In
 
@@ -1538,7 +1533,15 @@ of nodes, resources and operations, and no backward compatibility.
    140, "TEST operation records for pictures", from 35's content outside the project, with executions 68 (hers) and
    69 (the agent's, which she approved), and workflow 143, "TEST reads a kept result for pictures", whose sort reads
    version 2 of the result 140 keeps (141), with execution 70; the agent's step made her chat "Execute this workflow
-   as…". All of them stay on the stack.
+   as…". In step 5, on December 22 and 23, 2026, the images were built again from the branch (the Dashboard service's,
+   the unit's and the catalog's once more after their last changes), with the services Compose builds and `dist`. The
+   database was made new, as `workflow_executions` got `agent`, `target` and `awaits_approval`, and the two demos and
+   workflow 57 were loaded again as above, with the same ids; workflows 140 and 143 went with the old database. A copy
+   of workflow 57 as it stood before is in `.claude/drafts/workflow-graph/step-5/workflow-57-before-step-5.json`. The
+   end-to-end tests execute on the administrator's unit 58, "End-to-end tests". Alice made workflow 230, "TEST Claude
+   Code joins", and shared it with bob to edit: a real Claude Code added its chart there (executions 18 and 19, which
+   bob approved). For step 5's pictures she made workflow 572, "TEST the diabetes demo, end to end", shared the
+   same, with its chat 573 and the dataset "TEST-screening-cohort" (574). These stay on the stack.
    Before step 1, it ran `t20/*:s3`, built on December 15 from `t20/catalog` at `a945f3180` in the main checkout, with
    the app of that checkout. To put that back, from the main checkout's `frontend-react/`, with `ANTHROPIC_API_KEY` set:
 
@@ -1688,8 +1691,8 @@ What it does, as the design says:
    not execute says it was reused, never that it made 0 rows. A run of someone's that read a version is found again
    as theirs, whatever warehouse holds the version's table, so their tile names the version too: the pictures showed
    that bob's did not, as his run read alice's table, until `801b77d69`.
-4. Another workflow puts a version on from the dialog's Results tab, or its agent does, and reads it into a data port,
-   which the compiler makes a Stored Result operator.
+4. A person puts a version on another workflow from the dialog's Results tab, and they or an agent read it into a data
+   port, which the compiler makes a Stored Result operator.
 5. Each output of an operation shows its own rows.
 
 Choices made in step 3, as they stand:
@@ -1782,13 +1785,12 @@ Choices made in step 4, as they stand:
 2. The record is the table `operator_executions`, after `operator_port_executions`. In the contract it is an
    `OperatorExecution`, under the tag "Operator Executions", served by the catalog: "record" was not used, as the
    app's records are rows of results.
-3. The request that creates a run carries `askedIn` (the chat and the message's place) and `approverUid`, which the
-   Dashboard checks against the chat; whether that person did approve, it takes from the agent service.
-4. An agent outside Texera, over MCP, is recorded as the person whose token it holds, until step 5 names it.
+3. The request that creates a run carries `askedIn` (the chat and the message's place), which the Dashboard checks
+   against the chat, and carried `approverUid`, which step 5 replaced with an approval the Dashboard itself takes.
+4. An agent outside Texera, over MCP, was recorded as the person whose token it holds; step 5 names it.
 5. An operation's outcome uses the execution's codes (completed 3, failed 4, killed 5); none means the run is open, or
    was closed by a verdict (a unit lost, never started) with no ending of its log to say more.
-6. `execute_workflow` asks before it executes in manual mode, which brings a part of step 5 forward; whoever approves
-   a batch of edits approves the run that follows in the same tool call.
+6. `execute_workflow` asked before it executed in manual mode; since step 5 the execution waits instead.
 7. A close reads the run's statistics once, for its counts and its operations' endings. Counting and making versions
    come before the close, by each Dashboard that tries to close it, as neither is written twice; only the one that
    closed it logs them.
@@ -1797,7 +1799,7 @@ Choices made in step 4, as they stand:
    resource's name only its readers, and the unit only whoever may see it.
 9. A history is walked by the catalog, each record before those of what it read, up to 200, and names each operation
    as its record has it.
-10. The new routes have no `x-mcp` until step 5.
+10. The new routes got their `x-mcp` in step 5.
 11. A read of a result made on the workflow names its `operation` even where the run reused it.
 12. On a lineage, an operation was executed when a shown execution recorded it completed, computed or reused, or
     failed; its names, and what feeds what, are those of the version that ran.
@@ -1814,14 +1816,11 @@ Choices made in step 4, as they stand:
 
 Not done, left as they are:
 
-1. Whether the person named as approver did approve is the agent service's word; the Dashboard checks only that they
-   may write in the chat.
-2. A run closed by a verdict has no endings for its operations until its log's ending replaces the verdict, and the
+1. A run closed by a verdict has no endings for its operations until its log's ending replaces the verdict, and the
    app, which stops asking once a record says it ended, shows that only when the card is opened again.
-3. The mock API answers neither records nor lineage.
-4. No `x-mcp` on the record routes, and an outside agent is recorded as its person: both step 5.
-5. The Python export still ignores a read of a version of a kept result (step 3).
-6. A result an execution reused and made a version of no longer says, on the lineage, which execution it was reused
+2. The mock API answers neither records nor lineage.
+3. The Python export still ignores a read of a version of a kept result (step 3).
+4. A result an execution reused and made a version of no longer says, on the lineage, which execution it was reused
    from, once a later run takes its port's place.
 
 Checked on December 22, 2026, the app at `14c8c5dbe`: from `frontend-react/`, `tsc -b --force`, `lint` and
@@ -1847,7 +1846,149 @@ React front built again at `0c0b3037e`, their containers made anew and `dist` bu
 passed again alone (2 tests, 45.4 seconds), and the pictures were taken again of workflows 140 and 143
 (`RESUME_WID=140 READER_WID=143`, which only takes the pictures).
 
-Next: step 5 of `design/workflow-graph.md`.
+### Where Step 5 Stands
+
+On December 22 and 23, 2026, at the user's word ("Start step 5"), this session built step 5 of
+`design/workflow-graph.md`: agents work through the contract. The note's "What Step 5 Has Built" says where each piece
+is. Its commits run from `42dc7a969` to `5b98c914a`, with the commit of this note after them, signed and not pushed: the
+fork's branch is still at `8ae867f9a`.
+
+What it does, as the design says:
+
+1. An agent, the app's own or one outside Texera, reads a workflow, changes it and executes it with the same tools,
+   which are operations of the contract (`workflow.tsp`, `execution.tsp` and `operator-executions.tsp` in
+   `api/catalog/`). The catalog checks the caller, and the shared editing service does the work in the workflow's room.
+2. A change is one batch, checked as a whole and made at once or refused with every mistake it has. A request that is
+   not written as the contract says is refused with where in it the mistake is, on every route of the catalog. Everyone
+   who has the workflow open sees a change as it is made, and the agent among those at work, by its name and whom it
+   works for. Nobody is asked about a change.
+3. What an agent executes in manual mode waits, as an execution whose state is "waiting": the workflow's page shows it
+   over the canvas, and the chat in a card. Whoever may change the workflow, or the person it is for, approves or
+   declines it. What starts is the version it was asked for with, whatever was changed since.
+4. An execution, in the workflow's list and in the lineage, and an operation's record name the agent beside the person
+   it worked for, and who approved.
+5. An agent's execution ends at the first error an operator raises, and tells it with the traceback of Python code.
+6. The diabetes demo is one story in one workflow (`bin/texera-2-0/examples/diabetes/README.md`), and its test runs it
+   from end to end. A real Claude Code, connected as `mcp-service/README.md` says, did its part of the story too: asked
+   in one sentence for a bar chart of what a workflow ends in, it found the workflow, added the chart in one batch,
+   waited until bob approved the execution, and told what the chart shows, in 22 seconds on Haiku 5.5.
+
+Choices made in step 5, as they stand:
+
+1. Approval is a rule that agents are held to and not a lock: a request that names no agent (`Texera-Agent`) is a
+   person's own, so whoever holds a person's token can ask as that person. An MCP client that gives no name is "MCP
+   client", so manual mode holds for it too.
+2. The person an execution is asked for may approve or decline it, beside whoever may change the workflow. Anyone else
+   on the workflow sees the card with its buttons disabled, and who may answer.
+3. An execution that waits is compiled once as it is asked for, so that one that cannot run is refused at once. A
+   newer one of the same agent for the same person and workflow takes its place; nobody answering closes it after a
+   day (`EXECUTION_CLOSING_UNAPPROVED_AFTER_SECONDS`), and so does its unit's end. It does not keep its unit from being
+   collected, is not a workflow's latest execution, and is left out of the lineage. A replay cannot wait.
+4. Approved, it starts as the person it was asked for, with a token of theirs for 15 minutes, whoever approves it. Its
+   results are that person's, and it shows live on the page of whoever may use its unit; everyone on the workflow finds
+   it in the list of executions. Where all units are one engine, as on the test stack, everyone sees it live.
+5. While an execution is under way on the workflow, an agent that asks for another is told of that one, in manual mode
+   too. One that waits does not count as under way, and the page approves none while another is under way on its unit.
+6. An operation left without a setting or a read it needs is taken, and its `problem` says what it lacks; a batch is
+   refused only for what is wrong. A setting given as null is cleared. A missing or wrong file name is answered with the
+   version's files, 50 at most. An edit's answer leaves the settings out, and is never an error once the change is made.
+7. A person's hold on an operation does not stop an agent's edit, as before; undo takes back only one's own changes.
+8. Reading a workflow's graph is recorded as read by the chat; changing it and executing it are not.
+9. An agent is shown in the room from its first request on, also when it only reads, and leaves two minutes after its
+   last one. The marks at the operations it wrote last say where it is: it has no pointer, which would lie on a result
+   for as long as it stays. The canvas follows the user's own agent once it has written something; one that works for
+   someone else is followed when it is picked. The match is by the person's name in the room.
+10. An agent's execution ends as failed at an operator's error; a person's own stays paused, for them to change the
+    operator and retry. One still being prepared is no longer cleaned up because nobody watches it.
+11. In the chat, an execution that failed or was declined is a failed line with why; reading how one went is not. A
+    stop of the answer ends only the agent's wait: the execution goes on, or waits with its card. Choosing auto while
+    an execution waits does not approve it. The card "Where should the workflow be executed?" stays in manual mode. A
+    line names an operation by what the tools' answers call it, and leaves out an id nothing in the chat has named.
+12. An agent's execution keeps its results in the first warehouse of the person it works for, as before.
+13. No tool of the contract makes a workflow: an agent outside Texera works on one that is there. The app's agent has
+    `start_workflow` for a chat that builds none, and is not offered it in one that does.
+14. Every service answers its health at `/api/healthcheck`, a computing unit too.
+15. In the demo the outside agent is alice's own and bob approves it: the results of an execution belong to whoever it
+    is for, so her chart's history shows one person asking and another approving.
+
+Found on the way:
+
+1. The new stack did not start: the unit's health check was a method of the endpoint this step removed
+   (`SyncExecutionResource`). It has the services' own now.
+2. `edit_workflow` answered 404 though the change was made: the test stack gave the shared editing service the
+   Dashboard's address in place of the gateway's, so it found no version to name. The stack gives it the gateway's.
+3. The mode's own words in the app still said that the agent asks before it changes anything.
+4. The licence list of the agent service lacked 81 packages that came with the MCP client before this step.
+5. Asked which data there is, Haiku 5.5 names it in a sentence, which draws no card, in about one answer of ten (15 of
+   156, with two wordings of the rule that did no different). The demo's test then asks to see it.
+6. The agent service answered a path it does not have with 500, and still sent the headers the Angular app needed from
+   it. It answers 404, and the package for the headers (`@elysiajs/cors`) is gone.
+7. `external-resource-demo.spec.ts` had skipped itself since `e7faefd22`: it needs a dataset `Brain-regions`, which
+   `prepare.py` makes no more. It passed here, run once with that dataset made from the atlas and
+   `AGENT_EXTERNAL_RESOURCES=true`, and skips itself on a stack loaded as the READMEs say, as before.
+8. The pictures showed seven things, all changed since: an agent's name lay on the result beside what it wrote last;
+   Haiku called `start_workflow` in a chat that had a workflow, which was refused and drew a failed line; the chat's
+   lines named operations by their ids, and nine tools by the names the model calls them; the list of executions did
+   not say who had approved one; when a second person wrote in a chat, the agent first tried the unit of the one before
+   and was refused, which the prompt keeps it from now, though not every time; and an operation that an agent added was
+   placed after the first result it reads, so that a line from one further to the right ran back to it: it is placed
+   after all it reads now (`placeNodes`).
+9. A request with a wrong type in it, or without a field it needs, was answered with a bare 500: Dropwizard 4 brings
+   Blackbird 2.16.1, which fails with this branch's jackson-databind 2.18.8 as it tells such a mistake
+   (`NoSuchMethodError`). The catalog has Blackbird at databind's version now, and says what is wrong
+   (`BodyInterceptor`).
+10. Haiku named an operation by the name an earlier batch had given it, which holds in that batch alone, in 4 of 64
+    chats, and was refused. `edit_workflow` says so since, and none of 64 did.
+11. The Dashboard's search does not find a resource by its whole name where a part of the name starts with two letters
+    and a digit, such as `sales-ab12`. It looks for each part by itself, and the index's tokenizer (`TokenMecab`)
+    splits `ab` one way after a hyphen and another way at the start of a word. Apache main does the same. A test whose
+    dataset had such a name failed in the last end-to-end run but one; the names the tests make end in digits alone
+    since.
+12. A chart is blank, and nothing says why, while `cdn.plot.ly` cannot be reached: the page a chart operator makes
+    fetches Plotly from there, on Apache main too. One of the pictures showed it. Both demos' tests looked for the
+    chart's frame, which is there all the same; they look for the drawn chart now.
+
+Not done, left as they are:
+
+1. An agent reads a version of a kept result only once a person has put it on the workflow, as before: it cannot put
+   one of another workflow there by its `rid` and `vno`.
+2. An agent cannot stop, pause or resume an execution, nor choose the warehouse.
+3. That two executions do not start at once on one unit is kept by the page alone.
+4. `gateway-agent-traffic-policy.yaml` in `bin/k8s` sends a chat's people to the same pod by a header no client sends
+   (`X-Agent-Workflow-Id`), as before: with more than one pod of the agent service, two people in one chat could reach
+   different ones. The default is one.
+5. The Kubernetes layer was only rendered and checked, not deployed.
+6. For up to half a minute after an execution ends, an operation's history and a lineage say that it runs: they read
+   its record, which the Dashboard's closing job closes (`execution-closing.interval-seconds`). The list of executions
+   reads its log, and knows at once.
+7. A file attached to a chat is a dataset of whoever attached it, also in a shared chat: the others on the workflow read
+   "A version you may not read" until its owner shares it.
+8. The other services on Dropwizard 4 have the two versions that do not fit, as apache main has, and still answer a
+   request with a wrong type in it with a bare 500.
+9. The search and the charts are as they were (11 and 12 above): only the tests were changed.
+
+Checked on December 22 and 23, 2026. At `33419b4d3`, from `frontend-react/`: `tsc -b --force`, `lint` and
+`prettier --check .` pass, and so do the unit tests (132 files, 1,710 tests) and the storybook tests (18 files, 73).
+The agent service's `tsc`, `bun test` (310) and `format:check` pass, and so do the MCP service's (27 tests); in `api/`,
+`bun run check-drift` (54 operations, 11 kinds, 23 MCP tools), `bun test` (19) and `tsc`. The app, the two services and
+the contract also pass their type checks at each of the seven commits up to there; the one after them changes
+end-to-end tests alone. The Scala specs of every module step 5 changed ran: the catalog's (101), WorkflowCore's
+(1,249), WorkflowCompiler's (296), the unit manager's (283), and the unit's own, `ComputingUnitMasterSpec`,
+`HealthCheckResourceSpec` and `ComputingUnitIdleCleanupSpec` (56). Of the Dashboard service's `org.apache.texera.web`,
+with the engine's specs this step touched, 2,086 pass, 1 is pending, and `UnitStartReadsNoPostgresIntegrationSpec`
+fails, as before: it starts a Python worker, which this host cannot. Of the compiling service's specs 157 pass, and 199
+fail for the `python3.12` this host lacks. `scalafmtCheck` and `scalafixAll --check` pass for the modules changed, and
+the licence lists of the agent service (135 packages) and the catalog (140 jars) match what is bundled.
+
+On the test stack, made anew from the branch with a new database (item 6 of
+[A Workflow Of Resources And Operations](#a-workflow-of-resources-and-operations)), `npx playwright test` with the key
+passed 40 tests in 6.7 minutes, both demos among them, and skipped 3: `unit-nodes.spec.ts` and one of
+`udf-folders.spec.ts` need Kubernetes, and `external-resource-demo.spec.ts` passed alone with its dataset and its switch
+(item 7 above). The run before it had failed at the search (item 11). The two demos passed once more after it, with the
+drawn chart looked for (item 12). The nine pictures in `.claude/drafts/workflow-graph/step-5/` are of the demo told once
+by the app's agent, bob and a real Claude Code; the sixth was taken again after, with its chart drawn.
+
+This was the last step of `design/workflow-graph.md`.
 
 ## How To Run And Check
 
@@ -1923,13 +2064,11 @@ The images, and the catalog's two services in the Compose stacks:
    the build script prints its plan. No image was built and no stack was started with the two services.
 
 The demo needs its data besides: `bin/texera-2-0/examples/diabetes/README.md` says how `prepare.py` makes it and
-`load.py` loads it into the stack, as alice with bob on her team. Without it the demo's two tests are skipped. They
-take about eight minutes together, and the model's answers differ from run to run. They are a Playwright project of
-their own, `demo`, which runs once the others are over: beside the demo's agent, which executes one workflow after
-another on the one engine, two of the other tests failed on November 27, 2026 (a stopped execution's record came
-late, and Lakekeeper answered an execution "Authorization service is unavailable"). The tests of `agent.spec.ts`
-run one after the other, since each ends every test agent: `--repeat-each` runs them side by side and fails them.
-The demo alone:
+`load.py` loads it into the stack, as alice with bob on her team. Without it the demo's test is skipped. It takes about
+two and a half minutes, and the model's answers differ from run to run. It is a Playwright project of its own, `demo`,
+which runs once the others are over: beside the demo's agent, which executes one workflow after another on the one
+engine, two of the other tests failed on November 27, 2026 (a stopped execution's record came late, and Lakekeeper
+answered an execution "Authorization service is unavailable"). The demo alone:
 
 ```bash
 ANTHROPIC_API_KEY=<key> corepack yarn playwright test --project=demo --no-deps
@@ -1972,21 +2111,17 @@ The Scala code compiled at `736a3fbfc` with `sbt -batch "compile; Test/compile"`
    the file service or the access control service: `DatasetFileDocument` reads the unit's folder, and nothing
    mounts ([The File Space](#the-file-space), items 11 and 12).
 5. The agent, after the demo:
-   1. Only the test stack sets `SHARED_EDITING_ENDPOINT`. Without it every agent saves through the Dashboard
-      Service, as upstream's does, and a room's next save writes over what it saved. With it the Angular app's agents
-      (`/api/agents`) edit in the room too. bin/single-node and bin/k8s do not run the React app's shared editing
-      service: bin/k8s runs the Angular app's (`shared-editing-server`), which has no rooms API. On Kubernetes
-      the layer in `bin/texera-2-0/k8s` runs it and sets the endpoint
-      ([Kubernetes And AWS](#kubernetes-and-aws)).
+   1. The agent works on a workflow only where the catalog, the Texera MCP Server and the React app's shared editing
+      service run: single-node, the test stack, and on Kubernetes the layer in `bin/texera-2-0/k8s`
+      ([Kubernetes And AWS](#kubernetes-and-aws)). `bin/k8s` alone has none of the three.
    2. A file brought to the chat is a dataset at once, named after the file and the time, whether or not it is kept.
    3. A unit is used by its owner only (`COMPUTING_UNIT_SHARING_ENABLED` is off), so each person the agent answers
       needs a unit of their own.
    4. The agent reads a model's file, with a `FileScan`. A UDF can be given a model's folder on every stack
       since Stage 3 of the file space; the agent's skills do not use that yet.
-   5. `agent-service/LICENSE-binary` does not list the packages that `@modelcontextprotocol/sdk` brings. Fourteen
-      source files of `bio-mcp-service/` (its modules, API clients and utilities) have no license header, as on the
-      prototype, and the service has no `LICENSE-binary`. Where those files came from must be settled before the
-      service goes upstream: the header check would fail on them.
+   5. Fourteen source files of `bio-mcp-service/` (its modules, API clients and utilities) have no license header, as
+      on the prototype, and the service has no `LICENSE-binary`. Where those files came from must be settled before
+      the service goes upstream: the header check would fail on them.
    6. The MCP servers are a setting of the deployment, the same for every user, without a credential per user.
    7. The React chat has no way yet to tell the agent about one operator, as the Angular app's "Send feedback to
       agent about this operator" does.

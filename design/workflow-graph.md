@@ -36,7 +36,7 @@ old shape, the old code goes in the step that replaces it, the examples are rewr
 | 2 | The new workflow: two kinds of nodes in the contract, the room, saving, the compiler, the editor, the agent and the examples | built, December 21, 2026: part (a) on December 20, parts (b) and (c) on December 21 (`HANDOVER.md`, "Where Step 2 Stands") |
 | 3 | A result is a resource: kept, versioned, read by other workflows, reused | built, December 22, 2026: parts (a), (b) and (c) (`HANDOVER.md`, "Where Step 3 Stands") |
 | 4 | An operation is a record: what each run read and made, how, and who asked | built, December 22, 2026: parts (a), (b) and (c) (`HANDOVER.md`, "Where Step 4 Stands") |
-| 5 | Agents through the contract: one definition for REST and MCP, approval on runs, an outside agent in a workflow | being built, in parts (a) to (d) |
+| 5 | Agents through the contract: one definition for REST and MCP, approval on runs, an outside agent in a workflow | built, December 23, 2026: parts (a) to (f) (`HANDOVER.md`, "Where Step 5 Stands") |
 
 Each step ends with the app working, the tests passing and the old code gone, and by updating this table.
 
@@ -72,7 +72,7 @@ A resource can be on a workflow with nothing reading it yet: it is simply a node
    resource for each file the code was made from, as an operator can say today.
 5. The graph has no cycle: an edit that would make an operation read anything made from its own results is refused.
 6. Each node keeps its place, so that everyone sees the same picture and a change moves nothing else. A node that is
-   added is placed beside what it reads.
+   added is placed beside what it reads: an operation to the right of all of it.
 7. The notes (today's comment boxes) and the workflow's settings stay as they are.
 
 ### In The Contract
@@ -324,7 +324,7 @@ newest version.
 | A run's close adds a version of each result the workflow keeps that no version has the key of, and a run reads a version with the key in place of computing the port, from whatever warehouse holds it; a run of the user's that read one is found again as theirs | `KeptResults`, `ExecutionCloser`, `ExecutionCreator` and `ExecutionCatalogAccess` in the Dashboard Service |
 | The results a workflow keeps, each with its versions, and a page of a version, for whoever may read it | `ResultResource` in the result service: `GET /api/results/workflows/<wid>/kept`, `GET /api/results/kept/<rid>/versions/<vno>/pages` |
 | A version of a kept result read on another workflow: the node, the plan's kept tables, and the Stored Result operator that reads one | `ResultVersionNode` in `api/workflow.tsp`; `inputResults` in `PhysicalPlan` (format v8); `ResultScanSourceOpDesc` |
-| A version put on a workflow from the dialog's Results tab, and by the agent | `put-result.tsx` in `frontend-react/src/features/workflow/components/`; the agent's workflow tools |
+| A version put on a workflow from the dialog's Results tab, which an agent then reads as any result there | `put-result.tsx` in `frontend-react/src/features/workflow/components/`; `edit-reads.ts` in `frontend-react/shared-editing-service/` |
 | Each output's own rows: the engine's live updates name the port | `ExecutionResultService`, `WebResultUpdateEvent`; `resultOf` in `frontend-react/src/lib/execution/client.ts` |
 | An operation a run skips says it was reused, never 0 rows | `reusedFromCache` in the engine's statistics; `standingWords` in `frontend-react/src/features/resource-graph/result-words.ts` |
 | Keep on a result's card; its version on its tile; its versions on its card, newest first, with the rows of any | `KeepSwitch` in `graph-nodes.tsx` and the canvas's `keeping`; `SavedOperatorResult.version`; `ResultVersions` and `result-pages.tsx` in `frontend-react/src/features/execution/components/` |
@@ -361,11 +361,10 @@ and who asked for the run (a person, or the agent for a person, with the chat me
 3. **Who asked.** A person asks for a run from the app. The agent asks for one in a chat, for the person whose message
    it answers, and the request names that message: the chat and the message's place in it. The Dashboard records it
    when that person may write in the chat and the message is theirs. An agent outside Texera asks through the Texera
-   MCP Server with a person's token, and is recorded as that person until step 5 names it.
-4. **Who approved.** In manual mode the agent asks before it executes, as it asks before it makes or changes
-   anything, and whoever picks Approve is recorded with the run, when they may write in the chat. A run the agent asks
-   for in auto mode was approved by no one, and a person's own run needs no approval. Step 5 moves approval from
-   edits to runs.
+   MCP Server with a person's token, and is recorded by its name beside that person (step 5).
+4. **Who approved.** In manual mode a run that an agent asks for waits until a person approves it, and whoever does is
+   recorded with the run (step 5). A run an agent asks for in auto mode was approved by no one, and a person's own run
+   needs no approval.
 5. **Where it shows.** The catalog answers an operation's records, newest first (`listOperatorExecutions`,
    `GET /api/v1/workflows/{rid}/operators/{operatorId}/executions`), and the history of what one made
    (`getOperatorExecutionHistory`, `GET /api/v1/workflows/{rid}/executions/{eid}/operators/{operatorId}/history`), each
@@ -391,7 +390,7 @@ and who asked for the run (a person, or the agent for a person, with the chat me
 |---|---|
 | What ran is a version | `WorkflowVersionResource`, `ExecutionCreator` |
 | The record of each operation of a run, and who asked and approved | `operator_executions` and `workflow_executions` in `sql/texera_ddl.sql`; `ExecutionCreator` and `ExecutionCloser` |
-| The agent asks before it executes in manual mode, and names the message it answers | `execute_workflow` in `agent-service/src/agent/tools/` |
+| A run an agent asks for names the message it answers | the `Texera-Conversation` and `Texera-Message` headers of `execute_workflow` (step 5) |
 | An operation's records | the contract (`api/catalog/`) and the catalog's routes |
 | An operation's runs on its card, and a result's history | `frontend-react/src/features/` |
 
@@ -409,8 +408,7 @@ It is built in three parts, each ending with the app working:
 |---|---|
 | Every run keeps the document it ran as a version, which the execution names | `WorkflowVersionResource`, `ExecutionCreator` in the Dashboard Service |
 | A row for each operation of a run's plan, written as the run is created, with how it ended written with the close; a log row names the operator each error came from | `operator_executions` in `sql/texera_ddl.sql`; `OperatorExecutions`, `ExecutionCreator`, `ExecutionCloser` and `ExecutionRecords` in the Dashboard Service; `operatorErrors` in `ExecutionLogStore` |
-| Who asked and who approved: a run names the chat message it answers and whoever approved it, which the Dashboard checks | `cid`, `message_seq` and `approver_uid` of `workflow_executions`; `askedIn` and `approverUid` of the execution request |
-| The agent asks before it executes in manual mode, and its runs name the message they answer and who approved them | `execute_workflow` in `agent-service/src/agent/tools/workflow-execution-tools.ts`, `approvals.ts` and `texera-agent.ts` beside it |
+| Who asked and who approved: a run names the chat message it answers, which the Dashboard checks, and whoever approved it | `cid`, `message_seq` and `approver_uid` of `workflow_executions`; `agent.askedIn` of the execution request, and since step 5 its approval |
 | An operation's records and the history of what one made, for whoever may read them | `OperatorExecution` in `api/catalog/operator-executions.tsp`; `OperatorExecutions` in `resource-catalog-service/` |
 | An operation's card lists its executions, and one opens to all it recorded; a result's card, and each version on it, has its history | `operator-executions.tsx`, `result-history.tsx` and `result-versions.tsx` in `frontend-react/src/features/execution/components/` |
 | A lineage built from the records: executed as they say, named as the version that ran named it, who asked and who approved, the versions of kept results a workflow reads, and among an execution's results the versions it made | `Lineages` in `resource-catalog-service/`; `WorkflowLineage` in `common/resource/`; `api/catalog/lineage.tsp`; `frontend-react/src/features/lineage/` |
@@ -423,8 +421,9 @@ An agent works on a workflow as a person does: in its room, through the routes o
 that everyone there sees at once, and a run it asks for waits until a person approves it. The app's own agent and an
 agent outside Texera use the same tools and keep the same rules.
 
-1. **One definition.** The contract gets the routes of a workflow's graph (`api/catalog/kinds/workflow.tsp`), and each
-   is one MCP tool by its `x-mcp`, so REST and MCP cannot differ:
+1. **One definition.** The contract has the routes of a workflow's graph and of its executions
+   (`api/catalog/kinds/workflow.tsp`, `execution.tsp`), and each is one MCP tool by its `x-mcp`, so REST and MCP
+   cannot differ:
 
    | Route | Tool | What it does |
    |---|---|---|
@@ -432,58 +431,87 @@ agent outside Texera use the same tools and keep the same rules.
    | `PATCH /workflows/{rid}/graph` | `edit_workflow` | one batch: operations to write, new or there already, each with what it reads, and what to delete |
    | `GET /operator-types` | `list_operator_types` | the types an operation can have |
    | `GET /operator-schemas` | `get_operator_schemas` | the settings and the ports of the types asked for |
+   | `POST /workflows/{rid}/executions` | `execute_workflow` | executes the workflow, or what one result needs, on a computing unit, and waits a while for it |
+   | `GET /workflows/{rid}/executions/{eid}` | `get_execution` | how an execution stands or ended, operation by operation, with each error |
+   | `GET /workflows/{rid}/executions/{eid}/results/{result}` | `read_execution_result` | the rows of one result |
+   | the two of step 4 | `list_operator_executions`, `get_operator_execution_history` | an operation's records, and what a result was made from |
 
    An operation is read in the shape it is written in: its type, name and settings, and its reads by port, each naming
    a result, a version by `rid` and `vno`, or an external resource by `rid`. A result says its columns, and the
    caller's newest execution that still holds for it. An edit is answered with the operations as they now stand,
-   compiled, since it no longer executes them. The routes of executions are there already: `execute_workflow` can now
-   name the result to execute up to, and gives its first rows. The records of step 4 become tools too.
-2. **The room does the work.** The catalog checks the caller and hands these routes to the shared editing service, as
-   it does those of executions, because that service has the workflow as it is being edited. A batch is checked there
-   as a whole and made in one change, with the app's own library: what the editor calls a mistake is one for an agent.
-   What a batch names in the catalog is looked up first, so nothing can change between the check and the change.
+   compiled, what it took off, and the version it became; it executes nothing.
+2. **The room does the work.** The catalog checks the caller, and that a request is written as the contract says, and
+   hands these routes to the shared editing service, as it does those of executions, because that service has the
+   workflow as it is being edited. A batch is checked there as a whole and made in one change, with the app's own
+   library: what the editor calls a mistake is one for an agent, and a refusal names every mistake of the batch. A body
+   of another shape is refused with where in it the mistake is and what belongs there. An operation left without a
+   setting or a read it needs is no mistake, as it is none for a person: its problem says what it lacks. What a batch
+   names in the catalog is looked up first, so nothing can change between the check and the change. A change that was
+   made is never answered as an error.
 3. **The app's agent uses the same tools**, as the Texera MCP Server lists them. The agent service keeps the chats, the
-   loop with the model, the skills, and its tools for units, datasets and sharing. Its own workflow tools go, with its
-   copy of the workflow, its compiling and its results, and so does the agents API only the Angular app called.
+   loop with the model, the skills, and its tools for units, datasets and sharing, and the one that starts a chat's
+   workflow, which it offers while the chat has none. Its other workflow tools are gone, with its copy of the workflow,
+   its compiling and its results, and so is the agents API only the Angular app called. The chat names an operation by
+   what the tools' answers call it, never by its id.
 4. **Approval is on runs.** An edit asks for nothing. A run that an agent asks for in manual mode is an execution that
    waits: a row of `workflow_executions` with its version kept, so that what is approved is what runs, whatever is
-   edited meanwhile. Its state is `waiting`. Whoever may change the workflow approves or declines it, with their own
-   sign-in, at a route of the Dashboard that is not in the contract, so no agent has a tool for it. Approved, the run
-   is created as the person the agent works for, on the unit it named, and records who approved it. Declined, it is
-   closed as stopped and says by whom. An agent has one run waiting on a workflow: a newer one takes its place, and one
-   that nobody answers is closed after a day. In auto mode a run starts at once, approved by no one.
+   edited meanwhile. Its state is `waiting`. Whoever may change the workflow, or the person it is asked for, approves
+   or declines it, with their own sign-in, at a route of the Dashboard that is not in the contract, so no agent has a
+   tool for it. Approved, the run is created as the person the agent works for, on the unit it named, and records who
+   approved it. Declined, it is closed as stopped and says by whom. An agent has one run waiting on a workflow for a
+   person: a newer one takes its place, and one that nobody answers is closed after a day. In auto mode a run starts at
+   once, approved by no one.
 5. **Where a run is approved.** The workflow's page shows it over the canvas to everyone who has the page open, with
    who asks, for whom, up to which result and on which unit; the chat it was asked in shows it too. The room tells the
-   open pages that a run waits, and they ask the Dashboard for it.
+   open pages that a run waits, and they ask the Dashboard for it. Approved, it shows live on the page of whoever may
+   use its unit, which is everyone on the workflow where all units are one engine, as in Docker Compose. Everyone has it
+   in the list of executions, with who approved it, and its results are the person's it was asked for.
 6. **Who the agent is.** A request says so in headers, which are never arguments of a tool: `Texera-Agent`, its name;
-   `Texera-Agent-Mode`, `auto` or `manual`, and manual when left out; and `Texera-Message`, the message of the
-   conversation it answers. The MCP server passes them on, and names an agent by what its client called itself when it
+   `Texera-Agent-Mode`, `auto` or `manual`, and manual when left out; and `Texera-Conversation` with `Texera-Message`,
+   the message it answers. The MCP server passes them on, and names an agent by what its client called itself when it
    connected. The execution records the agent beside the person it works for, and so do its operations' records and the
    lineage. Without `Texera-Agent` a request is a person's own. So approval is a rule that agents are held to and not a
    lock: whoever holds a person's token can ask as that person.
 7. **An agent is seen.** Each agent that calls on a workflow is in its room, by its name and whom it works for, with
-   the operations it last wrote selected, and leaves two minutes after its last call. Two agents are two collaborators,
-   and a person can follow either.
-8. **The demo is one workflow.** The diabetes demo runs from finding the data to an outside agent's chart in one
+   the operations it last wrote selected, and leaves two minutes after its last call. It has no pointer: one would lie
+   on a result for as long as it stays. Two agents are two collaborators, and a person can follow either. The canvas
+   follows the person's own agent, the app's or one outside, once it has written something, and until the person goes
+   their own way.
+8. **A run an agent asks for ends at the first error.** When an operator raises an error the engine pauses the run, so
+   that a person can change the operator and go on. An agent has nothing to go on with, so its plan says that the run
+   fails there (`failsOnOperatorError`, plan format v9), and the execution tells the operator's error, with the
+   traceback of Python code.
+9. **The demo is one workflow.** The diabetes demo runs from finding the data to an outside agent's chart in one
    workflow: the agent builds, a person approves the run, a second person joins and changes it, a file is brought in,
    an agent outside Texera adds to it over MCP, and the result's history says who did what.
 
-| Piece | Where |
-|---|---|
-| The routes and the tools | `api/catalog/kinds/workflow.tsp`, `execution.tsp`; the catalog's routes; `mcp-service/` |
-| The graph read and changed in the room, and agents in it | `frontend-react/shared-editing-service/` |
-| A run that waits, and who approves it | `workflow_executions` in `sql/texera_ddl.sql`; `ExecutionCreator` and the execution routes of the Dashboard |
-| The approval on the canvas and in the chat, and agents among the collaborators | `frontend-react/src/features/` |
-| The app's agent with the contract's tools | `agent-service/` |
-
-It is built in four parts, each ending with the app working:
+It was built in six parts, each ending with the app working:
 
 | Part | What it ends in |
 |---|---|
-| (a) | The workflow tools in the contract, done in the room; the app's agent uses them, and its own are gone |
-| (b) | Approval on runs: a run that waits, approved on the canvas or in the chat |
-| (c) | An outside agent over MCP: named, seen, its edits live and its runs approved |
-| (d) | The diabetes demo in one workflow; the end-to-end tests, and the stack built anew |
+| (a) | A run that waits, and who may approve it, in the Dashboard |
+| (b) | The workflow tools in the contract, done in the room, and the MCP server says which agent calls |
+| (c) | Approval over the canvas and in the chat |
+| (d) | The app's agent uses the contract's tools, and its own are gone |
+| (e) | An outside agent over MCP: named, seen, followed, its edits live and its runs approved |
+| (f) | The diabetes demo in one workflow; the end-to-end tests, and the stack built anew |
+
+### What Step 5 Has Built
+
+| Piece | Where |
+|---|---|
+| A run that waits for a person: asked for, approved or declined, replaced by a newer one, and closed after a day | `agent`, `target` and `awaits_approval` of `workflow_executions` in `sql/texera_ddl.sql`; `ExecutionApprovals`, `ExecutionCreator` and `ExecutionCloser` in the Dashboard Service; `POST /api/executions/{eid}/approval` |
+| The routes and the tools, one definition | `api/catalog/kinds/workflow.tsp` and `execution.tsp`; `SharedEditingResource` in `resource-catalog-service/` |
+| A body of another shape refused in words, on every route of the contract | `BodyInterceptor` and `CatalogJson` there |
+| A workflow's graph read, and changed by a batch, in its room | `graph-api.ts`, `workflow-graph.ts` and `edit.ts` with its steps `edit-*.ts` in `frontend-react/shared-editing-service/` |
+| Its executions asked for, told and read, with what each operation did | `execution-api.ts` and `executions.ts` there |
+| The agents at work, in the rooms | `agents.ts` there; `presence.ts` in `frontend-react/src/lib/workflow/` |
+| Who calls: the name an MCP client gives, the mode and the message, passed on | `caller.ts` in `mcp-service/`; `mcp-service/README.md`, "An Agent Outside Texera" |
+| The approval over the canvas and in the chat, one card for both; who approved, in the list of executions | `execution-approval.tsx`, `use-agent-executions.ts` and `execution-history.tsx` in `frontend-react/src/features/execution/`; `approval-card.tsx` in `src/components/feedback/` |
+| An agent named with whom it works for, and the canvas that follows the person's own | `use-following.ts` in `frontend-react/src/features/workflow/` |
+| The app's agent on the same tools | `agent-tools.ts` in `agent-service/src/agent/tools/`; `texera-mcp.ts` in `agent-service/src/mcp/` |
+| A run that fails at an operator's error, and the error with its traceback | `failsOnOperatorError` in `ExecutionPlan`; `WorkflowExecutionService`, `ExecutionConsoleService` and `ErrorUtils` |
+| The end-to-end tests: an agent outside Texera that edits and has its run approved, the app's agent in manual mode, and the demo from end to end | `outside-agent.spec.ts` and `operation-records.spec.ts` in `frontend-react/e2e/workflow/`; `diabetes-demo.spec.ts` in `frontend-react/e2e/ai/` |
 
 ## What Is Removed
 
@@ -493,7 +521,7 @@ It is built in four parts, each ending with the app working:
 | 2 | The old document (operators, links, `operatorPositions`, part B's `resources`); `lib/workflow/plan.ts` and the agent service's plan building; the operator canvas and the Operators/Resources switch; the old examples; a version's path written by the app (`ResourceChip`, `lib/resource-path.ts`); a version's importance and the newest version rewritten by a move; `fast-json-patch` and `zjsonpatch`; the route that told who owns each dataset a workflow reads; `LogicalPlanPojo.upstreamOf` |
 | 3 | A kept result's expiry after a day (a result that is not kept still goes a day after its run); "0 rows" on an operation a run skips; the first output's rows shown for every output; the column statistics the live result updates carried, which only the Angular app read |
 | 4 | A lineage's guess of what ran from the results an execution kept, and its names and what feeds what from the workflow as it is now |
-| 5 | The agent service's own workflow tools, with its copy of the workflow, its layout, its checks, its compiling and its results; its approval of edits; the agents API and the operator recommender, which only the Angular app called; `approverUid` of the execution request |
+| 5 | The agent service's own workflow tools, with its copy of the workflow, its layout, its checks, its compiling and its results; its approval of edits; the agents API and the operator recommender, which only the Angular app called; the rooms' own API for an agent (`room-api.ts`); a computing unit's route that executed a workflow and waited for it (`SyncExecutionResource`); `approverUid` of the execution request |
 
 ## Where This Comes From
 

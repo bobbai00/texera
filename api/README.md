@@ -57,10 +57,12 @@ api/
 ├── common.tsp               # ids, and how a failure is told
 ├── workflow.tsp             # a workflow's content: its resources, operations and reads, which no route carries yet
 ├── catalog/
-│   ├── core.tsp             # the kinds, Resource, pages, versions, the Texera-Conversation header
+│   ├── core.tsp             # the kinds, Resource, pages, versions, the headers that say who calls
 │   ├── resources.tsp        # the generic routes: /v1/resources, /v1/{kind}
 │   ├── access.tsp           # who a resource is shared with, and the access check
 │   ├── users.tsp            # the users a resource can be shared with
+│   ├── lineage.tsp          # what a resource was made from, and what was made from it
+│   ├── operator-executions.tsp  # the records of what each operation of a workflow executed
 │   └── kinds/               # one file per kind that has routes of its own
 ├── jaxrs-spec.yaml          # how openapi-generator writes the server's side
 ├── templates/jaxrs-spec/    # the templates that replace the generator's own
@@ -109,14 +111,18 @@ Give it an `@operationId` in camelCase, which names its method in the Java inter
 clients, an `x-texera-permission`, and a `@tag`: each tag is one Java interface. Every interface is rooted at the
 same path, `/`, and each method carries its whole path, so that a kind's own paths and the generic ones are one
 resource to the server. An operation that reads or creates a resource spreads `...ConversationContext`, the optional
-`Texera-Conversation` header.
+`Texera-Conversation` header. One with which an agent works on a workflow spreads `...AgentContext` too: the headers
+that say which agent calls, whether a person approves what it executes, and which message it answers.
+
+A body that is not what the contract says never reaches the handler: the catalog refuses it, and says where in it the
+mistake is and what belongs there (`BodyInterceptor`). The handler checks what the contract cannot say.
 
 ## An Operation Another Service Does The Work Of
 
 The Resource Catalog Service answers every operation of the contract: it is where a request about a resource comes
-in and where the caller is checked. Some of the work is another service's to do. Executing a workflow as it stands
-is the shared editing service's, which holds each workflow as it is being edited (`catalog/kinds/execution.tsp`).
-For such an operation:
+in and where the caller is checked. Some of the work is another service's to do. Reading, changing and executing a
+workflow as it stands is the shared editing service's, which holds each workflow as it is being edited
+(`catalog/kinds/workflow.tsp`, `catalog/kinds/execution.tsp`). For such an operation:
 
 1. The catalog's handler is like any other: it implements the generated interface, and the permission filter has
    checked the caller by `x-texera-permission` before it runs.
