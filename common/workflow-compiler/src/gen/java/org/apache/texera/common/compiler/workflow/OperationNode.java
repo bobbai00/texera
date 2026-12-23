@@ -26,9 +26,9 @@ public class OperationNode   {
   private String operatorType;
   private String operatorVersion;
   private String name;
-  private Map<String, Object> settings = new HashMap<>();
-  private List<Port> inputPorts = new ArrayList<>();
-  private List<Port> outputPorts = new ArrayList<>();
+  private Map<String, Object> settings;
+  private List<Port> inputPorts;
+  private List<Port> outputPorts;
   private Boolean disabled;
   private Point position;
 

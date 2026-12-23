@@ -59,7 +59,7 @@ describe("the lineage graph", () => {
     expect(execution).toHaveTextContent("2 results · 1 reused");
     expect(execution).toHaveTextContent("Small");
     expect(execution).toHaveTextContent("2 cores · 2 GB");
-    expect(execution).toHaveTextContent("the agent, for Bob Builder");
+    expect(execution).toHaveTextContent("Texera Agent, for Bob Builder");
     expect(execution).toHaveTextContent("approved by Alice Analyst");
     const first = within(graph).getByLabelText("Execution First try: Failed, version 1");
     expect(first).toHaveTextContent("by Bob Builder");

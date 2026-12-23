@@ -18,8 +18,7 @@
  */
 package org.apache.texera.catalog
 
-import com.fasterxml.jackson.annotation.JsonInclude
-import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper, SerializationFeature}
+import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
 import io.dropwizard.auth.AuthValueFactoryProvider
 import io.dropwizard.jackson.Jackson
 import io.dropwizard.testing.junit5.ResourceExtension
@@ -63,11 +62,7 @@ class OperatorExecutionsSpec
     with BeforeAndAfterAll
     with BeforeAndAfterEach {
 
-  private val mapper: ObjectMapper = Jackson
-    .newObjectMapper()
-    .registerModule(OrderedScalaModule)
-    .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
-    .setSerializationInclusion(JsonInclude.Include.NON_ABSENT)
+  private val mapper: ObjectMapper = CatalogJson.configure(Jackson.newObjectMapper())
 
   private val api: ResourceExtension = ResourceExtension
     .builder()
@@ -171,6 +166,7 @@ class OperatorExecutionsSpec
       by: User,
       day: Int,
       unit: Option[Int] = None,
+      agent: Option[String] = None,
       askedIn: Option[(Int, Int)] = None,
       approver: Option[User] = None
   ): Int =
@@ -179,6 +175,7 @@ class OperatorExecutionsSpec
       .set(WORKFLOW_EXECUTIONS.VID, Int.box(vid))
       .set(WORKFLOW_EXECUTIONS.UID, by.getUid)
       .set(WORKFLOW_EXECUTIONS.CUID, unit.map(Int.box).orNull)
+      .set(WORKFLOW_EXECUTIONS.AGENT, agent.orNull)
       .set(WORKFLOW_EXECUTIONS.CID, askedIn.map(asked => Int.box(asked._1)).orNull)
       .set(WORKFLOW_EXECUTIONS.MESSAGE_SEQ, askedIn.map(asked => Int.box(asked._2)).orNull)
       .set(WORKFLOW_EXECUTIONS.APPROVER_UID, approver.map(_.getUid).orNull)
@@ -415,18 +412,27 @@ class OperatorExecutionsSpec
     ) shouldBe Seq(w.first -> "scan")
   }
 
-  it should "say who asked in a chat and who approved, and the message only to whoever may read the chat" in {
+  it should "say which agent asked for whom and who approved, and the message only to whoever may read the chat" in {
     val w = world()
     ResourceFixtures.share(ctx, Int.box(w.wid), alice.getUid, PrivilegeEnum.READ)
     val cid = chat(bob, bob, "Count the penguins")
     val vid = ResourceFixtures
       .workflowVersion(ctx, w.wid, content(w.penguins, 2, Seq(scan(";")), Nil))
       .getVid
-    val asked = execution(vid, bob, day = 7, askedIn = Some(cid -> 1), approver = Some(alice))
+    val asked = execution(
+      vid,
+      bob,
+      day = 7,
+      agent = Some("Texera Agent"),
+      askedIn = Some(cid -> 1),
+      approver = Some(alice)
+    )
     recorded(asked, "scan")
 
     val toBob = executionsOf(bob, w.wid, "scan").head
     toBob.get("eid").asInt() shouldBe asked
+    toBob.get("agent").asText() shouldBe "Texera Agent"
+    toBob.get("askedBy").get("name").asText() shouldBe "bob"
     toBob.get("askedIn").get("conversation").asInt() shouldBe cid
     toBob.get("askedIn").get("seq").asInt() shouldBe 1
     toBob.get("askedIn").get("message").get("content").asText() shouldBe "Count the penguins"

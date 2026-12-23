@@ -19,7 +19,7 @@ import com.fasterxml.jackson.annotation.JsonTypeName;
 @JsonTypeName("EnvironmentPage")
 
 public class EnvironmentPage   {
-  private List<Environment> items = new ArrayList<>();
+  private List<Environment> items;
   private String nextCursor;
 
   public EnvironmentPage() {

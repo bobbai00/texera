@@ -125,18 +125,18 @@ export function outcomeOf(record: OperatorExecution): { label: string; dot: stri
   }
 }
 
-/** Who asked for an execution: a person, or the agent for the person whose chat message it answered. */
-export function askedWords({ askedBy, askedIn }: OperatorExecution): string {
+/** Who asked for an execution: a person, or an agent for a person. */
+export function askedWords({ askedBy, agent }: OperatorExecution): string {
   const who = askedBy?.name ?? "someone";
-  return askedIn ? `The agent, for ${who}` : `Asked by ${who}`;
+  return agent ? `${agent}, for ${who}` : `Asked by ${who}`;
 }
 
 /**
- * Who approved an execution the agent asked for: whoever picked Approve, or no one, where the agent was let go on
+ * Who approved an execution that an agent asked for: whoever picked Approve, or no one, where the agent was let go on
  * without asking. A person's own execution needs no approval, and is said none of.
  */
-export function approvedWords({ askedIn, approvedBy }: OperatorExecution): string | undefined {
-  if (!askedIn) return undefined;
+export function approvedWords({ agent, approvedBy }: OperatorExecution): string | undefined {
+  if (!agent) return undefined;
   return approvedBy ? `Approved by ${approvedBy.name}` : "Approved by no one: the agent ran it without asking";
 }
 

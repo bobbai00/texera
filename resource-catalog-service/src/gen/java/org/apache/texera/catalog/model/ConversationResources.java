@@ -20,8 +20,8 @@ import com.fasterxml.jackson.annotation.JsonTypeName;
 @JsonTypeName("ConversationResources")
 
 public class ConversationResources   {
-  private List<Resource> created = new ArrayList<>();
-  private List<ReadResource> read = new ArrayList<>();
+  private List<Resource> created;
+  private List<ReadResource> read;
 
   public ConversationResources() {
   }

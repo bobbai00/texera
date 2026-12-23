@@ -60,7 +60,7 @@ import type { PortSchemas } from "@/lib/workflow/compilation";
 import type { Marks } from "@/lib/workflow/diff";
 import { type OperationNode, placesOf, type Point, type WorkflowContent } from "@/lib/workflow/model";
 import type { OperatorSchema } from "@/lib/workflow/operator-schema";
-import type { Collaborator } from "@/lib/workflow/room";
+import type { Collaborator } from "@/lib/workflow/presence";
 import { draftNoteId, edgesOf, type GraphNode, nodesOf, partnersOf, presenceOf, stillThere } from "../graph-elements";
 import { useCanvasSelection } from "../use-canvas-selection";
 import { useCanvasView } from "../use-canvas-view";

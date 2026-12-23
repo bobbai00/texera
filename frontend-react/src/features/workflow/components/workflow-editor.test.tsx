@@ -22,7 +22,7 @@ import { screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ResourceGraphCanvas } from "@/features/resource-graph/components/resource-graph-canvas";
 import { ResourceGraphList } from "@/features/resource-graph/components/resource-graph-list";
-import type { Collaborator } from "@/lib/workflow/room";
+import type { Collaborator } from "@/lib/workflow/presence";
 import { clickOnCanvas } from "@/testing/canvas";
 import { useLocalEditing } from "@/testing/editing";
 import { admin } from "@/testing/fixtures";

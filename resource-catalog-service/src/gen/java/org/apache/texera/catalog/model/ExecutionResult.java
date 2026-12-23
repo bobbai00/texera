@@ -14,31 +14,56 @@ import com.fasterxml.jackson.annotation.JsonValue;
 import com.fasterxml.jackson.annotation.JsonTypeName;
 
 /**
- * A page of the result an operator kept in an execution.
+ * Rows of a result that an execution kept.
  **/
 
 @JsonTypeName("ExecutionResult")
 
 public class ExecutionResult   {
-  private List<ResultColumn> columns = new ArrayList<>();
-  private List<Map<String, Object>> rows = new ArrayList<>();
+  private String result;
+  private List<ResultColumn> columns;
+  private List<Map<String, Object>> rows;
   private Long totalRows;
+  private Boolean chart;
+  private String notDrawn;
 
   public ExecutionResult() {
   }
 
   @JsonCreator
   public ExecutionResult(
+    @JsonProperty(required = true, value = "result") String result,
     @JsonProperty(required = true, value = "columns") List<ResultColumn> columns,
     @JsonProperty(required = true, value = "rows") List<Map<String, Object>> rows,
     @JsonProperty(required = true, value = "totalRows") Long totalRows
   ) {
+    this.result = result;
     this.columns = columns;
     this.rows = rows;
     this.totalRows = totalRows;
   }
 
   /**
+   * The result, by its id on the workflow.
+   **/
+  public ExecutionResult result(String result) {
+    this.result = result;
+    return this;
+  }
+
+  
+  @JsonProperty(required = true, value = "result")
+  public String getResult() {
+    return result;
+  }
+
+  @JsonProperty(required = true, value = "result")
+  public void setResult(String result) {
+    this.result = result;
+  }
+
+  /**
+   * Its columns. None for a chart.
    **/
   public ExecutionResult columns(List<ResultColumn> columns) {
     this.columns = columns;
@@ -73,7 +98,7 @@ public class ExecutionResult   {
     return this;
   }
   /**
-   * The rows of the page, each with its values by the columns&#39; names. A long value is cut to a preview.
+   * The rows, each with its values by the columns&#39; names. A long value is cut to a preview. None for a chart.
    **/
   public ExecutionResult rows(List<Map<String, Object>> rows) {
     this.rows = rows;
@@ -108,7 +133,7 @@ public class ExecutionResult   {
     return this;
   }
   /**
-   * How many rows the whole result has.
+   * How many rows the whole result has. None for a chart.
    **/
   public ExecutionResult totalRows(Long totalRows) {
     this.totalRows = totalRows;
@@ -126,6 +151,44 @@ public class ExecutionResult   {
     this.totalRows = totalRows;
   }
 
+  /**
+   * True for a chart: it has no rows to read, and is looked at in Texera.
+   **/
+  public ExecutionResult chart(Boolean chart) {
+    this.chart = chart;
+    return this;
+  }
+
+  
+  @JsonProperty("chart")
+  public Boolean getChart() {
+    return chart;
+  }
+
+  @JsonProperty("chart")
+  public void setChart(Boolean chart) {
+    this.chart = chart;
+  }
+
+  /**
+   * Why a chart could not be drawn, in its own words, such as a column it needs that was not named. An operator whose chart could not be drawn still completes.
+   **/
+  public ExecutionResult notDrawn(String notDrawn) {
+    this.notDrawn = notDrawn;
+    return this;
+  }
+
+  
+  @JsonProperty("notDrawn")
+  public String getNotDrawn() {
+    return notDrawn;
+  }
+
+  @JsonProperty("notDrawn")
+  public void setNotDrawn(String notDrawn) {
+    this.notDrawn = notDrawn;
+  }
+
 
   @Override
   public boolean equals(Object o) {
@@ -136,14 +199,17 @@ public class ExecutionResult   {
       return false;
     }
     ExecutionResult executionResult = (ExecutionResult) o;
-    return Objects.equals(this.columns, executionResult.columns) &&
+    return Objects.equals(this.result, executionResult.result) &&
+        Objects.equals(this.columns, executionResult.columns) &&
         Objects.equals(this.rows, executionResult.rows) &&
-        Objects.equals(this.totalRows, executionResult.totalRows);
+        Objects.equals(this.totalRows, executionResult.totalRows) &&
+        Objects.equals(this.chart, executionResult.chart) &&
+        Objects.equals(this.notDrawn, executionResult.notDrawn);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(columns, rows, totalRows);
+    return Objects.hash(result, columns, rows, totalRows, chart, notDrawn);
   }
 
   @Override
@@ -151,9 +217,12 @@ public class ExecutionResult   {
     StringBuilder sb = new StringBuilder();
     sb.append("class ExecutionResult {\n");
     
+    sb.append("    result: ").append(toIndentedString(result)).append("\n");
     sb.append("    columns: ").append(toIndentedString(columns)).append("\n");
     sb.append("    rows: ").append(toIndentedString(rows)).append("\n");
     sb.append("    totalRows: ").append(toIndentedString(totalRows)).append("\n");
+    sb.append("    chart: ").append(toIndentedString(chart)).append("\n");
+    sb.append("    notDrawn: ").append(toIndentedString(notDrawn)).append("\n");
     sb.append("}");
     return sb.toString();
   }

@@ -22,7 +22,8 @@ import type { WorkflowEditing } from "@/features/workflow/use-workflow-editing";
 import { WorkflowDocument, writeContent } from "@/lib/workflow/document";
 import type { WorkflowContent } from "@/lib/workflow/model";
 import type { OperatorMetadata } from "@/lib/workflow/operator-schema";
-import { type Collaborator, WorkflowRoom } from "@/lib/workflow/room";
+import type { Collaborator } from "@/lib/workflow/presence";
+import { WorkflowRoom } from "@/lib/workflow/room";
 
 export interface LocalEditingOptions {
   /** What the workflow holds when it opens. */

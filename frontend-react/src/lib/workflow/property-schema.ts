@@ -87,7 +87,7 @@ interface Conditional {
 }
 
 /** Properties that every operator type has for the engine's own tests, not for people. */
-const hiddenKeys = new Set(["dummyPropertyList"]);
+export const hiddenKeys: ReadonlySet<string> = new Set(["dummyPropertyList"]);
 
 /** The schema a $ref points to, among the root schema's definitions. A schema without one is itself. */
 export function resolve(schema: JsonSchema, root: JsonSchema): JsonSchema {

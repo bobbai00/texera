@@ -106,11 +106,10 @@ services:
       - bio-mcp-service
       # The gateway routes the site's address to it, and opens no port until it can find every service it routes to.
       - react-frontend
-  # Built from frontend-react/; it opens and saves workflows as each person, through the Dashboard Service.
+  # Built from frontend-react/.
   shared-editing-service:
     container_name: texera-react-shared-editing-service
     build: { context: ../../frontend-react, dockerfile: shared-editing-service/Dockerfile }
-    environment: { TEXERA_GATEWAY: "http://dashboard-service:8080" }
   # The React app behind the gateway, as bin/single-node has it, from this worktree's build.
   react-frontend:
     image: nginx:1.30.5-alpine

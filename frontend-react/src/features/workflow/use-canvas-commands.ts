@@ -31,7 +31,7 @@ import {
   type WorkflowPiece,
 } from "@/lib/workflow/model";
 import type { OperatorSchema } from "@/lib/workflow/operator-schema";
-import type { Collaborator } from "@/lib/workflow/room";
+import type { Collaborator } from "@/lib/workflow/presence";
 
 export interface CanvasCommands {
   copy: () => void;

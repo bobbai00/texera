@@ -1,6 +1,9 @@
 // Generated from the Texera API contract (api/) by openapi-generator. Do not edit.
 package org.apache.texera.catalog.model;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import org.apache.texera.catalog.model.ExecutionState;
 
 import java.util.Objects;
@@ -22,6 +25,7 @@ public class ExecutionOperator   {
   private Long inputRows;
   private Long outputRows;
   private String error;
+  private List<String> warnings;
 
   public ExecutionOperator() {
   }
@@ -136,7 +140,7 @@ public class ExecutionOperator   {
   }
 
   /**
-   * What is wrong with the operator, where the workflow cannot be executed as it is because of it.
+   * What it failed with; or, where the workflow cannot be executed as it is because of the operator, what is wrong with it.
    **/
   public ExecutionOperator error(String error) {
     this.error = error;
@@ -154,6 +158,41 @@ public class ExecutionOperator   {
     this.error = error;
   }
 
+  /**
+   * What it warned of while it was executed, such as rows of a file it could not read.
+   **/
+  public ExecutionOperator warnings(List<String> warnings) {
+    this.warnings = warnings;
+    return this;
+  }
+
+  
+  @JsonProperty("warnings")
+  public List<String> getWarnings() {
+    return warnings;
+  }
+
+  @JsonProperty("warnings")
+  public void setWarnings(List<String> warnings) {
+    this.warnings = warnings;
+  }
+
+  public ExecutionOperator addWarningsItem(String warningsItem) {
+    if (this.warnings == null) {
+      this.warnings = new ArrayList<>();
+    }
+
+    this.warnings.add(warningsItem);
+    return this;
+  }
+
+  public ExecutionOperator removeWarningsItem(String warningsItem) {
+    if (warningsItem != null && this.warnings != null) {
+      this.warnings.remove(warningsItem);
+    }
+
+    return this;
+  }
 
   @Override
   public boolean equals(Object o) {
@@ -169,12 +208,13 @@ public class ExecutionOperator   {
         Objects.equals(this.state, executionOperator.state) &&
         Objects.equals(this.inputRows, executionOperator.inputRows) &&
         Objects.equals(this.outputRows, executionOperator.outputRows) &&
-        Objects.equals(this.error, executionOperator.error);
+        Objects.equals(this.error, executionOperator.error) &&
+        Objects.equals(this.warnings, executionOperator.warnings);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(operatorId, name, state, inputRows, outputRows, error);
+    return Objects.hash(operatorId, name, state, inputRows, outputRows, error, warnings);
   }
 
   @Override
@@ -188,6 +228,7 @@ public class ExecutionOperator   {
     sb.append("    inputRows: ").append(toIndentedString(inputRows)).append("\n");
     sb.append("    outputRows: ").append(toIndentedString(outputRows)).append("\n");
     sb.append("    error: ").append(toIndentedString(error)).append("\n");
+    sb.append("    warnings: ").append(toIndentedString(warnings)).append("\n");
     sb.append("}");
     return sb.toString();
   }

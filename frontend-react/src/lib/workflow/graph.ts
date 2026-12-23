@@ -102,9 +102,26 @@ export function executablePart<W extends Graph>(workflow: W, problems: Record<st
  * the workflow's order. Up to an operation, only it and those it needs, the operation last.
  */
 export function upstreamFirst(workflow: Graph, upTo?: string): string[] {
+  // A disabled operation is left out, and what it reads with it.
   const executed = workflow.operations.filter(operation => operation.disabled !== true).map(operation => operation.id);
-  // The makers of results an executed operation reads: a disabled one is left out, and what it reads with it.
-  const makers = new Map([...makersOf(workflow)].filter(([, maker]) => executed.includes(maker)));
+  if (upTo === undefined) return inOrder(workflow, executed);
+  return executed.includes(upTo) ? inOrder(workflow, executed, [upTo]) : [];
+}
+
+/** The ids of all the operations of a workflow, disabled ones too, each after those whose results it reads. */
+export function readingOrder(workflow: Graph): string[] {
+  return inOrder(
+    workflow,
+    workflow.operations.map(operation => operation.id)
+  );
+}
+
+/**
+ * The operations of `from`, each after those of `among` whose results it reads, which come with it, and otherwise in
+ * the order of `from`.
+ */
+function inOrder(workflow: Graph, among: string[], from: string[] = among): string[] {
+  const makers = new Map([...makersOf(workflow)].filter(([, maker]) => among.includes(maker)));
   const ordered: string[] = [];
   const visiting = new Set<string>();
   const place = (id: string) => {
@@ -117,8 +134,7 @@ export function upstreamFirst(workflow: Graph, upTo?: string): string[] {
     visiting.delete(id);
     ordered.push(id);
   };
-  if (upTo === undefined) executed.forEach(place);
-  else if (executed.includes(upTo)) place(upTo);
+  from.forEach(place);
   return ordered;
 }
 

@@ -62,7 +62,7 @@ describe("OperatorExecutions", () => {
     const items = within(list).getAllByRole("listitem");
     expect(items.map(item => item.textContent)).toEqual([
       expect.stringMatching(/^Execution #102Reused.* · Asked by Alice$/),
-      expect.stringMatching(/^Execution #101Completed.* · The agent, for AliceApproved by Alice$/),
+      expect.stringMatching(/^Execution #101Completed.* · Texera Agent, for AliceApproved by Alice$/),
       expect.stringMatching(/^Execution #100Failed.* · Asked by Alice$/),
     ]);
     expect(asked[0].searchParams.get("limit")).toBe("20");

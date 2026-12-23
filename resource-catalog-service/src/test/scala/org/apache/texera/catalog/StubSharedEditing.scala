@@ -40,10 +40,11 @@ class StubSharedEditing {
       method: String,
       path: String,
       query: Option[String],
-      authorization: Option[String],
-      contentType: Option[String],
+      header: String => Option[String],
       body: String
-  )
+  ) {
+    def authorization: Option[String] = header("Authorization")
+  }
 
   private val seen = new ConcurrentLinkedQueue[Seen]()
   private val threads: ExecutorService = Executors.newCachedThreadPool()
@@ -91,8 +92,7 @@ class StubSharedEditing {
         exchange.getRequestMethod,
         address.getRawPath,
         Option(address.getRawQuery),
-        Option(headers.getFirst("Authorization")),
-        Option(headers.getFirst("Content-Type")),
+        name => Option(headers.getFirst(name)),
         new String(exchange.getRequestBody.readAllBytes(), UTF_8)
       )
     )

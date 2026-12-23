@@ -119,8 +119,8 @@ export interface MockExecution {
 
 /**
  * What the backend keeps of an execution (workflow_executions), as it lists it. Its status is a code of
- * WorkflowExecutionStatus.scala: 6 created and started by no unit yet, 0 initializing, 1 running, 2 paused,
- * 3 completed, 4 failed, 5 killed, and -1 for a state that was not read.
+ * WorkflowExecutionStatus.scala: 7 waiting for a person to approve it, 6 created and started by no unit yet,
+ * 0 initializing, 1 running, 2 paused, 3 completed, 4 failed, 5 killed, and -1 for a state that was not read.
  */
 export interface MockExecutionRecord {
   eid: number;
@@ -140,11 +140,25 @@ export interface MockExecutionRecord {
   /** Why it is in its status, when its closing record says: "replaced by execution 5", "compile error: …". */
   reason: string | null;
   name: string;
+  /** The agent that asked for it for its user, by name; null for one the user asked for themselves. */
+  agent: string | null;
+  /** The chat whose message the agent answered by asking for it, if it answered one. */
+  cid: number | null;
+  /** The result it runs up to, by its id on the workflow; null for the whole workflow. */
+  target: string | null;
+  /** Whether an agent asked for it and nobody approved it, so that it never started. */
+  awaitsApproval: boolean;
+  /** Starts it, once a person approves it. */
+  start?: () => void;
   startingTime: number;
   lastUpdateTime: number | null;
   bookmarked: boolean;
   /** Its runtime statistics: each operator's running totals, sampled while it ran. */
   statistics: MockStatistics[];
+  /** What it failed with, as its log says it: each error with the operator that failed. */
+  errors: { operatorId?: string; message: string }[];
+  /** What its operators said on their consoles, each message in a line. */
+  console: { operatorId: string; title: string }[];
   /**
    * What each of its operators that runs Python ran in (execution_environment), as the service recorded it when it
    * created the execution.
@@ -199,6 +213,8 @@ const statusCodes: Partial<Record<ExecutionState, number>> = {
 };
 /** The status of an execution the service created and no unit has started. */
 const createdStatus = 6;
+/** The status of an execution an agent asked for, which waits for a person to approve it. */
+const waitingStatus = 7;
 /** The statuses of an execution that has ended, whose record the service has closed. */
 const endedStatuses = new Set([3, 4, 5]);
 /** The states of an execution on a unit that has ended: one that has ended keeps its state, whatever is asked. */
@@ -285,10 +301,16 @@ export function addExecutionRecord(
     closed: endedStatuses.has(seed.status ?? 3),
     reason: null,
     name: "Untitled Execution",
+    agent: null,
+    cid: null,
+    target: null,
+    awaitsApproval: seed.status === waitingStatus,
     startingTime: Date.UTC(2026, 10, 18, 10, 0),
     lastUpdateTime: Date.UTC(2026, 10, 18, 10, 0, 12),
     bookmarked: false,
     statistics: [],
+    errors: [],
+    console: [],
     environments: [],
     results: {},
     keys: {},
@@ -380,6 +402,22 @@ export function executionHandlers(db: MockDb) {
       ? record
       : errorResponse(403, `you cannot read the results of execution ${eid}`);
   };
+  /**
+   * The execution a request asks the Dashboard what it recorded of, if its user may read it (ExecutionRecords.mayRead):
+   * whoever created it, and whoever owns or was granted its workflow. Anyone else is refused, as for an execution there
+   * is not.
+   */
+  const recordedFor = (request: Request, eid: string): MockExecutionRecord | Response => {
+    const user = signedInUser(db, request);
+    if (user instanceof Response) return user;
+    const record = db.executionRecords.find(each => each.eid === Number(eid));
+    return record && (record.uid === user.uid || privilegeOf(db, workflowResource(record.wid), user.uid) !== "NONE")
+      ? record
+      : errorResponse(403, `You may not read execution ${eid}.`);
+  };
+  /** Ends an execution that waits for approval, as nobody will approve it any more (closeUnapproved). */
+  const closeUnapproved = (record: MockExecutionRecord, reason: string) =>
+    Object.assign(record, { status: statusCodes.Killed, closed: true, reason, lastUpdateTime: Date.now() });
   // Who is connected to each workflow. Sockets are not records: they end with their test, not with a reset.
   const clients = new Map<number, Set<Client>>();
 
@@ -682,15 +720,16 @@ export function executionHandlers(db: MockDb) {
     // before the answer (ExecutionCreator.create). Before any record, in this order: a request missing a part is a
     // 400; a workflow the user may not read, or a unit they may not run workflows on, a 403, and a unit that is
     // terminated a 409; a warehouse they may not name, a 400. A workflow with settings no plan can be made under, or
-    // that does not compile, is a 400 too, and its execution is recorded as failed.
+    // that does not compile, is a 400 too, and its execution is recorded as failed. One that an agent asks for and
+    // that a person has to approve waits for that, in the place of what the agent asked for before.
     http.post("/api/executions", async ({ request }) => {
       const user = signedInUser(db, request);
       if (user instanceof Response) return user;
       const asked = (await request.json()) as Partial<CreateExecutionRequest> | null;
       const problem = requestProblem(asked ?? {});
       if (problem) return errorResponse(400, problem);
-      const { wid, workflow, target, computingUnitId, warehouseId } = asked as CreateExecutionRequest;
-      if (!mayRead(wid, user.uid)) return errorResponse(403, `You do not have access to workflow ${wid}.`);
+      const { wid, workflow, target, computingUnitId, warehouseId, agent } = asked as CreateExecutionRequest;
+      if (!mayRead(wid, user.uid)) return errorResponse(403, `You may not read workflow ${wid}.`);
       // A unit that does not exist is one the user may not run workflows on. A terminated one is still theirs.
       const unit = unitResource(computingUnitId);
       if (!unit || privilegeOf(db, unit, user.uid) !== "WRITE")
@@ -710,6 +749,9 @@ export function executionHandlers(db: MockDb) {
         vid: db.workflows.find(workflow => workflow.wid === wid)?.saves.length ?? 1,
         uid: user.uid,
         cuid: computingUnitId,
+        agent: agent?.name ?? null,
+        cid: agent?.askedIn?.conversation ?? null,
+        target: target ?? null,
         status: createdStatus,
         startingTime: Date.now(),
         lastUpdateTime: null,
@@ -749,8 +791,36 @@ export function executionHandlers(db: MockDb) {
         });
         return HttpResponse.json(notCompiled(record.eid, errors), { status: 400 });
       }
-      void execute(wid, plan, outputs, record);
+      const start = () => void execute(wid, plan, outputs, record);
+      if (agent?.awaitsApproval) {
+        for (const earlier of db.executionRecords) {
+          const waits = earlier.status === waitingStatus && earlier.agent === agent.name;
+          if (waits && earlier.wid === wid && earlier.uid === user.uid)
+            closeUnapproved(earlier, `replaced by execution ${record.eid}`);
+        }
+        Object.assign(record, { status: waitingStatus, awaitsApproval: true, start });
+      } else start();
       return HttpResponse.json({ eid: record.eid }, { status: 201 });
+    }),
+
+    // POST /executions/{eid}/approval {approved} -> 200 {eid}: a person approves an execution that waits for it, which
+    // starts it, or declines it, which ends it (ExecutionApprovals). It is theirs to answer whom it was asked for and
+    // who may change the workflow; for anyone else, and for an execution there is not, 403. One that does not wait is
+    // a 409.
+    http.post<{ eid: string }>("/api/executions/:eid/approval", async ({ request, params }) => {
+      const user = signedInUser(db, request);
+      if (user instanceof Response) return user;
+      const record = db.executionRecords.find(each => each.eid === Number(params.eid));
+      if (!record || (record.uid !== user.uid && privilegeOf(db, workflowResource(record.wid), user.uid) !== "WRITE"))
+        return errorResponse(403, `You may not approve or decline execution ${params.eid}.`);
+      if (record.status !== waitingStatus)
+        return errorResponse(409, `Execution ${params.eid} does not wait for approval.`);
+      const { approved } = (await request.json()) as { approved: boolean };
+      if (approved) {
+        Object.assign(record, { status: createdStatus, awaitsApproval: false, startingTime: Date.now() });
+        record.start?.();
+      } else closeUnapproved(record, `declined by ${user.name}`);
+      return HttpResponse.json({ eid: record.eid });
     }),
 
     // POST /executions/saved-results {wid, workflow, warehouseId?} -> the results of the user's own executions of
@@ -821,8 +891,12 @@ export function executionHandlers(db: MockDb) {
             vId: record.vid,
             cuId: record.cuid,
             whId: null,
+            uId: record.uid,
             userName: db.users.find(each => each.uid === record.uid)?.name ?? "",
             avatar: null,
+            agent: record.agent,
+            cId: record.cid,
+            target: record.target,
             status: record.status,
             reason: record.reason,
             startingTime: record.startingTime,
@@ -847,14 +921,10 @@ export function executionHandlers(db: MockDb) {
     }),
 
     // GET /executions/{eid}/state -> where the service has the execution stand, whether or not its unit shows it
-    // (ExecutionRecordReader.state), for whoever created it or owns or was granted its workflow; for anyone else,
-    // and for an execution there is not, 403. One is open, whatever its log shows, until the service closes it.
+    // (ExecutionRecordReader.state). One is open, whatever its log shows, until the service closes it.
     http.get<{ eid: string }>("/api/executions/:eid/state", ({ request, params }) => {
-      const user = signedInUser(db, request);
-      if (user instanceof Response) return user;
-      const record = db.executionRecords.find(each => each.eid === Number(params.eid));
-      if (!record || (record.uid !== user.uid && privilegeOf(db, workflowResource(record.wid), user.uid) === "NONE"))
-        return errorResponse(403, `You may not read execution ${params.eid}.`);
+      const record = recordedFor(request, params.eid);
+      if (record instanceof Response) return record;
       const answer: ExecutionStateAnswer = {
         eid: record.eid,
         status: record.status,
@@ -863,6 +933,25 @@ export function executionHandlers(db: MockDb) {
         timeMs: record.lastUpdateTime ?? record.startingTime,
       };
       return HttpResponse.json(answer);
+    }),
+
+    // GET /executions/{eid}/log -> {eid, entries, closing}: the states the execution's log says it took, each with the
+    // errors it came with (ExecutionRecordReader.log). The mock's has the one entry that the execution failed with.
+    http.get<{ eid: string }>("/api/executions/:eid/log", ({ request, params }) => {
+      const record = recordedFor(request, params.eid);
+      if (record instanceof Response) return record;
+      const { eid, errors, lastUpdateTime, startingTime } = record;
+      const failed = { seq: 1, timeMs: lastUpdateTime ?? startingTime, kind: "state", state: "FAILED", errors };
+      return HttpResponse.json({ eid, entries: errors.length > 0 ? [failed] : [], closing: null });
+    }),
+
+    // GET /executions/{eid}/console?limit= -> {eid, messages, lastSeq, more}: what the execution's operators said, in
+    // the order they said it (ExecutionRecordReader.console).
+    http.get<{ eid: string }>("/api/executions/:eid/console", ({ request, params }) => {
+      const record = recordedFor(request, params.eid);
+      if (record instanceof Response) return record;
+      const messages = record.console.map((message, index) => ({ seq: index + 1, ...message }));
+      return HttpResponse.json({ eid: record.eid, messages, lastSeq: messages.length, more: false });
     }),
 
     // GET /executions/{wid}/stats/{eid} -> the execution's runtime statistics. One that has none is a 500, as
@@ -894,12 +983,15 @@ export function executionHandlers(db: MockDb) {
     }),
 
     // GET /results/workflows/{wid}/latest-execution -> {eid}: the newest execution of the workflow that the user
-    // started and the service has closed, however it ended, or 404 (ResultResource.getLatestExecution).
+    // started and the service has closed, however it ended, or 404 (ResultResource.getLatestExecution). One that
+    // nobody approved never started.
     http.get<{ wid: string }>("/api/results/workflows/:wid/latest-execution", ({ request, params }) => {
       const user = signedInUser(db, request);
       if (user instanceof Response) return user;
       const wid = Number(params.wid);
-      const own = db.executionRecords.filter(each => each.wid === wid && each.uid === user.uid && each.closed);
+      const own = db.executionRecords.filter(
+        each => each.wid === wid && each.uid === user.uid && each.closed && !each.awaitsApproval
+      );
       if (own.length === 0) return errorResponse(404, `you have no finished execution of workflow ${wid}`);
       return HttpResponse.json({ eid: Math.max(...own.map(each => each.eid)) });
     }),

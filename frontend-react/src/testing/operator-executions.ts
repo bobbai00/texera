@@ -114,6 +114,7 @@ export const records = {
     scan: record(executions.asked, "scan", 10, {
       vno: 2,
       settings: { fileName: "biscoe.csv" },
+      agent: "Texera Agent",
       askedIn: { conversation: recordIds.chat, seq: 3 },
       approvedBy: alice,
       reads: [penguins(2)],
@@ -121,6 +122,7 @@ export const records = {
     count: record(executions.asked, "count", 10, {
       vno: 2,
       settings: { code: counting },
+      agent: "Texera Agent",
       askedIn: {
         conversation: recordIds.chat,
         seq: 3,

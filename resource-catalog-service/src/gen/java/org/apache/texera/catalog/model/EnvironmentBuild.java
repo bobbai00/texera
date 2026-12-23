@@ -28,7 +28,7 @@ public class EnvironmentBuild   {
   private Boolean current;
   private String error;
   private String pythonFull;
-  private List<String> packages = new ArrayList<>();
+  private List<String> packages;
   private Long archiveBytes;
   private OffsetDateTime createdAt;
   private OffsetDateTime finishedAt;

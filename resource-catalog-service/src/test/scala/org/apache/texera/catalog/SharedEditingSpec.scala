@@ -19,8 +19,7 @@
 
 package org.apache.texera.catalog
 
-import com.fasterxml.jackson.annotation.JsonInclude
-import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper, SerializationFeature}
+import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
 import io.dropwizard.auth.AuthValueFactoryProvider
 import io.dropwizard.jackson.Jackson
 import io.dropwizard.testing.junit5.ResourceExtension
@@ -28,9 +27,8 @@ import jakarta.ws.rs.client.{Entity, Invocation}
 import jakarta.ws.rs.core.{MediaType, Response}
 import org.apache.texera.auth.{JwtAuth, JwtAuthFilter, SessionUser, UnauthorizedExceptionMapper}
 import org.apache.texera.catalog.backend.{SharedEditingService, SharedEditingSettings}
-import org.apache.texera.catalog.model.ExecutionResult
 import org.apache.texera.catalog.resource._
-import org.apache.texera.dao.jooq.generated.Tables.{RESOURCE, RESOURCE_ACCESS}
+import org.apache.texera.dao.jooq.generated.Tables.{CONVERSATION, RESOURCE, RESOURCE_ACCESS}
 import org.apache.texera.dao.jooq.generated.enums.{PrivilegeEnum, UserRoleEnum}
 import org.apache.texera.dao.jooq.generated.tables.daos.UserDao
 import org.apache.texera.dao.jooq.generated.tables.pojos.User
@@ -46,24 +44,18 @@ import scala.jdk.CollectionConverters._
 import scala.util.Using
 
 /**
-  * A workflow's executions over HTTP, through the filters the service runs with, against a
-  * stand-in for the shared editing service: who may ask for them, what is handed to the
-  * service and as whom, and how its answers and its refusals come back.
+  * The routes whose work is the shared editing service's, over HTTP through the filters the
+  * service runs with, against a stand-in for that service: who may ask for what, what is handed
+  * to the service and as whom, and how its answers and its refusals come back.
   */
-class ExecutionsSpec
+class SharedEditingSpec
     extends AnyFlatSpec
     with Matchers
     with MockTexeraDB
     with BeforeAndAfterAll
     with BeforeAndAfterEach {
 
-  // The service's own JSON (ResourceCatalogService.initialize).
-  private val mapper: ObjectMapper = Jackson
-    .newObjectMapper()
-    .registerModule(OrderedScalaModule)
-    .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
-    .setSerializationInclusion(JsonInclude.Include.NON_ABSENT)
-    .addMixIn(classOf[ExecutionResult], classOf[ExecutionsResource.KeepsEmptyCells])
+  private val mapper: ObjectMapper = CatalogJson.configure(Jackson.newObjectMapper())
 
   private val api: ResourceExtension = ResourceExtension
     .builder()
@@ -73,8 +65,9 @@ class ExecutionsSpec
     .addProvider(classOf[RolesAllowedDynamicFeature])
     .addProvider(new AuthValueFactoryProvider.Binder(classOf[SessionUser]))
     .addProvider(classOf[ErrorMapper])
+    .addProvider(classOf[BodyInterceptor])
     .addProvider(classOf[PermissionFilter])
-    .addProvider(classOf[ExecutionsResource])
+    .addProvider(classOf[SharedEditingResource])
     .build()
 
   private val sharedEditing = new StubSharedEditing
@@ -121,7 +114,7 @@ class ExecutionsSpec
   private def bearer(user: User): String =
     tokens.getOrElseUpdate(user.getUid, s"Bearer ${JwtAuth.jwtToken(JwtAuth.jwtClaims(user))}")
 
-  /** A request by `user`, who presents `token`. */
+  /** A request that presents `token`. */
   private def as(token: String, path: String, query: Seq[(String, String)]): Invocation.Builder =
     query
       .foldLeft(api.target(path)) { case (target, (name, value)) => target.queryParam(name, value) }
@@ -159,11 +152,20 @@ class ExecutionsSpec
       user: User,
       wid: Int,
       eid: Int,
-      operator: String,
+      result: String,
       query: Seq[(String, String)] = Seq.empty
   ): Response =
-    as(bearer(user), s"/v1/workflows/$wid/executions/$eid/operators/$operator/result", query)
+    as(bearer(user), s"/v1/workflows/$wid/executions/$eid/results/$result", query).get()
+
+  private def graph(user: User, wid: Int, headers: (String, String)*): Response =
+    headers
+      .foldLeft(as(bearer(user), s"/v1/workflows/$wid/graph", Seq.empty)) {
+        case (request, (name, value)) => request.header(name, value)
+      }
       .get()
+
+  private def editing(user: User, wid: Int, body: String): Response =
+    as(bearer(user), s"/v1/workflows/$wid/graph", Seq.empty).method("PATCH", json(body))
 
   /** An execution of workflow `wid` as the shared editing service answers one. */
   private def anExecution(wid: Int, state: String = "completed"): String =
@@ -175,9 +177,17 @@ class ExecutionsSpec
        |"inputRows":5,"outputRows":3}]}""".stripMargin
 
   private val aResult: String =
-    """{"columns":[{"name":"name","type":"string"},{"name":"mass","type":"integer"}],
+    """{"result":"Limit-operator-1:output-0",
+      |"columns":[{"name":"name","type":"string"},{"name":"mass","type":"integer"}],
       |"rows":[{"name":"Adelie","mass":null},{"name":"Gentoo","mass":5000}],
       |"totalRows":2}""".stripMargin
+
+  /** Workflow `wid` as the shared editing service answers it. */
+  private def aGraph(wid: Int): String =
+    s"""{"workflow":$wid,"resources":[{"id":"penguins","kind":"version","rid":7,"vno":2}],
+       |"operations":[{"id":"scan","operatorType":"CSVFileScan","settings":{"customDelimiter":","},
+       |"reads":{"setting:fileName":[{"rid":7,"vno":2,"file":"penguins.csv"}]},
+       |"results":[{"id":"scan:output-0","kept":false}],"problem":"Limit is not set."}]}""".stripMargin
 
   "Executing a workflow" should "be handed to the shared editing service as the caller, and answered as it answers" in {
     val wid = ResourceFixtures.workflow(ctx, bob.getUid)
@@ -206,7 +216,7 @@ class ExecutionsSpec
     handed.path shouldBe s"/rooms/$wid/executions"
     handed.query shouldBe None
     handed.authorization shouldBe Some(bearer(bob))
-    handed.contentType shouldBe Some("application/json")
+    handed.header("Content-Type") shouldBe Some("application/json")
     mapper.readTree(handed.body) shouldBe mapper.readTree("""{"computingUnit":9,"waitSeconds":5}""")
   }
 
@@ -232,7 +242,7 @@ class ExecutionsSpec
     // A workflow that someone cannot read is answered as one that is not there.
     executing(carol, wid).getStatus shouldBe 404
     execution(carol, wid, 4).getStatus shouldBe 404
-    result(carol, wid, 4, "Limit-operator-1").getStatus shouldBe 404
+    result(carol, wid, 4, "Limit-operator-1:output-0").getStatus shouldBe 404
     as("Bearer not-a-token", s"/v1/workflows/$wid/executions/4", Seq.empty)
       .get()
       .getStatus shouldBe 401
@@ -263,11 +273,12 @@ class ExecutionsSpec
     sharedEditing.requests.map(_.authorization).distinct shouldBe Seq(Some(bearer(bob)))
   }
 
-  "Reading a result" should "pass on the operator and the page, and keep a cell that holds nothing" in {
+  "Reading a result" should "pass on which one and the page, and keep a cell that holds nothing" in {
     val wid = ResourceFixtures.workflow(ctx, bob.getUid)
     sharedEditing.answers(200, aResult)
 
-    val page = ok(result(bob, wid, 4, "Limit operator 1", Seq("page" -> "2", "limit" -> "5")))
+    val page =
+      ok(result(bob, wid, 4, "Limit operator 1:output-0", Seq("page" -> "2", "limit" -> "5")))
 
     page.get("columns").elements().asScala.map(_.get("name").asText()).toSeq shouldBe
       Seq("name", "mass")
@@ -281,14 +292,147 @@ class ExecutionsSpec
     rows.head.fieldNames().asScala.toSeq shouldBe Seq("name", "mass")
 
     val Seq(handed) = sharedEditing.requests
-    handed.path shouldBe s"/rooms/$wid/executions/4/operators/Limit%20operator%201/result"
+    handed.path shouldBe s"/rooms/$wid/executions/4/results/Limit%20operator%201%3Aoutput-0"
     handed.query shouldBe Some("page=2&limit=5")
 
     sharedEditing.reset()
     sharedEditing.answers(200, aResult)
-    ok(result(bob, wid, 4, "Limit-operator-1"))
+    ok(result(bob, wid, 4, "limit"))
     sharedEditing.requests.map(seen => (seen.path, seen.query)) shouldBe
-      Seq((s"/rooms/$wid/executions/4/operators/Limit-operator-1/result", None))
+      Seq((s"/rooms/$wid/executions/4/results/limit", None))
+  }
+
+  "Reading a workflow" should "answer it as its room holds it, and record the reading in the conversation" in {
+    val wid = ResourceFixtures.workflow(ctx, bob.getUid)
+    val chat = ResourceFixtures.conversation(ctx, bob.getUid, "Penguin chat")
+    ctx
+      .insertInto(CONVERSATION)
+      .set(CONVERSATION.CID, chat)
+      .set(CONVERSATION.MODEL_TYPE, "claude")
+      .execute()
+    sharedEditing.answers(200, aGraph(wid))
+
+    ok(graph(bob, wid, "Texera-Conversation" -> chat.toString)) shouldBe
+      mapper.readTree(aGraph(wid))
+
+    val Seq(handed) = sharedEditing.requests
+    (handed.method, handed.path, handed.query) shouldBe (("GET", s"/rooms/$wid/graph", None))
+    Conversations.reads(ctx, chat).map(_.getRid.intValue) shouldBe Seq(wid)
+  }
+
+  it should "be handed on with the agent that asks, and with what it answers" in {
+    val wid = ResourceFixtures.workflow(ctx, bob.getUid)
+    sharedEditing.answers(200, aGraph(wid))
+    val agent = Seq(
+      "Texera-Agent" -> "Claude Code",
+      "Texera-Agent-Mode" -> "auto",
+      "Texera-Conversation" -> "12",
+      "Texera-Message" -> "4"
+    )
+
+    ok(graph(bob, wid, agent: _*))
+    ok(graph(bob, wid))
+
+    val Seq(theAgents, their) = sharedEditing.requests
+    theAgents.authorization shouldBe Some(bearer(bob))
+    agent.foreach { case (name, value) => theAgents.header(name) shouldBe Some(value) }
+    // A request that names no agent is a person's own.
+    agent.foreach { case (name, _) => their.header(name) shouldBe None }
+    refused(graph(bob, wid, "Texera-Agent-Mode" -> "sometimes")) shouldBe
+      ((400, "bad_request", "Failed to convert header Texera-Agent-Mode to AgentMode"))
+  }
+
+  "Changing a workflow" should "hand the batch on as it was sent, with the settings it clears" in {
+    val wid = ResourceFixtures.workflow(ctx, bob.getUid)
+    val batch =
+      """{"operations":[
+        |{"id":"limit","settings":{"limit":null,"predicates":[{"attribute":"mass","value":null}]}},
+        |{"id":"new1","operatorType":"Sort","reads":{"input-0":[{"result":"limit"}]}}],
+        |"delete":["scan"]}""".stripMargin
+    val edited =
+      s"""{"workflow":$wid,"version":3,"operations":[{"id":"limit","operatorType":"Limit",
+         |"reads":{},"results":[],"writtenAs":"new1"}],
+         |"takenOff":[{"id":"penguins","kind":"version","rid":7,"vno":2}]}""".stripMargin
+    sharedEditing.answers(200, edited)
+
+    ok(editing(bob, wid, batch)) shouldBe mapper.readTree(edited)
+
+    val Seq(handed) = sharedEditing.requests
+    (handed.method, handed.path) shouldBe (("PATCH", s"/rooms/$wid/graph"))
+    val sent = mapper.readTree(handed.body)
+    val Seq(limit, sort) = sent.get("operations").elements().asScala.toSeq
+    limit.get("settings") shouldBe mapper.readTree(batch).at("/operations/0/settings")
+    sort.get("reads") shouldBe mapper.readTree(batch).at("/operations/1/reads")
+    sent.get("delete") shouldBe mapper.readTree(batch).get("delete")
+  }
+
+  it should "be a writer's to do, and come back refused with every mistake of the batch" in {
+    val wid = ResourceFixtures.workflow(ctx, bob.getUid)
+    ResourceFixtures.share(ctx, wid, alice.getUid, PrivilegeEnum.READ)
+    val mistakes =
+      "Nothing was changed: the batch has 1 mistake.\n- limit cannot be deleted: the workflow has " +
+        "nothing of this id.\nFix it and send the whole batch again."
+    sharedEditing.answers(
+      400,
+      mapper.writeValueAsString(java.util.Map.of("code", "bad_request", "message", mistakes))
+    )
+
+    refused(editing(bob, wid, """{"delete":["limit"]}""")) shouldBe
+      ((400, "bad_request", mistakes))
+    sharedEditing.reset()
+    editing(alice, wid, """{"delete":["limit"]}""").getStatus shouldBe 403
+    editing(carol, wid, """{"delete":["limit"]}""").getStatus shouldBe 404
+    sharedEditing.requests shouldBe empty
+  }
+
+  "A body that is not what its route takes" should "be refused with where in it the mistake is, and handed to nobody" in {
+    val wid = ResourceFixtures.workflow(ctx, bob.getUid)
+    val mistaken = Seq(
+      """[]""" -> "The body must be an object.",
+      """{"operations":"[{\"id\":\"limit\"}]"}""" -> "operations must be a list.",
+      """{"operations":[{"operatorType":"Limit"}]}""" -> "operations[0].id must be text.",
+      """{"operations":[{"id":"limit"},null]}""" -> "operations[1] must not be null.",
+      """{"operations":[{"id":"limit","settings":[]}]}""" ->
+        "operations[0].settings must be an object.",
+      """{"operations":[{"id":"limit","reads":{"input-0":{"result":"scan"}}}]}""" ->
+        "operations[0].reads.input-0 must be a list.",
+      """{"operations":[{"id":"limit","reads":{"input-0":null}}]}""" ->
+        "operations[0].reads.input-0 must not be null.",
+      """{"operations":[{"id":"limit","reads":{"input-0":[null]}}]}""" ->
+        "operations[0].reads.input-0[0] must not be null.",
+      """{"operations":[{"id":"scan","reads":{"setting:fileName":[{"rid":"penguins"}]}}]}""" ->
+        "operations[0].reads.setting:fileName[0].rid must be a whole number.",
+      """{"delete":[null]}""" -> "delete[0] must not be null.",
+      """{"operations":[{"id":"limit"}""" -> "The body is not whole JSON."
+    )
+
+    for ((body, message) <- mistaken) withClue(s"$body: ") {
+      refused(editing(bob, wid, body)) shouldBe ((400, "bad_request", message))
+    }
+    refused(executing(bob, wid, """{"computingUnit":"the local one"}""")) shouldBe
+      ((400, "bad_request", "computingUnit must be a whole number."))
+    sharedEditing.requests shouldBe empty
+  }
+
+  "The operator types" should "be listed, and told with their settings and ports, to anyone signed in" in {
+    val types =
+      """{"items":[{"operatorType":"Limit","name":"Limit","description":"Limits the rows"}]}"""
+    sharedEditing.answers(200, types)
+    ok(as(bearer(carol), "/v1/operator-types", Seq.empty).get()) shouldBe mapper.readTree(types)
+
+    val schemas =
+      """{"items":[{"operatorType":"Limit","description":"Limits the rows",
+        |"settings":{"limit":{"type":"integer","default":null}},"required":["limit"],
+        |"ports":{"input-0":"reads one result"}}]}""".stripMargin
+    sharedEditing.answers(200, schemas)
+    val asked = Seq("operatorTypes" -> "Limit", "operatorTypes" -> "Sort")
+    ok(as(bearer(carol), "/v1/operator-schemas", asked).get()) shouldBe mapper.readTree(schemas)
+
+    sharedEditing.requests.map(seen => (seen.path, seen.query)) shouldBe Seq(
+      ("/operator-types", None),
+      ("/operator-schemas", Some("operatorTypes=Limit&operatorTypes=Sort"))
+    )
+    as("Bearer not-a-token", "/v1/operator-types", Seq.empty).get().getStatus shouldBe 401
   }
 
   "A refusal of the shared editing service" should "come back with its status and its words" in {

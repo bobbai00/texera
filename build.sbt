@@ -161,7 +161,10 @@ lazy val ResourceCatalogService = (project in file("resource-catalog-service"))
   .settings(
     dependencyOverrides ++= Seq(
       // override it as io.dropwizard 4 require 2.16.1 or higher
-      "com.fasterxml.jackson.module" %% "jackson-module-scala" % jacksonVersion
+      "com.fasterxml.jackson.module" %% "jackson-module-scala" % jacksonVersion,
+      // io.dropwizard 4 brings 2.16.1, which calls a method that databind has changed since: a
+      // body with a mistake in it ended as a NoSuchMethodError, and so as a 500
+      "com.fasterxml.jackson.module" % "jackson-module-blackbird" % jacksonVersion
     )
   )
 lazy val AccessControlService = (project in file("access-control-service"))

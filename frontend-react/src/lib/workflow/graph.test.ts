@@ -19,7 +19,7 @@
 
 import { describe, expect, it } from "vitest";
 import { note, operation, read, readFile, version, workflowContent } from "@/testing/workflow";
-import { executablePart, pathBetween, sentWorkflow, upstreamFirst } from "./graph";
+import { executablePart, pathBetween, readingOrder, sentWorkflow, upstreamFirst } from "./graph";
 import type { WorkflowContent } from "./model";
 
 /** Penguins scanned, the scan's result filtered and limited, both results joined, and the join's result sorted. */
@@ -124,6 +124,14 @@ describe("upstreamFirst", () => {
 
     expect(upstreamFirst(limitDisabled)).toEqual(["scan", "filter", "join", "sort"]);
     expect(upstreamFirst(limitDisabled, "limit")).toEqual([]);
+  });
+});
+
+describe("readingOrder", () => {
+  it("lists every operation, a disabled one too, each after those whose results it reads", () => {
+    const backwards = withDisabled({ ...content, operations: content.operations.toReversed() }, "filter");
+
+    expect(readingOrder(backwards)).toEqual(["scan", "filter", "join", "sort", "limit"]);
   });
 });
 

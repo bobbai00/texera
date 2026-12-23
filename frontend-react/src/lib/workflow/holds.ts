@@ -33,7 +33,7 @@
 // which is a change of the whole workflow: undoing an earlier change of one's own, or restoring how the workflow was,
 // can change an operator that someone else holds now.
 
-import type { Claim, Collaborator } from "./room";
+import type { Claim, Collaborator } from "./presence";
 
 /** Someone in a workflow's room, as far as holds go: their id there, and their claim, if they have one. */
 export type Claimant = Pick<Collaborator, "clientId" | "editing">;

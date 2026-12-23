@@ -19,7 +19,7 @@ import com.fasterxml.jackson.annotation.JsonTypeName;
 @JsonTypeName("ConversationPage")
 
 public class ConversationPage   {
-  private List<Conversation> items = new ArrayList<>();
+  private List<Conversation> items;
   private String nextCursor;
 
   public ConversationPage() {

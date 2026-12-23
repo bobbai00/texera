@@ -18,8 +18,7 @@
  */
 package org.apache.texera.catalog
 
-import com.fasterxml.jackson.annotation.JsonInclude
-import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper, SerializationFeature}
+import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
 import io.dropwizard.auth.AuthValueFactoryProvider
 import io.dropwizard.jackson.Jackson
 import io.dropwizard.testing.junit5.ResourceExtension
@@ -58,11 +57,7 @@ class EnvironmentsApiSpec
     with BeforeAndAfterAll
     with BeforeAndAfterEach {
 
-  private val mapper: ObjectMapper = Jackson
-    .newObjectMapper()
-    .registerModule(OrderedScalaModule)
-    .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
-    .setSerializationInclusion(JsonInclude.Include.NON_ABSENT)
+  private val mapper: ObjectMapper = CatalogJson.configure(Jackson.newObjectMapper())
 
   private val api: ResourceExtension = ResourceExtension
     .builder()

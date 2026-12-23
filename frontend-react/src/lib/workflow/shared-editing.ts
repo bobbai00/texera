@@ -38,6 +38,12 @@ export function workflowIdOf(name: string): number | undefined {
  */
 export type SaveNotice = { saved: true; upTo: string } | { saved: false; reason: string };
 
+/**
+ * What the service tells everyone in a room beside the changes to its workflow: how a save went, or that someone who is
+ * not at the canvas, such as an agent, asked for an execution, by its id. The page then asks the backend about it.
+ */
+export type RoomNotice = SaveNotice | { execution: number };
+
 /** What a person presents to enter a room. */
 export interface Entry {
   /** The token of their sign-in: the service opens the workflow with it, as them. */

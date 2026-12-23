@@ -31,7 +31,7 @@ import type { GraphOpening } from "@/lib/resource-graph/canvas";
 import type { NamedVersion } from "@/components/resource/api";
 import type { PortSchemas } from "@/lib/workflow/compilation";
 import type { OperationNode, VersionNode, WorkflowContent } from "@/lib/workflow/model";
-import type { Collaborator } from "@/lib/workflow/room";
+import type { Collaborator } from "@/lib/workflow/presence";
 import { backendRequests, drawnCanvas, recordRequests, smallText } from "@/testing/stories";
 import {
   arranged,

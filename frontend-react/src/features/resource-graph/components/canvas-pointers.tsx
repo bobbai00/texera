@@ -21,7 +21,7 @@ import { ViewportPortal } from "@xyflow/react";
 import { cn } from "cn";
 import { MousePointer2Icon } from "lucide-react";
 import { presenceClassNames } from "@/components/canvas/presence";
-import type { Collaborator } from "@/lib/workflow/room";
+import type { Collaborator } from "@/lib/workflow/presence";
 
 /**
  * The pointers of the others on the canvas, each in their color with their name. Drawn in the canvas's own coordinates,

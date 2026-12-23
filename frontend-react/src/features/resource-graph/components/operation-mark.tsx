@@ -23,7 +23,7 @@ import { CollaboratorAvatar } from "@/components/canvas/collaborator-avatar";
 import { operatorImage } from "@/components/canvas/operator-images";
 import { presenceClassNames } from "@/components/canvas/presence";
 import type { Operation } from "@/lib/resource-graph/graph";
-import type { Collaborator } from "@/lib/workflow/room";
+import type { Collaborator } from "@/lib/workflow/presence";
 
 const names = new Intl.ListFormat("en-US", { type: "conjunction" });
 

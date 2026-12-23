@@ -63,7 +63,7 @@ export const Listed: Story = {
   play: async ({ canvas }) => {
     const items = within(canvas.getByRole("list", { name: "Executions" })).getAllByRole("listitem");
     await expect(items).toHaveLength(3);
-    await expect(within(items[1]).getByText(/The agent, for Alice$/)).toBeVisible();
+    await expect(within(items[1]).getByText(/Texera Agent, for Alice$/)).toBeVisible();
     await expect(within(items[1]).getByText("Approved by Alice")).toBeVisible();
   },
 };

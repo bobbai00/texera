@@ -24,7 +24,7 @@ public class LineageResource   {
   private ResourceKind kind;
   private String name;
   private Boolean readable;
-  private List<LineageVersion> versions = new ArrayList<>();
+  private List<LineageVersion> versions;
   private String revision;
 
   public LineageResource() {

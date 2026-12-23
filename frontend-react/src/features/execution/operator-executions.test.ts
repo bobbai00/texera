@@ -46,7 +46,7 @@ describe("the words of what an execution recorded of an operation", () => {
   it("say who asked for it and, for the agent, who approved it", () => {
     expect(askedWords(records.failed.count)).toBe("Asked by Alice");
     expect(approvedWords(records.failed.count)).toBeUndefined();
-    expect(askedWords(records.asked.count)).toBe("The agent, for Alice");
+    expect(askedWords(records.asked.count)).toBe("Texera Agent, for Alice");
     expect(approvedWords(records.asked.count)).toBe("Approved by Alice");
     expect(approvedWords({ ...records.asked.count, approvedBy: undefined })).toBe(
       "Approved by no one: the agent ran it without asking"

@@ -29,7 +29,7 @@ import type { PortSchemas } from "@/lib/workflow/compilation";
 import type { Marks } from "@/lib/workflow/diff";
 import type { OperationNode, Point, WorkflowContent } from "@/lib/workflow/model";
 import type { OperatorSchema } from "@/lib/workflow/operator-schema";
-import type { Collaborator } from "@/lib/workflow/room";
+import type { Collaborator } from "@/lib/workflow/presence";
 
 export interface ResourcesShown {
   content: WorkflowContent;

@@ -19,7 +19,7 @@ import com.fasterxml.jackson.annotation.JsonTypeName;
 @JsonTypeName("OperatorExecutionHistory")
 
 public class OperatorExecutionHistory   {
-  private List<OperatorExecution> items = new ArrayList<>();
+  private List<OperatorExecution> items;
 
   public OperatorExecutionHistory() {
   }

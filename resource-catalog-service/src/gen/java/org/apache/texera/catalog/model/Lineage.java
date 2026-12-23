@@ -23,10 +23,10 @@ import com.fasterxml.jackson.annotation.JsonTypeName;
 
 public class Lineage   {
   private Integer rid;
-  private List<LineageResource> resources = new ArrayList<>();
-  private List<LineageExecution> executions = new ArrayList<>();
-  private List<LineageResult> results = new ArrayList<>();
-  private List<LineageEdge> edges = new ArrayList<>();
+  private List<LineageResource> resources;
+  private List<LineageExecution> executions;
+  private List<LineageResult> results;
+  private List<LineageEdge> edges;
 
   public Lineage() {
   }

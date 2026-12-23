@@ -25,7 +25,7 @@ public class Message   {
   private Object content = null;
   private UserRef sender;
   private OffsetDateTime creationTime;
-  private Map<String, Object> meta = new HashMap<>();
+  private Map<String, Object> meta;
 
   public Message() {
   }

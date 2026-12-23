@@ -19,7 +19,7 @@ import com.fasterxml.jackson.annotation.JsonTypeName;
 @JsonTypeName("ExternalResourcePage")
 
 public class ExternalResourcePage   {
-  private List<ExternalResource> items = new ArrayList<>();
+  private List<ExternalResource> items;
   private String nextCursor;
 
   public ExternalResourcePage() {

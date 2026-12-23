@@ -20,10 +20,10 @@
 import { act, renderHook } from "@testing-library/react";
 import { useSyncExternalStore } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { underEverything } from "@/lib/resource-graph/edit";
+import { underEverything } from "@/lib/resource-graph/places";
 import { WorkflowDocument, writeContent } from "@/lib/workflow/document";
 import { emptyContent, type WorkflowContent } from "@/lib/workflow/model";
-import type { Collaborator } from "@/lib/workflow/room";
+import type { Collaborator } from "@/lib/workflow/presence";
 import { operation, operatorMetadata, read, readFile, version, workflowContent } from "@/testing/workflow";
 import { useGraphChanges } from "./use-graph-changes";
 

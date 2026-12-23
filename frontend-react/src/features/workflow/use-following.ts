@@ -18,7 +18,7 @@
  */
 
 import { useCallback, useState } from "react";
-import type { Collaborator } from "@/lib/workflow/room";
+import type { Collaborator } from "@/lib/workflow/presence";
 
 export interface Following {
   /** The person this user follows, while they are in the room: the canvas selects what they select. */

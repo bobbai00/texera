@@ -19,7 +19,7 @@ import com.fasterxml.jackson.annotation.JsonTypeName;
 @JsonTypeName("MessagePage")
 
 public class MessagePage   {
-  private List<Message> items = new ArrayList<>();
+  private List<Message> items;
   private Integer lastSeq;
 
   public MessagePage() {

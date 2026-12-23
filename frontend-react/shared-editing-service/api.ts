@@ -17,23 +17,40 @@
  * under the License.
  */
 
-// What the service answers over HTTP, beside its rooms' sockets, for someone who is not in a room: the rooms' API
-// (room-api.ts), through which the agent reads and changes a workflow, and a workflow's executions
-// (execution-api.ts), which the Resource Catalog Service hands it for anyone with Texera's tools. Both are asked
-// inside the deployment alone.
+// What the service answers over HTTP, beside its rooms' sockets, for someone who is not in a room: a workflow's graph,
+// read and changed (graph-api.ts), its executions (execution-api.ts), and what an operation can be (operator-types.ts).
+// It is the work behind the Texera API's routes for them (api/catalog/kinds/workflow.tsp and execution.tsp), and
+// answers in the contract's shapes. The Resource Catalog Service is where those routes come in: it checks the caller
+// and hands each request here, inside the deployment; the gateway sends nothing here but the rooms' sockets.
 
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { Hocuspocus } from "@hocuspocus/server";
-import type { Backend } from "./backend";
-import { answerExecutionRequest, executionRefusal, isExecutionRequest } from "./execution-api";
-import { type ApiAnswer, bodyOf } from "./http";
-import { answerRoomRequest, isRoomRequest, roomRefusal } from "./room-api";
+import { answerExecutionRequest, isExecutionRequest } from "./execution-api";
+import { answerGraphRequest, isGraphRequest } from "./graph-api";
+import { agentOf, type ApiAnswer, type ApiContext, type ApiRequest, bodyOf, Refusal, refusalAnswer } from "./http";
+import { answerOperatorTypeRequest, isOperatorTypeRequest } from "./operator-types";
+import { answerRoomRequest, isRoomRequest } from "./room-api";
 
-/** The service's HTTP APIs: which paths are each one's, how it answers a request, and how it says no. */
-const apis = [
-  { has: isRoomRequest, answer: answerRoomRequest, refusal: roomRefusal },
-  { has: isExecutionRequest, answer: answerExecutionRequest, refusal: executionRefusal },
+/** The service's HTTP APIs: which paths are each one's, and what it answers to a request that it can do. */
+const apis: {
+  has: (path: string) => boolean;
+  answer: (request: ApiRequest, context: ApiContext) => Promise<unknown>;
+}[] = [
+  { has: isGraphRequest, answer: answerGraphRequest },
+  { has: isExecutionRequest, answer: answerExecutionRequest },
+  { has: isOperatorTypeRequest, answer: answerOperatorTypeRequest },
 ];
+
+/** Answers a request to one of the service's HTTP APIs, or refuses it, as the Texera API does. */
+export async function answerRequest(request: ApiRequest, context: ApiContext): Promise<ApiAnswer> {
+  if (isRoomRequest(request.path)) return answerRoomRequest(request, context.instance, context.backend);
+  try {
+    const api = apis.find(each => each.has(request.path));
+    if (!api) throw new Refusal(404, "There is nothing at this address.");
+    return { status: 200, body: await api.answer(request, context) };
+  } catch (error) {
+    return refusalAnswer(error);
+  }
+}
 
 /**
  * Answers a request to one of the service's HTTP APIs that came to its HTTP server.
@@ -43,29 +60,27 @@ const apis = [
 export async function answerHttpRequest(
   incoming: IncomingMessage,
   response: ServerResponse,
-  instance: Hocuspocus,
-  backend: Backend
+  context: ApiContext
 ): Promise<boolean> {
   const { pathname, search } = new URL(incoming.url ?? "/", "http://service");
-  const api = apis.find(each => each.has(pathname));
-  if (!api) return false;
+  if (!isRoomRequest(pathname) && !apis.some(each => each.has(pathname))) return false;
   let answer: ApiAnswer;
   try {
     const body = await bodyOf(incoming);
-    answer = await api.answer(
+    answer = await answerRequest(
       {
         method: incoming.method ?? "GET",
         path: pathname,
         query: search.slice(1),
         authorization: incoming.headers.authorization,
+        agent: agentOf(incoming.headers),
         body,
       },
-      instance,
-      backend
+      context
     );
   } catch (error) {
     // A body that could not be read, such as one that is too large.
-    answer = api.refusal(error);
+    answer = refusalAnswer(error);
   }
   response.writeHead(answer.status, { "Content-Type": "application/json" });
   response.end(JSON.stringify(answer.body));

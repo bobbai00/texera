@@ -19,8 +19,7 @@
 
 package org.apache.texera.catalog
 
-import com.fasterxml.jackson.annotation.JsonInclude
-import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper, SerializationFeature}
+import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
 import io.dropwizard.auth.AuthValueFactoryProvider
 import io.dropwizard.jackson.Jackson
 import io.dropwizard.testing.junit5.ResourceExtension
@@ -53,11 +52,7 @@ class CatalogApiSpec
     with BeforeAndAfterAll
     with BeforeAndAfterEach {
 
-  private val mapper: ObjectMapper = Jackson
-    .newObjectMapper()
-    .registerModule(OrderedScalaModule)
-    .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
-    .setSerializationInclusion(JsonInclude.Include.NON_ABSENT)
+  private val mapper: ObjectMapper = CatalogJson.configure(Jackson.newObjectMapper())
 
   private val api: ResourceExtension = ResourceExtension
     .builder()
@@ -67,6 +62,7 @@ class CatalogApiSpec
     .addProvider(classOf[RolesAllowedDynamicFeature])
     .addProvider(new AuthValueFactoryProvider.Binder(classOf[SessionUser]))
     .addProvider(classOf[ErrorMapper])
+    .addProvider(classOf[BodyInterceptor])
     .addProvider(classOf[PermissionFilter])
     .addProvider(classOf[ResourcesResource])
     .addProvider(classOf[AccessResource])
@@ -344,9 +340,10 @@ class CatalogApiSpec
     as(bob, s"/v1/conversations/$chat/access/${bob.getUid}")
       .put(json("""{"privilege":"READ"}"""))
       .getStatus shouldBe 400
-    as(bob, s"/v1/conversations/$chat/access/${alice.getUid}")
+    val unknown = as(bob, s"/v1/conversations/$chat/access/${alice.getUid}")
       .put(json("""{"privilege":"NONE"}"""))
-      .getStatus shouldBe 400
+    unknown.getStatus shouldBe 400
+    read(unknown).get("message").asText() shouldBe "privilege must be one of READ, WRITE."
     as(alice, s"/v1/conversations/$chat/access/${alice.getUid}").delete().getStatus shouldBe 204
     as(alice, s"/v1/conversations/$chat").get().getStatus shouldBe 404
   }

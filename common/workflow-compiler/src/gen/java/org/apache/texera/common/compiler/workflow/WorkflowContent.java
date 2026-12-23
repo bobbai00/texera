@@ -26,13 +26,13 @@ import com.fasterxml.jackson.annotation.JsonTypeName;
 @JsonTypeName("WorkflowContent")
 
 public class WorkflowContent   {
-  private List<VersionNode> versions = new ArrayList<>();
-  private List<ExternalResourceNode> externalResources = new ArrayList<>();
-  private List<ResultNode> results = new ArrayList<>();
-  private List<ResultVersionNode> resultVersions = new ArrayList<>();
-  private List<OperationNode> operations = new ArrayList<>();
-  private List<Read> reads = new ArrayList<>();
-  private List<Note> notes = new ArrayList<>();
+  private List<VersionNode> versions;
+  private List<ExternalResourceNode> externalResources;
+  private List<ResultNode> results;
+  private List<ResultVersionNode> resultVersions;
+  private List<OperationNode> operations;
+  private List<Read> reads;
+  private List<Note> notes;
   private WorkflowSettings settings;
 
   public WorkflowContent() {

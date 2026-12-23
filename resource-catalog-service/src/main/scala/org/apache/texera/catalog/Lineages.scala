@@ -110,7 +110,7 @@ object Lineages {
       outcome: Option[Short],
       startedAt: Timestamp,
       endedAt: Option[Timestamp],
-      askedByAgent: Boolean,
+      agent: Option[String],
       approver: Option[Integer]
   )
 
@@ -375,7 +375,7 @@ object Lineages {
         .startedAt(Views.time(run.startedAt))
         .endedAt(run.endedAt.map(Views.time).orNull)
         .startedBy(people.get(run.uid).map(_.name).orNull)
-        .askedByAgent(run.askedByAgent)
+        .agent(run.agent.orNull)
         .approvedBy(run.approver.flatMap(people.get).map(_.name).orNull)
         .kept(results.size)
         .reused(results.count(_.reusedFrom.isDefined))
@@ -452,7 +452,14 @@ object Lineages {
         .selectOne()
         .from(WORKFLOW_EXECUTIONS)
         .where(WORKFLOW_EXECUTIONS.VID.eq(WORKFLOW_VERSION.VID))
+        .and(isApproved)
     )
+
+  /**
+    * Whether an execution was let run: one that waits for a person's approval, or that nobody
+    * approved, read nothing and made nothing.
+    */
+  private def isApproved: Condition = WORKFLOW_EXECUTIONS.AWAITS_APPROVAL.isFalse
 
   private def flowVersions(ctx: DSLContext, which: Condition): Seq[FlowVersion] =
     ctx
@@ -502,13 +509,13 @@ object Lineages {
           e.OUTCOME,
           e.STARTING_TIME,
           e.ENDED_AT,
-          e.CID,
+          e.AGENT,
           e.APPROVER_UID,
           newestFirst,
           total
         )
         .from(e)
-        .where(e.VID.in(versions.map(version => Int.box(version.vid)).asJava))
+        .where(e.VID.in(versions.map(version => Int.box(version.vid)).asJava).and(isApproved))
         .asTable("ranked")
       val byVid = versions.map(version => version.vid -> version).toMap
       val rows = ctx
@@ -528,7 +535,7 @@ object Lineages {
             Option(row.get(ranked.field(e.OUTCOME))).map(_.shortValue),
             row.get(ranked.field(e.STARTING_TIME)),
             Option(row.get(ranked.field(e.ENDED_AT))),
-            row.get(ranked.field(e.CID)) != null,
+            Option(row.get(ranked.field(e.AGENT))),
             Option(row.get(ranked.field(e.APPROVER_UID)))
           )
         )

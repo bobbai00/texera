@@ -27,7 +27,7 @@ import type { FloatingPanelState } from "@/components/floating/use-floating-pane
 import { PagePending } from "@/components/layout/page";
 import { type CodeLanguage, codeLanguageNames } from "@/lib/workflow/code";
 import type { OperationNode } from "@/lib/workflow/model";
-import type { Collaborator } from "@/lib/workflow/room";
+import type { Collaborator } from "@/lib/workflow/presence";
 
 // The code editor is loaded when someone first opens an operation's code: most workflows are edited without it.
 const CodePanel = lazy(() => import("./code-panel").then(module => ({ default: module.CodePanel })));

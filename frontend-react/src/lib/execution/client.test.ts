@@ -497,7 +497,7 @@ describe("ExecutionClient", () => {
       "a workflow the user may not read",
       () => {
         const theirs = addWorkflow(db, { name: "Theirs", ownerUid: reader.uid }).wid;
-        return { workflowId: theirs, message: `You do not have access to workflow ${theirs}.` };
+        return { workflowId: theirs, message: `You may not read workflow ${theirs}.` };
       },
     ],
     [

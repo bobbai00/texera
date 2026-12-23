@@ -25,7 +25,7 @@ public class LineageEdge   {
   private LineageEnd to;
   private LineageRelation relation;
   private Boolean executed;
-  private List<LineagePart> parts = new ArrayList<>();
+  private List<LineagePart> parts;
 
   public LineageEdge() {
   }

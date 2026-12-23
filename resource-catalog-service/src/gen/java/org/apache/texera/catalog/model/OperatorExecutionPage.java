@@ -19,7 +19,7 @@ import com.fasterxml.jackson.annotation.JsonTypeName;
 @JsonTypeName("OperatorExecutionPage")
 
 public class OperatorExecutionPage   {
-  private List<OperatorExecution> items = new ArrayList<>();
+  private List<OperatorExecution> items;
   private String nextCursor;
 
   public OperatorExecutionPage() {

@@ -23,7 +23,7 @@ import type { ExecutionUpTo, GraphOpening, Keeping } from "@/lib/resource-graph/
 import type { ResultResource } from "@/lib/resource-graph/graph";
 import type { Reader } from "@/lib/sign-in";
 import type { OperationNode } from "@/lib/workflow/model";
-import type { Collaborator } from "@/lib/workflow/room";
+import type { Collaborator } from "@/lib/workflow/presence";
 
 /**
  * What a page that changes the graph offers on its nodes, as a workflow's does: each, where it is given, is offered on

@@ -112,7 +112,7 @@ function notify(): void {
 }
 
 /** Reads the claims of a JWT. The signature is the server's to check; a token that does not fit is null. */
-function readToken(token: string): SignedInUser | null {
+export function readToken(token: string): SignedInUser | null {
   try {
     const payload = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
     const bytes = Uint8Array.from(atob(payload), char => char.charCodeAt(0));

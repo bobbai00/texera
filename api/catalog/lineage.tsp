@@ -108,13 +108,13 @@ model LineageExecution {
   @doc("When it ended; absent while it is running.")
   endedAt?: utcDateTime;
 
-  @doc("Who started it, by name: whoever asked for it, or the person the agent asked for it for, in their chat.")
+  @doc("Who started it, by name: whoever asked for it, or the person the agent asked for it for.")
   startedBy?: string;
 
-  @doc("Whether the agent asked for it, in a chat, for whoever started it.")
-  askedByAgent: boolean;
+  @doc("The agent that asked for it, by name. Absent for a person's own.")
+  agent?: string;
 
-  @doc("Who approved it, by name: whoever picked Approve when the agent asked to execute. None for a person's own execution, which needs no approval, nor for one the agent asked for without asking first.")
+  @doc("Who approved it, by name, where an agent asked for it in manual mode. None for a person's own execution, which needs no approval, nor for one that an agent asked for in auto mode.")
   approvedBy?: string;
 
   @doc("How many of the results on the graph it kept.")

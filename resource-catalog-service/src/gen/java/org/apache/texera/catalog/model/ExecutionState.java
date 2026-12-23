@@ -6,10 +6,12 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
 
 /**
- * How an execution, or an operator in it, stands. It is under way while initializing, running or paused, and it has ended once completed, failed or killed, which is what stopping it does.
+ * How an execution, or an operator in it, stands. An execution that an agent asked for in manual mode is waiting until a person approves it. It is under way while initializing, running or paused, and it has ended once completed, failed or killed, which is what stopping it or declining it does.
  */
 
 public enum ExecutionState {
+  
+  WAITING("waiting"),
   
   INITIALIZING("initializing"),
   

@@ -241,3 +241,24 @@ model ConversationContext {
   @header("Texera-Conversation")
   conversation?: Rid;
 }
+
+@doc("Whether an agent works on its own. In auto mode it executes a workflow without asking; in manual mode a person approves each execution it asks for before it starts.")
+enum AgentMode {
+  auto,
+  manual,
+}
+
+@doc("The agent a request is made by, for the person whose token the request presents. A request that names none is the person's own.")
+model AgentContext {
+  @doc("The name of the agent, as people see it among those at work on a workflow and beside what it did.")
+  @header("Texera-Agent")
+  agent?: string;
+
+  @doc("The mode the agent works in. Left out, manual.")
+  @header("Texera-Agent-Mode")
+  agentMode?: AgentMode;
+
+  @doc("The message of the conversation that the agent answers, by its place in the conversation, starting at 1.")
+  @header("Texera-Message")
+  message?: int32;
+}

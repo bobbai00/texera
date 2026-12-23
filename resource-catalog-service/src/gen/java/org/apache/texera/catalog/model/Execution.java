@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import org.apache.texera.catalog.model.ExecutionOperator;
+import org.apache.texera.catalog.model.ExecutionResult;
 import org.apache.texera.catalog.model.ExecutionState;
 
 import java.util.Objects;
@@ -28,8 +29,11 @@ public class Execution   {
   private OffsetDateTime startedAt;
   private OffsetDateTime endedAt;
   private String startedBy;
+  private String agent;
   private Integer computingUnit;
-  private List<ExecutionOperator> operators = new ArrayList<>();
+  private String target;
+  private List<ExecutionOperator> operators;
+  private ExecutionResult result;
 
   public Execution() {
   }
@@ -161,7 +165,7 @@ public class Execution   {
   }
 
   /**
-   * Who started it, by name.
+   * Who started it, by name: the person who asked for it, or the person the agent asked for it for.
    **/
   public Execution startedBy(String startedBy) {
     this.startedBy = startedBy;
@@ -177,6 +181,25 @@ public class Execution   {
   @JsonProperty("startedBy")
   public void setStartedBy(String startedBy) {
     this.startedBy = startedBy;
+  }
+
+  /**
+   * The agent that asked for it, by name. Absent for a person&#39;s own.
+   **/
+  public Execution agent(String agent) {
+    this.agent = agent;
+    return this;
+  }
+
+  
+  @JsonProperty("agent")
+  public String getAgent() {
+    return agent;
+  }
+
+  @JsonProperty("agent")
+  public void setAgent(String agent) {
+    this.agent = agent;
   }
 
   /**
@@ -196,6 +219,25 @@ public class Execution   {
   @JsonProperty("computingUnit")
   public void setComputingUnit(Integer computingUnit) {
     this.computingUnit = computingUnit;
+  }
+
+  /**
+   * The result it executes up to, by its id on the workflow. Absent for an execution of the whole workflow.
+   **/
+  public Execution target(String target) {
+    this.target = target;
+    return this;
+  }
+
+  
+  @JsonProperty("target")
+  public String getTarget() {
+    return target;
+  }
+
+  @JsonProperty("target")
+  public void setTarget(String target) {
+    this.target = target;
   }
 
   /**
@@ -233,6 +275,25 @@ public class Execution   {
 
     return this;
   }
+  /**
+   * The first rows of the result it executed up to, once it has completed, for a caller who may read them.
+   **/
+  public Execution result(ExecutionResult result) {
+    this.result = result;
+    return this;
+  }
+
+  
+  @JsonProperty("result")
+  public ExecutionResult getResult() {
+    return result;
+  }
+
+  @JsonProperty("result")
+  public void setResult(ExecutionResult result) {
+    this.result = result;
+  }
+
 
   @Override
   public boolean equals(Object o) {
@@ -250,13 +311,16 @@ public class Execution   {
         Objects.equals(this.startedAt, execution.startedAt) &&
         Objects.equals(this.endedAt, execution.endedAt) &&
         Objects.equals(this.startedBy, execution.startedBy) &&
+        Objects.equals(this.agent, execution.agent) &&
         Objects.equals(this.computingUnit, execution.computingUnit) &&
-        Objects.equals(this.operators, execution.operators);
+        Objects.equals(this.target, execution.target) &&
+        Objects.equals(this.operators, execution.operators) &&
+        Objects.equals(this.result, execution.result);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(eid, workflow, state, error, startedAt, endedAt, startedBy, computingUnit, operators);
+    return Objects.hash(eid, workflow, state, error, startedAt, endedAt, startedBy, agent, computingUnit, target, operators, result);
   }
 
   @Override
@@ -271,8 +335,11 @@ public class Execution   {
     sb.append("    startedAt: ").append(toIndentedString(startedAt)).append("\n");
     sb.append("    endedAt: ").append(toIndentedString(endedAt)).append("\n");
     sb.append("    startedBy: ").append(toIndentedString(startedBy)).append("\n");
+    sb.append("    agent: ").append(toIndentedString(agent)).append("\n");
     sb.append("    computingUnit: ").append(toIndentedString(computingUnit)).append("\n");
+    sb.append("    target: ").append(toIndentedString(target)).append("\n");
     sb.append("    operators: ").append(toIndentedString(operators)).append("\n");
+    sb.append("    result: ").append(toIndentedString(result)).append("\n");
     sb.append("}");
     return sb.toString();
   }

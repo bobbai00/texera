@@ -484,6 +484,19 @@ export function catalogHandlers(db: MockDb) {
       return HttpResponse.json(view(found.resource, found.user.uid));
     }),
 
+    // GET /v1/workflows/{rid}/versions -> the versions of a workflow, the newest first, in one page.
+    http.get<{ rid: string }>("/api/v1/workflows/:rid/versions", ({ request, params }) => {
+      const found = required(request, params, "READ");
+      if (found instanceof Response) return found;
+      const { saves } = db.workflows.find(each => each.wid === found.resource.id)!;
+      const items = saves.map(([time], index) => ({
+        rid: found.resource.id,
+        vno: index + 1,
+        creationTime: new Date(time).toISOString(),
+      }));
+      return HttpResponse.json({ items: items.reverse() });
+    }),
+
     // GET /v1/conversations?workflow=&limit=&cursor= -> the user's own chats and those shared with them, the one
     // written in last first.
     http.get("/api/v1/conversations", ({ request }) => {

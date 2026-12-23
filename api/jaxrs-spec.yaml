@@ -46,6 +46,8 @@ additionalProperties:
   useMicroProfileOpenAPIAnnotations: false
   useBeanValidation: false
   openApiNullable: false
+  # A list or a map that is left out is absent, which is not the same as one that is empty.
+  containerDefaultToNull: true
   # Nothing that changes from one generation to the next.
   hideGenerationTimestamp: true
   generatePom: false

@@ -43,8 +43,9 @@ import {
   version,
   workflowContent,
 } from "@/testing/workflow";
-import { newOperationPiece, operationPieceAt, portsToRead, resultsMadeBy, underEverything, whyNotFrom } from "./edit";
+import { newOperationPiece, operationPieceAt, portsToRead, whyNotFrom } from "./edit";
 import { columnGap, graphSizes, rowGap } from "./layout";
+import { resultsMadeBy, underEverything } from "./places";
 
 const { mark, named, result, stem } = graphSizes;
 /** How far apart two rows of results stand, from the top of one to the top of the next. */
@@ -120,37 +121,6 @@ describe("fileSetting", () => {
   it("names the setting a scan reads its file by, and none of a type that reads no file", () => {
     expect(fileSetting(schemaOf("CSVFileScan"))).toBe("fileName");
     expect(fileSetting(schemaOf("Filter"))).toBeUndefined();
-  });
-});
-
-describe("resultsMadeBy", () => {
-  it("stands an operation's one result right after its mark, on the mark's middle, not kept", () => {
-    const limit = operation("Limit", "limit", {}, { x: 100, y: 200 });
-
-    expect(resultsMadeBy(limit)).toEqual([
-      {
-        id: "limit:output-0",
-        operation: "limit",
-        port: "output-0",
-        kept: false,
-        position: { x: 100 + mark.width + stem, y: 200 - (result.height - mark.height) / 2 },
-      },
-    ]);
-    expect(middle(resultsMadeBy(limit)[0].position, result.height)).toBe(middle(limit.position, mark.height));
-  });
-
-  it("stands the results of an operation with several outputs in a column, a row apart, in the order of its outputs", () => {
-    const split = operation("Split", "split", {}, { x: 100, y: 200 });
-
-    const [first, second] = resultsMadeBy(split);
-
-    expect([first.id, second.id]).toEqual(["split:output-0", "split:output-1"]);
-    expect([first.port, second.port]).toEqual(["output-0", "output-1"]);
-    expect(second.position).toEqual({ x: first.position.x, y: first.position.y + row });
-  });
-
-  it("makes nothing for an operation without outputs", () => {
-    expect(resultsMadeBy({ ...operation("Limit", "sink"), outputPorts: [] })).toEqual([]);
   });
 });
 
@@ -269,22 +239,6 @@ describe("newOperationPiece", () => {
 
     expect(newOperationPiece(content, schemaOf("CSVFileScan"), { result: "scan:output-0" }).reads).toEqual([]);
     expect(newOperationPiece(content, schemaOf("Filter"), { version: "penguins", file: "a.csv" }).reads).toEqual([]);
-  });
-});
-
-describe("underEverything", () => {
-  it("is the top left corner of an empty workflow", () => {
-    expect(underEverything(emptyContent)).toEqual({ x: 0, y: 0 });
-  });
-
-  it("is at the workflow's left edge, a row gap under the lowest of its nodes, a note's whole height included", () => {
-    const note: Note = { id: "note", comments: [], position: { x: 400, y: 100 } };
-    const content = { ...workflowContent([operation("CSVFileScan", "scan")], [], [penguins]), notes: [note] };
-
-    expect(underEverything(content)).toEqual({
-      x: penguins.position.x,
-      y: note.position.y + graphSizes.note.height + rowGap,
-    });
   });
 });
 

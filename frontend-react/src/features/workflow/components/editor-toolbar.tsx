@@ -27,7 +27,8 @@ import { ResourceOrigin } from "@/components/resource/resource-origin";
 import { ResourceProject } from "@/components/resource/resource-project";
 import { Button } from "@/components/ui/button";
 import type { History } from "@/lib/workflow/document";
-import type { Collaborator, RoomState } from "@/lib/workflow/room";
+import type { Collaborator } from "@/lib/workflow/presence";
+import type { RoomState } from "@/lib/workflow/room";
 import type { Workflow } from "../api";
 
 export interface EditorToolbarProps {

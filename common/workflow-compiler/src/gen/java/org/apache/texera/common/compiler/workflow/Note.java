@@ -21,7 +21,7 @@ import com.fasterxml.jackson.annotation.JsonTypeName;
 
 public class Note   {
   private String id;
-  private List<NoteComment> comments = new ArrayList<>();
+  private List<NoteComment> comments;
   private Point position;
 
   public Note() {

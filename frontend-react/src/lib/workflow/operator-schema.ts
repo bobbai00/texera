@@ -105,7 +105,7 @@ export function defaultProperties(schema: OperatorSchema): Record<string, unknow
 /**
  * A new operation of the type, not yet on any workflow, at a place: its settings start at their defaults, and its name
  * is its type's. It goes on a workflow only with a result for each of its output ports (rule 1), which the canvas
- * places beside it (resultsMadeBy, in lib/resource-graph/edit.ts).
+ * places beside it (resultsMadeBy, in lib/resource-graph/places.ts).
  */
 export function newOperation(
   schema: OperatorSchema,

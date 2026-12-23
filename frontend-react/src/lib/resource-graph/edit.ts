@@ -19,8 +19,7 @@
 
 // What is added to a workflow on its canvas (design/workflow-graph.md): an operation, from what it reads or on its own,
 // with the results it makes, a resource that nothing reads yet, and a read, into a port that takes what is read
-// (rule 4). Each node keeps its place, so a node that is added is placed beside what it reads, where nothing stands yet,
-// and nothing else moves (rule 6).
+// (rule 4). Where each is put is in places.ts.
 
 import {
   emptyPiece,
@@ -29,15 +28,13 @@ import {
   type Point,
   readsInto,
   resourceKind,
-  type ResultNode,
-  resultIdOf,
   settingPort,
   type WorkflowContent,
   type WorkflowPiece,
 } from "@/lib/workflow/model";
 import { newOperation, type OperatorSchema } from "@/lib/workflow/operator-schema";
 import { fileSetting, resourcePortsOf, takesOne } from "@/lib/workflow/resources";
-import { columnGap, graphSizes, rowGap } from "./layout";
+import { operationPlace, resultsMadeBy } from "./places";
 
 /**
  * What an operation is added from: a result, or a version of one, read as a result is, or a file of a version, by their
@@ -51,93 +48,6 @@ export function whyNotFrom(schema: OperatorSchema, from: { kind: "result" | "ver
   return fileSetting(schema) === undefined ? "It reads no file." : undefined;
 }
 
-/** How big a node is drawn, by its kind, as the layout counts it. */
-function sizeOf(content: WorkflowContent, id: string): { width: number; height: number } {
-  if (content.results.some(result => result.id === id)) return graphSizes.result;
-  if (content.operations.some(operation => operation.id === id)) return graphSizes.mark;
-  if (content.notes.some(note => note.id === id)) return graphSizes.note;
-  return graphSizes.named;
-}
-
-/** Every node's box on the canvas. */
-function boxesOf(content: WorkflowContent) {
-  return [
-    content.versions,
-    content.externalResources,
-    content.results,
-    content.resultVersions,
-    content.operations,
-    content.notes,
-  ]
-    .flat()
-    .map(node => ({ ...node.position, ...sizeOf(content, node.id) }));
-}
-
-/**
- * The results an operation makes, one for each of its output ports, as they first stand: an operation's one result
- * right after its mark, as one unit with it, and several in a column after it.
- */
-export function resultsMadeBy(operation: OperationNode): ResultNode[] {
-  const { mark, stem, result } = graphSizes;
-  const x = operation.position.x + mark.width + stem;
-  const top = operation.position.y - (result.height - mark.height) / 2;
-  return operation.outputPorts.map(({ portID }, index) => ({
-    id: resultIdOf(operation.id, portID),
-    operation: operation.id,
-    port: portID,
-    kept: false,
-    position: { x, y: top + index * (result.height + rowGap) },
-  }));
-}
-
-/**
- * Where an operation goes on the canvas: its mark one column after what it reads, its middle as high as that one's,
- * or under everything on the workflow where it reads nothing; and then lower, row by row, while it or its results would
- * lie on something.
- */
-function operationPlace(content: WorkflowContent, schema: OperatorSchema, after?: string): Point {
-  const before = [content.versions, content.externalResources, content.results, content.resultVersions]
-    .flat()
-    .find(node => node.id === after);
-  const { mark, result } = graphSizes;
-  let place: Point;
-  if (before) {
-    const size = sizeOf(content, before.id);
-    place = { x: before.position.x + size.width + columnGap, y: before.position.y + (size.height - mark.height) / 2 };
-  } else {
-    place = { x: leftmost(content), y: bottom(content) + rowGap + (result.height - mark.height) / 2 };
-  }
-  const boxes = boxesOf(content);
-  const ports = Math.max(1, schema.additionalMetadata.outputPorts.length);
-  const footprint = (at: Point) => ({
-    x: at.x,
-    y: at.y - (result.height - mark.height) / 2,
-    width: mark.width + graphSizes.stem + result.width,
-    height: ports * (result.height + rowGap) - rowGap,
-  });
-  while (boxes.some(box => overlap(box, footprint(place)))) place = { ...place, y: place.y + result.height + rowGap };
-  return place;
-}
-
-/** Where a node goes that is put on the workflow reading nothing: at its left edge, under everything on it. */
-export function underEverything(content: WorkflowContent): Point {
-  return { x: leftmost(content), y: bottom(content) + rowGap };
-}
-
-function leftmost(content: WorkflowContent): number {
-  const lefts = boxesOf(content).map(box => box.x);
-  return lefts.length > 0 ? Math.min(...lefts) : 0;
-}
-
-function bottom(content: WorkflowContent): number {
-  const bottoms = boxesOf(content).map(box => box.y + box.height);
-  return bottoms.length > 0 ? Math.max(...bottoms) : -rowGap;
-}
-
-type Box = Point & { width: number; height: number };
-const overlap = (a: Box, b: Box) =>
-  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
-
 /**
  * A new operation of a type, as one piece to add to the workflow, with the results it makes and, where it is added
  * from something, a read of it: a result into its first input, or a file of a version into the setting that names the
@@ -145,7 +55,8 @@ const overlap = (a: Box, b: Box) =>
  */
 export function newOperationPiece(content: WorkflowContent, schema: OperatorSchema, from?: AddedFrom): WorkflowPiece {
   const after = from && ("result" in from ? from.result : from.version);
-  const piece = operationPieceAt(schema, operationPlace(content, schema, after));
+  const results = schema.additionalMetadata.outputPorts.length;
+  const piece = operationPieceAt(schema, operationPlace(content, results, after));
   const [operation] = piece.operations;
   const reads: WorkflowPiece["reads"] = [];
   if (from && "result" in from) {
@@ -185,9 +96,10 @@ export interface PortToRead {
 
 /**
  * The ports of an operation that a resource on the workflow can be read into now (rule 4): a result, or a version of
- * one, into an input, a version into a setting or a parameter that takes one, and an external resource into the code. A port that takes one
- * resource and reads one already is left out, and so is one that reads this resource whole already, as a port reads
- * each thing once (rule 2); one that reads a file of it may read another. None, for what the operation cannot read.
+ * one, into an input, a version into a setting or a parameter that takes one, and an external resource into the code. A
+ * port that takes one resource and reads one already is left out, and so is one that reads this resource whole
+ * already, as a port reads each thing once (rule 2); one that reads a file of it may read another. None, for what the
+ * operation cannot read.
  */
 export function portsToRead(
   content: WorkflowContent,

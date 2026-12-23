@@ -32,7 +32,7 @@ import type { Marks } from "@/lib/workflow/diff";
 import type { Point } from "@/lib/workflow/model";
 import { typeName } from "@/lib/workflow/operator-name";
 import type { OperatorSchema } from "@/lib/workflow/operator-schema";
-import type { Collaborator } from "@/lib/workflow/room";
+import type { Collaborator } from "@/lib/workflow/presence";
 import type { CapsuleNodeType, MarkNodeType, TileNodeType } from "./components/graph-nodes";
 
 export type GraphNode = CapsuleNodeType | TileNodeType | MarkNodeType | CommentNodeType;

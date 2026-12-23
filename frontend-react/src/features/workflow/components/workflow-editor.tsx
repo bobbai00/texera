@@ -35,7 +35,7 @@ import { heldByOthers } from "@/lib/workflow/holds";
 import type { Point } from "@/lib/workflow/model";
 import { operatorName } from "@/lib/workflow/operator-name";
 import type { OperatorMetadata, OperatorSchema } from "@/lib/workflow/operator-schema";
-import type { Collaborator } from "@/lib/workflow/room";
+import type { Collaborator } from "@/lib/workflow/presence";
 import { udfParametersProperty } from "@/lib/workflow/resources";
 import type { WorkflowVersion } from "@/lib/workflow/versions";
 import type { Workflow } from "../api";

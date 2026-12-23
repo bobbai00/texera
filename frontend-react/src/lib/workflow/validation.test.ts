@@ -29,7 +29,7 @@ import {
   workflowContent,
 } from "@/testing/workflow";
 import type { OperatorSchema } from "./operator-schema";
-import { columnProblems, operatorProblems } from "./validation";
+import { columnProblems, operatorProblems, settingProblems, workflowProblems } from "./validation";
 
 const schemas = new Map(operatorMetadata.operators.map(schema => [schema.operatorType, schema]));
 const penguins = version("penguins", 7, 1);
@@ -147,5 +147,57 @@ describe("columnProblems", () => {
     };
 
     expect(columnProblems(disabled, schemas, { filter: [[species]] })).toEqual({});
+  });
+});
+
+describe("settingProblems", () => {
+  const problemsOf = (type: string, settings: Record<string, unknown>) =>
+    settingProblems(schemaOf(type).jsonSchema, settings);
+
+  it("names every setting that does not fit, by its place among the settings, and one that is missing", () => {
+    expect(problemsOf("Filter", { predicates: [{ attribute: "mass", condition: "is", value: 3600 }] })).toEqual({
+      "predicates.0.condition": "must be equal to one of the allowed values",
+      "predicates.0.value": "must be string",
+    });
+    expect(problemsOf("Filter", { predicates: [{ attribute: "mass" }] })).toEqual({
+      "predicates.0.condition": "is not set",
+    });
+    expect(problemsOf("Limit", {})).toEqual({ limit: "is not set" });
+  });
+
+  it("names a setting that the type does not have", () => {
+    expect(problemsOf("Limit", { limit: 5, rows: 5 })).toEqual({ rows: "is not one of the settings" });
+  });
+
+  it("finds nothing wrong with settings that fit", () => {
+    expect(problemsOf("Limit", { limit: 5 })).toEqual({});
+  });
+});
+
+describe("workflowProblems", () => {
+  it("says of each operation what it lacks itself first, then a column that does not arrive, then what compiling found", () => {
+    const content = workflowContent(
+      [
+        operation("CSVFileScan", "scan"),
+        operation("Filter", "filter", { predicates: [{ attribute: "mass", condition: "is null" }] }),
+        operation("Limit", "limit"),
+        operation("Sort", "sort"),
+      ],
+      [
+        readFile("penguins", "scan", "penguins.csv"),
+        read("scan", "filter"),
+        read("filter", "limit"),
+        read("limit", "sort"),
+      ],
+      [penguins]
+    );
+    const errors = { scan: "The file is empty.", filter: "It cannot be compiled.", limit: "It cannot be compiled." };
+    const outputSchemas = { scan: [[{ attributeName: "species", attributeType: "string" }]] };
+
+    expect(workflowProblems(content, schemas, { errors, outputSchemas })).toMatchObject({
+      scan: "The file is empty.",
+      filter: 'The input has no column "mass".',
+      limit: "Limit is not set.",
+    });
   });
 });

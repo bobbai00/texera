@@ -32,42 +32,8 @@ import type { Awareness } from "y-protocols/awareness";
 import { getSignedInUser } from "../sign-in";
 import { isAt, lineageOf, type WorkflowDocument } from "./document";
 import type { Point } from "./model";
-import { type Entry, roomName, roomRefilled, type SaveNotice, sharedEditingPath } from "./shared-editing";
-
-/** Someone who has the workflow open, as everyone in its room sees them. */
-export interface Collaborator {
-  /** Their document's id in the room. */
-  clientId: number;
-  name: string;
-  /** Which of the presence colors they are shown in, for everyone alike: 1 to 6. */
-  color: number;
-  /** The operators they have selected. */
-  selection: string[];
-  /** Where their pointer is on the canvas, in the canvas's own coordinates. */
-  pointer?: Point;
-  /** The operator whose code they have open. */
-  code?: string;
-  /**
-   * The operator whose settings they are editing in its card: whoever began first holds it, and the others open it
-   * only to read meanwhile (holds.ts).
-   */
-  editing?: Claim;
-}
-
-/**
- * What someone tells the others they are editing, their claim to it (holds.ts): an operator, and the moment they
- * began, by their own clock. Told again after their connection was away, a claim begins anew.
- */
-export interface Claim {
-  operatorId: string;
-  since: number;
-}
-
-/** What each person tells the others about themselves. */
-interface Presence extends Omit<Collaborator, "clientId" | "name" | "color"> {
-  /** Read by the code editor, which shows it beside this person's cursor. */
-  user: { name: string; color: string; colorLight: string };
-}
+import { type Claim, type Collaborator, collaboratorOf, enteringPresence, type Presence } from "./presence";
+import { type Entry, roomName, type RoomNotice, roomRefilled, sharedEditingPath } from "./shared-editing";
 
 /** Whether what the room holds is saved. */
 export type SaveState = "saved" | "saving" | "failed";
@@ -89,9 +55,10 @@ export interface RoomState {
   collaborators: Collaborator[];
   /** This person, as the others see them. Undefined outside the room. */
   me?: Collaborator;
+  /** The execution that someone who is not at the canvas, such as an agent, asked for last, by its id. */
+  execution?: number;
 }
 
-const presenceColors = 6;
 /** How often, at most, the others are told where the pointer is: it moves far more often than they need to hear. */
 const pointIntervalMs = 50;
 const outside: RoomState = { entry: "entering", offline: false, save: "saved", collaborators: [], me: undefined };
@@ -162,8 +129,9 @@ export class WorkflowRoom {
         hear(() => ({ entry: reason === roomRefilled ? ("outdated" as const) : ("refused" as const) }))(),
       onAwarenessChange: hear(() => ({ collaborators: this.others(), me: this.me() })),
       onStateless: ({ payload }) => {
-        const notice = JSON.parse(payload) as SaveNotice;
+        const notice = JSON.parse(payload) as RoomNotice;
         hear(() => {
+          if ("execution" in notice) return { execution: notice.execution };
           if (!notice.saved) return { save: "failed" as const, saveProblem: notice.reason };
           // A save that did not reach what was changed since is not the last word: the next one is. What the
           // service had when it saved has all arrived here by now, as it was sent before this notice.
@@ -175,11 +143,7 @@ export class WorkflowRoom {
     if (this.presenceClock !== undefined) {
       provider.awareness?.meta.set(this.document.doc.clientID, { clock: this.presenceClock, lastUpdated: Date.now() });
     }
-    const color = `var(--presence-${colorOf(this.document.doc.clientID)})`;
-    provider.awareness?.setLocalState({
-      user: { name: this.userName, color, colorLight: `color-mix(in oklab, ${color} 30%, transparent)` },
-      selection: [],
-    } satisfies Presence);
+    provider.awareness?.setLocalState(enteringPresence(this.document.doc.clientID, this.userName));
     this.document.doc.on("update", this.unsaved);
   }
 
@@ -309,14 +273,4 @@ export class WorkflowRoom {
     this.current = { ...this.current, ...change };
     for (const listener of this.listeners) listener();
   }
-}
-
-/** Someone in the room, from what they tell the others. */
-function collaboratorOf(clientId: number, { user, ...where }: Presence): Collaborator {
-  return { clientId, name: user.name, color: colorOf(clientId), ...where };
-}
-
-/** The color someone is shown in follows from their id, so that everyone sees them in the same one. */
-function colorOf(clientId: number): number {
-  return (clientId % presenceColors) + 1;
 }

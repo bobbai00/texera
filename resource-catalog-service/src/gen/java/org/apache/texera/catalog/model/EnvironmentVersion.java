@@ -28,9 +28,9 @@ public class EnvironmentVersion   {
   private UserRef createdBy;
   private EnvironmentVersionRef base;
   private String python;
-  private List<String> requirements = new ArrayList<>();
+  private List<String> requirements;
   private Boolean gpu;
-  private List<EnvironmentBuild> builds = new ArrayList<>();
+  private List<EnvironmentBuild> builds;
 
   public EnvironmentVersion() {
   }

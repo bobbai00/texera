@@ -19,7 +19,7 @@ import com.fasterxml.jackson.annotation.JsonTypeName;
 @JsonTypeName("EnvironmentVersionPage")
 
 public class EnvironmentVersionPage   {
-  private List<EnvironmentVersion> items = new ArrayList<>();
+  private List<EnvironmentVersion> items;
 
   public EnvironmentVersionPage() {
   }

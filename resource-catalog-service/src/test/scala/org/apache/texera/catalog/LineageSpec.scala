@@ -19,8 +19,7 @@
 
 package org.apache.texera.catalog
 
-import com.fasterxml.jackson.annotation.JsonInclude
-import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper, SerializationFeature}
+import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
 import io.dropwizard.auth.AuthValueFactoryProvider
 import io.dropwizard.jackson.Jackson
 import io.dropwizard.testing.junit5.ResourceExtension
@@ -28,9 +27,7 @@ import jakarta.ws.rs.core.{MediaType, Response}
 import org.apache.texera.auth.{JwtAuth, JwtAuthFilter, SessionUser, UnauthorizedExceptionMapper}
 import org.apache.texera.catalog.resource._
 import org.apache.texera.dao.jooq.generated.Tables.{
-  CONVERSATION,
   EXTERNAL_RESOURCE,
-  MESSAGE,
   OPERATOR_EXECUTIONS,
   OPERATOR_PORT_EXECUTIONS,
   RESOURCE,
@@ -52,7 +49,7 @@ import org.apache.texera.dao.jooq.generated.tables.pojos.User
 import org.apache.texera.dao.{MockTexeraDB, ResourceFixtures, WorkflowExecutionStatus}
 import org.apache.texera.resource.WorkflowLineage
 import org.glassfish.jersey.server.filter.RolesAllowedDynamicFeature
-import org.jooq.{JSON, JSONB}
+import org.jooq.JSONB
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.{BeforeAndAfterAll, BeforeAndAfterEach}
@@ -73,11 +70,7 @@ class LineageSpec
     with BeforeAndAfterAll
     with BeforeAndAfterEach {
 
-  private val mapper: ObjectMapper = Jackson
-    .newObjectMapper()
-    .registerModule(OrderedScalaModule)
-    .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
-    .setSerializationInclusion(JsonInclude.Include.NON_ABSENT)
+  private val mapper: ObjectMapper = CatalogJson.configure(Jackson.newObjectMapper())
 
   private val api: ResourceExtension = ResourceExtension
     .builder()
@@ -561,7 +554,7 @@ class LineageSpec
     instant(execution, "startedAt") shouldBe at(5).toInstant
     instant(execution, "endedAt") shouldBe Timestamp.valueOf("2026-11-05 10:05:00").toInstant
     execution.get("startedBy").asText() shouldBe "bob"
-    execution.get("askedByAgent").asBoolean() shouldBe false
+    execution.has("agent") shouldBe false
     execution.has("approvedBy") shouldBe false
     execution.get("kept").asInt() shouldBe 1
     execution.get("reused").asInt() shouldBe 0
@@ -837,26 +830,11 @@ class LineageSpec
     )
   }
 
-  "An execution the agent asked for" should "say so, with who it was for and who approved it" in {
+  "An execution an agent asked for" should "name it, with who it was for and who approved it" in {
     val w = world()
-    val chat = ResourceFixtures.conversation(ctx, bob.getUid, "Penguin chat")
-    ctx
-      .insertInto(CONVERSATION)
-      .set(CONVERSATION.CID, chat)
-      .set(CONVERSATION.MODEL_TYPE, "claude")
-      .execute()
-    ctx
-      .insertInto(MESSAGE)
-      .set(MESSAGE.CID, chat)
-      .set(MESSAGE.SEQ, Int.box(1))
-      .set(MESSAGE.ROLE, "user")
-      .set(MESSAGE.CONTENT, JSON.valueOf("\"Count the penguins\""))
-      .set(MESSAGE.SENDER_UID, bob.getUid)
-      .execute()
     ctx
       .update(WORKFLOW_EXECUTIONS)
-      .set(WORKFLOW_EXECUTIONS.CID, chat)
-      .set(WORKFLOW_EXECUTIONS.MESSAGE_SEQ, Int.box(1))
+      .set(WORKFLOW_EXECUTIONS.AGENT, "Texera Agent")
       .set(WORKFLOW_EXECUTIONS.APPROVER_UID, alice.getUid)
       .where(WORKFLOW_EXECUTIONS.EID.eq(Int.box(w.run)))
       .execute()
@@ -864,8 +842,24 @@ class LineageSpec
     val Seq(execution) = items(this.lineage(bob, w.wid), "executions")
 
     execution.get("startedBy").asText() shouldBe "bob"
-    execution.get("askedByAgent").asBoolean() shouldBe true
+    execution.get("agent").asText() shouldBe "Texera Agent"
     execution.get("approvedBy").asText() shouldBe "alice"
+  }
+
+  it should "be left out until a person approves it" in {
+    val w = world()
+    ctx
+      .update(WORKFLOW_EXECUTIONS)
+      .set(WORKFLOW_EXECUTIONS.AGENT, "Texera Agent")
+      .set(WORKFLOW_EXECUTIONS.AWAITS_APPROVAL, java.lang.Boolean.TRUE)
+      .where(WORKFLOW_EXECUTIONS.EID.eq(Int.box(w.run)))
+      .execute()
+
+    val lineage = this.lineage(bob, w.wid)
+
+    items(lineage, "executions") shouldBe empty
+    // The version it would execute is an old one that nothing executed, which the graph leaves out.
+    versionsIn(lineage, w.wid).map(_._1) shouldBe Seq(2)
   }
 
   "A version of a kept result a workflow reads" should "be among its sources, named for whoever may read it" in {

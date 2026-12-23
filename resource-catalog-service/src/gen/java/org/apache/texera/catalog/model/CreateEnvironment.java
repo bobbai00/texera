@@ -22,7 +22,7 @@ public class CreateEnvironment   {
   private String name;
   private String description;
   private EnvironmentBase base;
-  private List<String> requirements = new ArrayList<>();
+  private List<String> requirements;
   private Boolean gpu;
 
   public CreateEnvironment() {

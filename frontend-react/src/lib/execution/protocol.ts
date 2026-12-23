@@ -46,6 +46,23 @@ export interface CreateExecutionRequest {
   computingUnitId: number;
   /** Where the execution keeps its results: required on a deployment with warehouses, refused on one without. */
   warehouseId?: number;
+  /** The agent that asks for the execution for its user. Left out for one the user asks for themselves. */
+  agent?: AskingAgent;
+}
+
+/** The agent that asks for an execution (AskingAgent in CreateExecutionRequest.scala). */
+export interface AskingAgent {
+  name: string;
+  /** The chat message it answers by asking, where it answers one. */
+  askedIn?: AskedIn;
+  /** Whether a person has to approve the execution before it starts, as one it asks for in manual mode. */
+  awaitsApproval?: boolean;
+}
+
+/** A message of a chat: the chat, by its rid, and the message's place in it, from 1 (AskedIn.scala). */
+export interface AskedIn {
+  conversation: number;
+  seq: number;
 }
 
 /** What POST /api/executions answers (201) once the execution is created and its unit has started it. */
@@ -68,8 +85,8 @@ export interface CreateExecutionFailure {
 /**
  * What GET /api/executions/{eid}/state answers (ExecutionStateResponse.scala): where the Dashboard service has an
  * execution stand, whether or not its unit still shows it. Its status is a code of WorkflowExecutionStatus.scala:
- * 0 initializing, 1 running, 2 paused, 3 completed, 4 failed, 5 killed, 6 created and started by no unit yet, and -1
- * for a state that could not be read.
+ * 0 initializing, 1 running, 2 paused, 3 completed, 4 failed, 5 killed, 6 created and started by no unit yet, 7
+ * waiting for a person to approve it, and -1 for a state that could not be read.
  */
 export interface ExecutionStateAnswer {
   eid: number;

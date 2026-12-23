@@ -26,7 +26,7 @@ import type { WorkflowContent } from "@/lib/workflow/model";
 import type { OperatorMetadata, OperatorSchema } from "@/lib/workflow/operator-schema";
 import { executablePart, sentWorkflow } from "@/lib/workflow/graph";
 import { type RoomState, WorkflowRoom } from "@/lib/workflow/room";
-import { columnProblems, operatorProblems } from "@/lib/workflow/validation";
+import { operatorProblems, workflowProblems } from "@/lib/workflow/validation";
 import { compile } from "./api";
 
 /** A workflow that is open for editing: what is on its canvas now, and what the app knows about it. */
@@ -115,10 +115,7 @@ export function useWorkflowEditing(workflowId: number, metadata: OperatorMetadat
     retry: false,
   });
   const arriving = useMemo(() => inputSchemas(content, compilation.outputSchemas), [content, compilation]);
-  const problems = useMemo(
-    () => ({ ...compilation.errors, ...columnProblems(content, schemas, arriving), ...invalid }),
-    [compilation, content, schemas, arriving, invalid]
-  );
+  const problems = useMemo(() => workflowProblems(content, schemas, compilation), [content, schemas, compilation]);
 
   return {
     ...roomState,

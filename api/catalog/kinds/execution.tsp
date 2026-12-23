@@ -45,8 +45,9 @@ using OpenAPI;
 
 namespace Texera;
 
-@doc("How an execution, or an operator in it, stands. It is under way while initializing, running or paused, and it has ended once completed, failed or killed, which is what stopping it does.")
+@doc("How an execution, or an operator in it, stands. An execution that an agent asked for in manual mode is waiting until a person approves it. It is under way while initializing, running or paused, and it has ended once completed, failed or killed, which is what stopping it or declining it does.")
 enum ExecutionState {
+  waiting,
   initializing,
   running,
   paused,
@@ -71,8 +72,40 @@ model ExecutionOperator {
   @doc("How many rows it has put out. None where it was not computed, because the result of an operator after it was taken from an earlier execution.")
   outputRows: int64;
 
-  @doc("What is wrong with the operator, where the workflow cannot be executed as it is because of it.")
+  @doc("What it failed with; or, where the workflow cannot be executed as it is because of the operator, what is wrong with it.")
   error?: string;
+
+  @doc("What it warned of while it was executed, such as rows of a file it could not read.")
+  warnings?: string[];
+}
+
+@doc("A column of a result.")
+model ResultColumn {
+  name: string;
+
+  @doc("The type of its values, such as string, integer or double.")
+  type: string;
+}
+
+@doc("Rows of a result that an execution kept.")
+model ExecutionResult {
+  @doc("The result, by its id on the workflow.")
+  result: string;
+
+  @doc("Its columns. None for a chart.")
+  columns: ResultColumn[];
+
+  @doc("The rows, each with its values by the columns' names. A long value is cut to a preview. None for a chart.")
+  rows: Record<unknown>[];
+
+  @doc("How many rows the whole result has. None for a chart.")
+  totalRows: int64;
+
+  @doc("True for a chart: it has no rows to read, and is looked at in Texera.")
+  chart?: boolean;
+
+  @doc("Why a chart could not be drawn, in its own words, such as a column it needs that was not named. An operator whose chart could not be drawn still completes.")
+  notDrawn?: string;
 }
 
 @doc("An execution of a workflow, as it stands when it is read.")
@@ -92,14 +125,23 @@ model Execution {
   @doc("When it ended; absent while it is under way.")
   endedAt?: utcDateTime;
 
-  @doc("Who started it, by name.")
+  @doc("Who started it, by name: the person who asked for it, or the person the agent asked for it for.")
   startedBy?: string;
+
+  @doc("The agent that asked for it, by name. Absent for a person's own.")
+  agent?: string;
 
   @doc("The computing unit it is executed on.")
   computingUnit?: Rid;
 
+  @doc("The result it executes up to, by its id on the workflow. Absent for an execution of the whole workflow.")
+  target?: string;
+
   @doc("What each operator did so far, for the operators that have started. Where the workflow cannot be executed as it is, the operators that are wrong, each with what is wrong with it.")
   operators: ExecutionOperator[];
+
+  @doc("The first rows of the result it executed up to, once it has completed, for a caller who may read them.")
+  result?: ExecutionResult;
 }
 
 @doc("What executing a workflow asks for.")
@@ -107,27 +149,11 @@ model ExecuteWorkflow {
   @doc("The rid of the computing unit to execute the workflow on: one that is running and that the caller may use.")
   computingUnit: Rid;
 
+  @doc("The result to execute up to, by its id on the workflow, or by the id of the operation that makes it, for its first result: that operation is executed with every one it is made from, and no other. Left out, the whole workflow is executed.")
+  result?: string;
+
   @doc("How many seconds to wait for the execution to end before answering, from 0 to 50. Left out, 30.")
   waitSeconds?: int32;
-}
-
-@doc("A column of a result.")
-model ResultColumn {
-  name: string;
-
-  @doc("The type of its values, such as string, integer or double.")
-  type: string;
-}
-
-@doc("A page of the result an operator kept in an execution.")
-model ExecutionResult {
-  columns: ResultColumn[];
-
-  @doc("The rows of the page, each with its values by the columns' names. A long value is cut to a preview.")
-  rows: Record<unknown>[];
-
-  @doc("How many rows the whole result has.")
-  totalRows: int64;
 }
 
 @doc("The execution that a path names.")
@@ -145,7 +171,7 @@ namespace Routes {
   @tag("Executions")
   @route("/workflows/{rid}/executions")
   interface ExecutionRoutes {
-    @doc("Execute a workflow as it stands on a computing unit, and wait a short while for the execution to end. The caller must be able to read the workflow and to use the unit.")
+    @doc("Execute a workflow as it stands on a computing unit, and wait a short while for the execution to end. The caller must be able to read the workflow and to use the unit. An execution that an agent asks for in manual mode waits until a person who may change the workflow approves it, and then executes the workflow as it stood when it was asked for.")
     @operationId("executeWorkflow")
     @post
     @extension("x-texera-permission", "read")
@@ -153,7 +179,7 @@ namespace Routes {
       "x-mcp",
       #{
         tool: "execute_workflow",
-        description: "Execute a workflow as it stands now on a computing unit, and get the execution back: its eid, its state and what each operator did. It waits up to waitSeconds for the execution to end. An execution that is still initializing or running by then goes on: read it again with get_execution. While an execution of the workflow is under way no second one starts, and the answer is the one under way, which says who started it. A result that an earlier execution of the caller's kept, and that would come out the same, is not computed again: its operator then counts no rows in, and the operators before it count none at all.",
+        description: "Execute a workflow as it stands now on a computing unit, whole or up to one result, and get the execution back: its eid, its state, what each operator did, and, once it has completed, the first rows of the result you named. It waits up to waitSeconds for the execution to end. One whose state is waiting starts once a person approves it in Texera: say so to whoever you work for, and read it again with get_execution. A newer one you ask for takes its place. One that is still initializing or running goes on: read it again too. While an execution of the workflow is under way no second one starts, and the answer is the one under way, which says who started it. A result that an earlier execution of the caller's kept, and that would come out the same, is not computed again: its operator then counts no rows in, and the operators before it count none at all.",
         readOnlyHint: false,
         destructiveHint: false,
         idempotentHint: false,
@@ -164,6 +190,8 @@ namespace Routes {
       @path
       rid: Rid,
 
+      ...ConversationContext,
+      ...AgentContext,
       @body body: ExecuteWorkflow,
     ): Execution | Error;
 
@@ -176,7 +204,7 @@ namespace Routes {
       "x-mcp",
       #{
         tool: "get_execution",
-        description: "Read an execution of a workflow: its state, why it failed, who started it, and how many rows each operator took in and put out. With waitSeconds it first waits, up to that long, for an execution that is initializing or running to end or to be paused. A paused execution goes on only once someone resumes it in Texera. An operator that counts no rows in may have its result from an earlier execution, which kept it.",
+        description: "Read an execution of a workflow: its state, why it failed, who started it, how many rows each operator took in and put out, and, once it has completed, the first rows of the result it executed up to. With waitSeconds it first waits, up to that long, for an execution that is waiting for approval, initializing or running to end or to be paused. One that a person declined is killed, and its error says who declined it. A paused execution goes on only once someone resumes it in Texera. An operator that counts no rows in may have its result from an earlier execution, which kept it.",
         readOnlyHint: true,
       }
     )
@@ -186,27 +214,30 @@ namespace Routes {
       @doc("How many seconds to wait for the execution to end or to be paused before answering, from 0 to 50. Left out, it answers at once.")
       @query
       waitSeconds?: int32,
+
+      ...ConversationContext,
+      ...AgentContext,
     ): Execution | Error;
 
-    @doc("Read a page of the result an operator kept in an execution. The caller must have started the execution, or be able to use the computing unit it was executed on.")
+    @doc("Read a page of a result that an execution kept. The caller must have started the execution, or be able to use the computing unit it was executed on.")
     @operationId("readExecutionResult")
     @get
-    @route("/{eid}/operators/{operatorId}/result")
+    @route("/{eid}/results/{result}")
     @extension("x-texera-permission", "read")
     @extension(
       "x-mcp",
       #{
         tool: "read_execution_result",
-        description: "Read rows of the result an operator kept in an execution: its columns, one page of its rows, and how many rows it has in all. An execution keeps the result of each operator that no other operator reads from, and of each operator that is marked on the canvas to keep its result. A visualization has no rows to read: it is looked at in Texera.",
+        description: "Read rows of a result that an execution kept: its columns, one page of its rows, and how many rows it has in all. An execution keeps the result it executed up to, those that no operator it executed reads, and those the workflow keeps. A chart has no rows to read: it is looked at in Texera, and the answer says why where it could not be drawn.",
         readOnlyHint: true,
       }
     )
     readResult(
       ...ExecutionPath,
 
-      @doc("The operator's id in the workflow, as an execution names it.")
+      @doc("The result, by its id on the workflow.")
       @path
-      operatorId: string,
+      result: string,
 
       @doc("Which page of the rows, from 1. Left out, the first.")
       @query
@@ -215,6 +246,9 @@ namespace Routes {
       @doc("How many rows a page has, at most 200. Left out, 20.")
       @query
       limit?: int32,
+
+      ...ConversationContext,
+      ...AgentContext,
     ): ExecutionResult | Error;
   }
 }

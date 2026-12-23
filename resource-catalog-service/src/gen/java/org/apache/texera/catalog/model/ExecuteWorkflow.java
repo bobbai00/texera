@@ -16,6 +16,7 @@ import com.fasterxml.jackson.annotation.JsonTypeName;
 
 public class ExecuteWorkflow   {
   private Integer computingUnit;
+  private String result;
   private Integer waitSeconds;
 
   public ExecuteWorkflow() {
@@ -48,6 +49,25 @@ public class ExecuteWorkflow   {
   }
 
   /**
+   * The result to execute up to, by its id on the workflow, or by the id of the operation that makes it, for its first result: that operation is executed with every one it is made from, and no other. Left out, the whole workflow is executed.
+   **/
+  public ExecuteWorkflow result(String result) {
+    this.result = result;
+    return this;
+  }
+
+  
+  @JsonProperty("result")
+  public String getResult() {
+    return result;
+  }
+
+  @JsonProperty("result")
+  public void setResult(String result) {
+    this.result = result;
+  }
+
+  /**
    * How many seconds to wait for the execution to end before answering, from 0 to 50. Left out, 30.
    **/
   public ExecuteWorkflow waitSeconds(Integer waitSeconds) {
@@ -77,12 +97,13 @@ public class ExecuteWorkflow   {
     }
     ExecuteWorkflow executeWorkflow = (ExecuteWorkflow) o;
     return Objects.equals(this.computingUnit, executeWorkflow.computingUnit) &&
+        Objects.equals(this.result, executeWorkflow.result) &&
         Objects.equals(this.waitSeconds, executeWorkflow.waitSeconds);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(computingUnit, waitSeconds);
+    return Objects.hash(computingUnit, result, waitSeconds);
   }
 
   @Override
@@ -91,6 +112,7 @@ public class ExecuteWorkflow   {
     sb.append("class ExecuteWorkflow {\n");
     
     sb.append("    computingUnit: ").append(toIndentedString(computingUnit)).append("\n");
+    sb.append("    result: ").append(toIndentedString(result)).append("\n");
     sb.append("    waitSeconds: ").append(toIndentedString(waitSeconds)).append("\n");
     sb.append("}");
     return sb.toString();

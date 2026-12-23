@@ -28,7 +28,7 @@ import { versionNodeQuery } from "@/components/resource/version-node";
 import type { ExternalResource, Operation, VersionResource } from "@/lib/resource-graph/graph";
 import type { ResultStatus } from "@/lib/resource-graph/states";
 import type { NamedVersion } from "@/components/resource/api";
-import type { Collaborator } from "@/lib/workflow/room";
+import type { Collaborator } from "@/lib/workflow/presence";
 import { backendRequests, recordRequests, smallText } from "@/testing/stories";
 import { externalResource, operation, version } from "@/testing/workflow";
 import { OperationCard } from "./operation-card";

@@ -96,6 +96,7 @@ object OperatorExecutions {
       cuid: Option[Integer],
       startedAt: Timestamp,
       endedAt: Option[Timestamp],
+      agent: Option[String],
       message: Option[(Integer, Integer)],
       approver: Option[Integer]
   )
@@ -304,6 +305,7 @@ object OperatorExecutions {
             .startedAt(Views.time(run.startedAt))
             .endedAt(run.endedAt.map(Views.time).orNull)
             .askedBy(userOf(run.uid))
+            .agent(run.agent.orNull)
             .askedIn(run.message.map {
               case (cid, seq) =>
                 new ExecutionMessage()
@@ -426,6 +428,7 @@ object OperatorExecutions {
           e.CUID,
           e.STARTING_TIME,
           e.ENDED_AT,
+          e.AGENT,
           e.CID,
           e.MESSAGE_SEQ,
           e.APPROVER_UID
@@ -447,6 +450,7 @@ object OperatorExecutions {
             Option(row.get(e.CUID)),
             row.get(e.STARTING_TIME),
             Option(row.get(e.ENDED_AT)),
+            Option(row.get(e.AGENT)),
             Option(row.get(e.CID)).map(_ -> row.get(e.MESSAGE_SEQ)),
             Option(row.get(e.APPROVER_UID))
           )

@@ -17,9 +17,9 @@
  * under the License.
  */
 
-import { resultsMadeBy } from "@/lib/resource-graph/edit";
 import { resourceGraphOf } from "@/lib/resource-graph/graph";
 import { resourceGraphLayout } from "@/lib/resource-graph/layout";
+import { resultsMadeBy } from "@/lib/resource-graph/places";
 import {
   codePort,
   emptyContent,
@@ -95,7 +95,6 @@ export function readParameter(from: string, to: string, parameter: string): Read
   return { id: `${from}->${to}:${parameter}`, resource: from, operation: to, port: parameterPort(parameter) };
 }
 
-/** An external resource on a workflow, at a commit, by its id in the catalog and the name it had when put on. */
 /** A read of a version of a result a workflow keeps into an input port of an operation, as a result is read. */
 export function readResultVersion(from: string, to: string, inputPort = 0): Read {
   return { id: `${from}->${to}:${inputPort}`, resource: from, operation: to, port: `input-${inputPort}` };
@@ -111,6 +110,7 @@ export function resultVersion(
   return { id, rid, vno, position };
 }
 
+/** An external resource on a workflow, at a commit, by its id in the catalog and the name it had when put on. */
 export function externalResource(
   id: string,
   rid: number,

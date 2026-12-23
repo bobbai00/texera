@@ -200,6 +200,8 @@ describe("a tool call", () => {
       computingUnit: 9,
       eid: 4,
       operatorId: "Limit-operator-1",
+      result: "Limit-operator-1:output-0",
+      operatorTypes: ["Limit"],
     };
 
     for (const tool of TOOLS) {
@@ -211,7 +213,7 @@ describe("a tool call", () => {
       }
       await call(client, tool.name, args);
 
-      const path = tool.path.replace(/\{([^}]+)\}/g, (_, name: string) => String(args[name]));
+      const path = tool.path.replace(/\{([^}]+)\}/g, (_, name: string) => encodeURIComponent(String(args[name])));
       expect(asked).toHaveLength(1);
       expect(asked[0]!.method).toBe(tool.method);
       expect(asked[0]!.path).toBe(`/api${path}`);

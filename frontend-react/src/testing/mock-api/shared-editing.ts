@@ -23,10 +23,9 @@
 
 import { ws } from "msw";
 import { sharedEditingPath } from "@/lib/workflow/shared-editing";
+import { answerRequest } from "../../../shared-editing-service/api";
 import { texeraBackend } from "../../../shared-editing-service/backend";
-import { answerExecutionRequest } from "../../../shared-editing-service/execution-api";
 import type { ApiAnswer, ApiRequest } from "../../../shared-editing-service/http";
-import { answerRoomRequest } from "../../../shared-editing-service/room-api";
 import { createSharedEditingServer, type SharedEditingOptions } from "../../../shared-editing-service/server";
 
 /** How long after a change the service saves, in a test. */
@@ -41,18 +40,15 @@ export function startSharedEditing(options: SharedEditingOptions): void {
   service = createSharedEditingServer(texeraBackend(window.location.origin), { ...defaults, ...options });
 }
 
-/** Asks the service's rooms' API something, as the agent does over HTTP (room-api.ts). */
-export function askRoom(request: ApiRequest): Promise<ApiAnswer> {
-  return answerRoomRequest(request, service.server.hocuspocus, texeraBackend(window.location.origin));
-}
-
 /**
- * Asks the service about a workflow's executions, as the Resource Catalog Service does for the Texera API's routes
- * for them (execution-api.ts). While a request waits for an execution, the backend is asked where it stands every
- * few milliseconds.
+ * Asks the service's HTTP APIs something, as the Resource Catalog Service does for the Texera API's routes (api.ts).
+ * While a request waits for an execution, the backend is asked where it stands every few milliseconds.
  */
-export function askExecutions(request: ApiRequest): Promise<ApiAnswer> {
-  return answerExecutionRequest(request, service.server.hocuspocus, texeraBackend(window.location.origin), {
+export function askSharedEditing(request: ApiRequest): Promise<ApiAnswer> {
+  return answerRequest(request, {
+    instance: service.server.hocuspocus,
+    backend: texeraBackend(window.location.origin),
+    agents: service.agents,
     askAgainMs: 5,
   });
 }

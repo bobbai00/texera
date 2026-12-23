@@ -44,7 +44,7 @@ import {
 } from "@/testing/mock-api/execution";
 import { addExternalResource } from "@/testing/mock-api/external-resource";
 import { addModel } from "@/testing/mock-api/model";
-import { askRoom, cutSharedEditing } from "@/testing/mock-api/shared-editing";
+import { askSharedEditing, cutSharedEditing } from "@/testing/mock-api/shared-editing";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { renderApp } from "@/testing/render";
 import { server } from "@/testing/server";
@@ -234,10 +234,10 @@ function copyFromCanvas(event: "copy" | "cut" = "copy"): string {
  */
 async function askForChanges(wid: number, change: (content: WorkflowContent) => WorkflowContent) {
   const authorization = `Bearer ${signedInUserFor(admin).token}`;
-  const held = await askRoom({ method: "GET", path: `/rooms/${wid}`, authorization });
+  const held = await askSharedEditing({ method: "GET", path: `/rooms/${wid}`, authorization });
   const base = (held.body as { content: WorkflowContent }).content;
   const body = JSON.stringify({ base, content: change(base) });
-  return askRoom({ method: "POST", path: `/rooms/${wid}/changes`, authorization, body });
+  return askSharedEditing({ method: "POST", path: `/rooms/${wid}/changes`, authorization, body });
 }
 
 /** The filter reads what the limit makes in place of what the scan makes: a cycle, which rule 5 refuses. */

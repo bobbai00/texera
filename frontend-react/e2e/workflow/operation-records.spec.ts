@@ -117,7 +117,7 @@ test("the agent asks before it executes in manual mode, and the execution record
   const card = await editor.openCard("Text Input");
   await card.getByRole("tab", { name: "Executions" }).click();
   const record = card.getByRole("list", { name: "Executions" }).getByRole("listitem").first();
-  await expect(record).toContainText("The agent, for texera");
+  await expect(record).toContainText("Texera Agent, for texera");
   await expect(record).toContainText("Approved by texera");
   await record.getByRole("button").click();
   await expect(card.getByRole("blockquote")).toHaveText(asked);

@@ -23,8 +23,8 @@ import com.fasterxml.jackson.annotation.JsonTypeName;
 public class AccessList   {
   private UserRef owner;
   private Boolean isPublic;
-  private List<AccessEntry> entries = new ArrayList<>();
-  private List<ResourceRef> follows = new ArrayList<>();
+  private List<AccessEntry> entries;
+  private List<ResourceRef> follows;
   private ResourceRef through;
   private ResourceRef project;
 

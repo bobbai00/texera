@@ -19,7 +19,7 @@ import com.fasterxml.jackson.annotation.JsonTypeName;
 @JsonTypeName("ExternalFileList")
 
 public class ExternalFileList   {
-  private List<ExternalFile> items = new ArrayList<>();
+  private List<ExternalFile> items;
   private Boolean truncated;
 
   public ExternalFileList() {

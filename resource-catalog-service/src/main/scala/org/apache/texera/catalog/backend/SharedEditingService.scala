@@ -19,12 +19,13 @@
 
 package org.apache.texera.catalog.backend
 
-import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.databind.ObjectMapper
 import io.dropwizard.jackson.Jackson
-import jakarta.ws.rs.core.Response
+import jakarta.ws.rs.core.{HttpHeaders, Response}
 import jakarta.ws.rs.{ServerErrorException, WebApplicationException}
-import org.apache.texera.catalog.model.{ExecuteWorkflow, Execution, ExecutionResult}
+import org.apache.texera.catalog.CatalogJson
+import org.apache.texera.catalog.model._
+import org.apache.texera.resource.Resources
 
 import java.io.IOException
 import java.net.http.HttpRequest.BodyPublishers
@@ -64,10 +65,12 @@ object SharedEditingSettings {
 }
 
 /**
-  * The shared editing service, as the catalog hands it the work that is its to do: the
-  * executions of a workflow as it stands, which is what the service's room of the workflow
-  * holds. Only the catalog asks it for them, once it has checked the caller, and it asks as the
-  * caller, with the caller's own token: the services behind this one still check it.
+  * The shared editing service, as the catalog hands it the work that is its to do: reading and
+  * changing a workflow as it is being edited, which is what the service's room of the workflow
+  * holds, the executions of a workflow as it stands, and the operator types. Only the catalog
+  * asks it for them, once it has checked the caller, and it asks as the caller, with what the
+  * caller's own request says of who asks ([[SharedEditingService.HandedOn]]): the services
+  * behind this one still check the caller's token.
   *
   * A request is answered as the service answers it. Its refusal keeps its status and its words.
   * A service that cannot be reached, or that answers what the contract does not have, is 502,
@@ -84,64 +87,90 @@ final class SharedEditingService(settings: SharedEditingSettings) {
     .connectTimeout(ConnectTimeout)
     .build()
 
+  /** Workflow `workflow` as its room holds it. */
+  def workflowGraph(workflow: Int, caller: HttpHeaders): WorkflowGraph =
+    get(s"/rooms/$workflow/graph", caller, classOf[WorkflowGraph])
+
+  /** Makes one batch of changes to workflow `workflow` in its room. */
+  def edit(workflow: Int, edit: WorkflowEdit, caller: HttpHeaders): EditedWorkflow =
+    send("PATCH", s"/rooms/$workflow/graph", edit, caller, classOf[EditedWorkflow])
+
   /** Executes workflow `workflow` as its room holds it, or gives back its execution under way. */
-  def execute(workflow: Int, asked: ExecuteWorkflow, authorization: String): Execution =
-    answerOf(
-      send(
-        request(s"/rooms/$workflow/executions")
-          .header("Content-Type", "application/json")
-          .POST(BodyPublishers.ofByteArray(json.writeValueAsBytes(asked))),
-        authorization
-      ),
-      classOf[Execution]
-    )
+  def execute(workflow: Int, asked: ExecuteWorkflow, caller: HttpHeaders): Execution =
+    send("POST", s"/rooms/$workflow/executions", asked, caller, classOf[Execution])
 
   /** Execution `eid` of the workflow as it stands, once `waitSeconds` were given for it to end. */
   def execution(
       workflow: Int,
       eid: Int,
       waitSeconds: Option[Int],
-      authorization: String
+      caller: HttpHeaders
   ): Execution =
-    answerOf(
-      send(
-        request(s"/rooms/$workflow/executions/$eid" + query("waitSeconds" -> waitSeconds)).GET(),
-        authorization
-      ),
+    get(
+      s"/rooms/$workflow/executions/$eid" + query(waitSeconds.map("waitSeconds" -> _.toString)),
+      caller,
       classOf[Execution]
     )
 
-  /** A page of the rows that execution `eid` kept of operator `operatorId`. */
-  def result(
+  /** A page of the rows that execution `eid` kept of result `result` of the workflow. */
+  def executionResult(
       workflow: Int,
       eid: Int,
-      operatorId: String,
+      result: String,
       page: Option[Int],
       limit: Option[Int],
-      authorization: String
+      caller: HttpHeaders
   ): ExecutionResult =
-    answerOf(
-      send(
-        request(
-          s"/rooms/$workflow/executions/$eid/operators/${segment(operatorId)}/result" +
-            query("page" -> page, "limit" -> limit)
-        ).GET(),
-        authorization
-      ),
+    get(
+      s"/rooms/$workflow/executions/$eid/results/${encoded(result)}" +
+        query(page.map("page" -> _.toString) ++ limit.map("limit" -> _.toString)),
+      caller,
       classOf[ExecutionResult]
     )
 
-  private def request(path: String): HttpRequest.Builder =
-    HttpRequest.newBuilder(URI.create(settings.url + path)).header("Accept", "application/json")
+  /** Every operator type, with what it does. */
+  def operatorTypes(caller: HttpHeaders): OperatorTypeList =
+    get("/operator-types", caller, classOf[OperatorTypeList])
 
-  private def send(
-      request: HttpRequest.Builder,
-      authorization: String
-  ): HttpResponse[Array[Byte]] =
-    try client.send(
-      request.header("Authorization", authorization).timeout(settings.timeout).build(),
-      HttpResponse.BodyHandlers.ofByteArray()
+  /** The settings and the ports of operator types `types`. */
+  def operatorSchemas(types: Seq[String], caller: HttpHeaders): OperatorTypeSchemaList =
+    get(
+      "/operator-schemas" + query(types.map("operatorTypes" -> _)),
+      caller,
+      classOf[OperatorTypeSchemaList]
     )
+
+  private def get[T](path: String, caller: HttpHeaders, shape: Class[T]): T =
+    answerOf(answered(requestTo(path, caller).GET()), shape)
+
+  private def send[T](
+      method: String,
+      path: String,
+      body: AnyRef,
+      caller: HttpHeaders,
+      shape: Class[T]
+  ): T =
+    answerOf(
+      answered(
+        requestTo(path, caller)
+          .header(HttpHeaders.CONTENT_TYPE, "application/json")
+          .method(method, BodyPublishers.ofByteArray(json.writeValueAsBytes(body)))
+      ),
+      shape
+    )
+
+  /** A request to the service as the caller, whose own request has the headers `caller`. */
+  private def requestTo(path: String, caller: HttpHeaders): HttpRequest.Builder =
+    HandedOn
+      .flatMap(name => Option(caller.getHeaderString(name)).map(name -> _))
+      .foldLeft(HttpRequest.newBuilder(URI.create(settings.url + path))) {
+        case (request, (name, value)) => request.header(name, value)
+      }
+      .header(HttpHeaders.ACCEPT, "application/json")
+      .timeout(settings.timeout)
+
+  private def answered(request: HttpRequest.Builder): HttpResponse[Array[Byte]] =
+    try client.send(request.build(), HttpResponse.BodyHandlers.ofByteArray())
     catch {
       case timedOut: HttpTimeoutException =>
         throw new ServerErrorException(
@@ -198,18 +227,28 @@ object SharedEditingService {
   /** How long the service is given to take a connection: one that is not there is known soon. */
   private val ConnectTimeout: Duration = Duration.ofSeconds(5)
 
-  // The contract's shapes as this service writes them: a field that is absent is left out.
-  private val json: ObjectMapper =
-    Jackson.newObjectMapper().setSerializationInclusion(JsonInclude.Include.NON_ABSENT)
+  /**
+    * The headers of the caller's request that the service is asked with: the caller's token, the
+    * message of a conversation the request is made for, and the agent that makes it, with the mode
+    * the agent works in (`ConversationContext` and `AgentContext` in the contract).
+    */
+  private val HandedOn: Seq[String] = Seq(
+    HttpHeaders.AUTHORIZATION,
+    Resources.ConversationHeader,
+    "Texera-Message",
+    "Texera-Agent",
+    "Texera-Agent-Mode"
+  )
 
-  /** `value` as one segment of a path. */
-  private def segment(value: String): String = URLEncoder.encode(value, UTF_8).replace("+", "%20")
+  private val json: ObjectMapper = CatalogJson.configure(Jackson.newObjectMapper())
 
-  /** The query of the values that are given, with its question mark, or nothing. */
-  private def query(values: (String, Option[Int])*): String = {
-    val said = values.collect { case (name, Some(value)) => s"$name=$value" }
-    if (said.isEmpty) "" else said.mkString("?", "&", "")
-  }
+  /** `value` as one segment of a path, or as a value of a query. */
+  private def encoded(value: String): String = URLEncoder.encode(value, UTF_8).replace("+", "%20")
+
+  /** The query of `values`, each by its name, with its question mark; nothing where there are none. */
+  private def query(values: Iterable[(String, String)]): String =
+    if (values.isEmpty) ""
+    else values.map { case (name, value) => s"$name=${encoded(value)}" }.mkString("?", "&", "")
 
   @volatile private var inUse: SharedEditingService =
     new SharedEditingService(SharedEditingSettings.fromEnvironment())

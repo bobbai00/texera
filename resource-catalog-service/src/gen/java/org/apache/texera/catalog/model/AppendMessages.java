@@ -19,7 +19,7 @@ import com.fasterxml.jackson.annotation.JsonTypeName;
 @JsonTypeName("AppendMessages")
 
 public class AppendMessages   {
-  private List<NewMessage> messages = new ArrayList<>();
+  private List<NewMessage> messages;
   private Integer expectedLastSeq;
 
   public AppendMessages() {

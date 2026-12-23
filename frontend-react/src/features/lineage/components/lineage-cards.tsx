@@ -492,7 +492,7 @@ export function ExecutionBox({ item, place, light }: { item: RunItem; place: Pla
         <span className="truncate">{facts}</span>
         {execution.startedBy && (
           <span className="truncate">
-            {execution.askedByAgent ? `the agent, for ${execution.startedBy}` : `by ${execution.startedBy}`}
+            {execution.agent ? `${execution.agent}, for ${execution.startedBy}` : `by ${execution.startedBy}`}
           </span>
         )}
         {execution.approvedBy && <span className="truncate">approved by {execution.approvedBy}</span>}

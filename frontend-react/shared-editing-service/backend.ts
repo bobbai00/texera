@@ -19,13 +19,18 @@
 
 // What the service asks of Texera's backend, each time as the user it is working for. For a room: a workflow's
 // working copy as it is saved, and saving it, which are the Dashboard Service's /workflow endpoints
-// (WorkflowResource.scala). For an execution (execution-api.ts): creating one, which starts it, and reading how it
-// stands and what its operators did, which are the Dashboard Service's /executions endpoints (ExecutionResource.scala,
+// (WorkflowResource.scala). For a workflow's graph (graph-api.ts): the operator types, compiling the workflow, the
+// results that still hold for it (SavedResultLookup.scala), and the versions, with their files, and the external
+// resources that an edit names, from the Resource Catalog Service and the File Service. For an execution
+// (execution-api.ts): creating one, which starts it, and reading how it stands, what its operators did and what they
+// said, which are the Dashboard Service's /executions endpoints (ExecutionResource.scala,
 // WorkflowExecutionsResource.scala), the user's warehouses (WarehouseResource.scala), and reading what the execution
 // kept, which is the result service's (ResultResource.scala).
 
 import type { CreateExecutionRequest, ExecutionStateAnswer } from "@/lib/execution/protocol";
+import type { CompilationAnswer } from "@/lib/workflow/compilation";
 import { parseContent, type WorkflowContent } from "@/lib/workflow/model";
+import type { OperatorMetadata, OperatorSchema } from "@/lib/workflow/operator-schema";
 
 /** An execution as the backend lists it under its workflow (WorkflowExecutionEntry), with what the service reads. */
 export interface ExecutionEntry {
@@ -34,6 +39,10 @@ export interface ExecutionEntry {
   cuId: number | null;
   /** The name of the user who started it. */
   userName: string;
+  /** The agent that asked for it for the user, by name. */
+  agent: string | null;
+  /** The result it executes up to, by its id on the workflow; none for one of the whole workflow. */
+  target: string | null;
   /** Where it stands, as a code of WorkflowExecutionStatus.scala (see ExecutionStateAnswer). */
   status: number;
   /** Why it is in its state, where there is a reason to give. */
@@ -53,6 +62,29 @@ export interface StatisticsSample {
   outputTupleCount: number;
   /** The operator's state, as a code of an execution's status. */
   status?: number;
+}
+
+/** An error an execution ended with, as its log says it: the log leaves out the operator where no operator failed. */
+export interface LoggedError {
+  message: string;
+  operatorId?: string;
+}
+
+/** What an operator said on its console while it was executed. */
+export interface ConsoleMessage {
+  operatorId: string;
+  /** What it says in a line. Something the engine warns of starts with "WARNING: ". */
+  title: string;
+}
+
+/** A result that one of the user's executions keeps and that still holds for a workflow (SavedOperatorResult.scala). */
+export interface SavedResult {
+  operatorId: string;
+  portIndex: number;
+  executionId: number;
+  /** How the result was written: "SINGLE_SNAPSHOT" is a visualization. */
+  outputMode: string;
+  rowCount: number;
 }
 
 /** A result an execution keeps, as the result service lists it (ResultResource.PortResult). */
@@ -88,6 +120,26 @@ export interface CreatedExecution {
 }
 
 export interface Backend {
+  /** The operator types that a workflow can have, by type. They are nobody's own: no token is needed. */
+  operatorTypes(): Promise<ReadonlyMap<string, OperatorSchema>>;
+  /** What the compiling service says of a workflow. */
+  compile(workflow: WorkflowContent, token: string): Promise<CompilationAnswer>;
+  /** The results of the user's own executions that still hold for a workflow, of those kept in a warehouse of theirs. */
+  savedResults(
+    workflowId: number,
+    workflow: WorkflowContent,
+    warehouseId: number | undefined,
+    token: string
+  ): Promise<SavedResult[]>;
+  /**
+   * The files of version `vno` of a dataset or a model, by their paths in it, in their order. It rejects, saying why,
+   * where there is no such version that the user may read.
+   */
+  files(rid: number, vno: number, token: string): Promise<string[]>;
+  /** An external resource. It rejects, saying why, where the user may not read it. */
+  externalResource(rid: number, token: string): Promise<{ name: string; revision: string }>;
+  /** The number of the newest version of a workflow, if it has one. */
+  newestVersion(workflowId: number, token: string): Promise<number | undefined>;
   /**
    * The workflow's working copy as it is saved, which a room holds, and whether this user may only look at it. It
    * rejects for a user who may not open the workflow, for one the backend gives only the public copy of a public
@@ -106,10 +158,20 @@ export interface Backend {
   executionState(executionId: number, token: string): Promise<ExecutionStateAnswer>;
   /** What each operator did in an execution, as it was sampled while it went, in no order. */
   statistics(workflowId: number, executionId: number, token: string): Promise<StatisticsSample[]>;
+  /** What an execution failed with. */
+  errors(executionId: number, token: string): Promise<LoggedError[]>;
+  /** What the operators of an execution said on their consoles, the first of it. */
+  console(executionId: number, token: string): Promise<ConsoleMessage[]>;
   /** The results an execution keeps, for someone who started it or may use the unit it was executed on. */
   results(executionId: number, token: string): Promise<KeptResult[]>;
-  /** One page of the result an operator kept in an execution. Pages count from 1. */
-  resultPage(executionId: number, operatorId: string, page: number, rows: number, token: string): Promise<ResultPage>;
+  /** One page of a result an execution keeps. Pages count from 1. */
+  resultPage(
+    executionId: number,
+    result: Pick<KeptResult, "operatorId" | "portIndex">,
+    page: number,
+    rows: number,
+    token: string
+  ): Promise<ResultPage>;
 }
 
 /** The backend did not do what it was asked: it refused the user (4xx), or it failed (5xx). */
@@ -146,12 +208,42 @@ interface WorkflowAnswer {
   publicCopy: boolean;
 }
 
+/** A version of a dataset or of a model as the File Service lists it, with its id there. */
+interface VersionAnswer {
+  vno: number;
+  dvid?: number;
+  mvid?: number;
+}
+
+/** A file or a folder of a version, as the File Service lists it. */
+interface FileNode {
+  name: string;
+  type: "file" | "directory";
+  children?: FileNode[];
+}
+
+/** The path of each file among files and folders, those in a folder with its path before theirs. */
+const pathsOf = (nodes: FileNode[]): string[] =>
+  nodes.flatMap(({ name, type, children }) =>
+    type === "directory" ? pathsOf(children ?? []).map(path => `${name}/${path}`) : [name]
+  );
+
+/** How long the operator types are kept once they were asked for: they change only as the deployment does. */
+const typesStayMs = 10 * 60_000;
+/** How many of an execution's console messages are read. */
+const mostMessages = 1000;
+
 /** Texera's backend, reached through its gateway at `url`. */
 export function texeraBackend(url: string): Backend {
-  async function call(path: string, token: string, json?: unknown): Promise<Response> {
+  let types: { schemas: Promise<ReadonlyMap<string, OperatorSchema>>; until: number } | undefined;
+
+  async function call(path: string, token?: string, json?: unknown): Promise<Response> {
     const response = await fetch(new URL(`/api${path}`, url), {
       method: json === undefined ? "GET" : "POST",
-      headers: { Authorization: `Bearer ${token}`, ...(json !== undefined && { "Content-Type": "application/json" }) },
+      headers: {
+        ...(token !== undefined && { Authorization: `Bearer ${token}` }),
+        ...(json !== undefined && { "Content-Type": "application/json" }),
+      },
       body: json === undefined ? undefined : JSON.stringify(json),
     });
     if (!response.ok) {
@@ -160,11 +252,49 @@ export function texeraBackend(url: string): Backend {
     }
     return response;
   }
-  const read = async <T>(path: string, token: string) => (await (await call(path, token)).json()) as T;
-  const workflow = async (workflowId: number, token: string) =>
-    (await (await call(`/workflow/${workflowId}`, token)).json()) as WorkflowAnswer;
+  const read = async <T>(path: string, token?: string, json?: unknown) =>
+    (await (await call(path, token, json)).json()) as T;
+  const workflow = (workflowId: number, token: string) => read<WorkflowAnswer>(`/workflow/${workflowId}`, token);
 
   return {
+    operatorTypes() {
+      if (types === undefined || types.until < Date.now()) {
+        const schemas = read<OperatorMetadata>("/resources/operator-metadata").then(
+          ({ operators }) => new Map(operators.map(schema => [schema.operatorType, schema]))
+        );
+        types = { schemas, until: Date.now() + typesStayMs };
+        // Types that could not be read are asked for again.
+        schemas.catch(() => (types = undefined));
+      }
+      return types.schemas;
+    },
+    compile: (content, token) => read("/compile", token, content),
+    savedResults: (workflowId, content, warehouseId, token) =>
+      read("/executions/saved-results", token, {
+        wid: workflowId,
+        workflow: content,
+        ...(warehouseId !== undefined && { warehouseId }),
+      }),
+    async files(rid, vno, token) {
+      const { kind } = await read<{ kind: string }>(`/v1/resources/${rid}`, token);
+      if (kind !== "dataset" && kind !== "model") throw new BackendError(404, "It is not a dataset or a model.");
+      const versions = await read<VersionAnswer[]>(`/${kind}/${rid}/version/list`, token);
+      const version = versions.find(each => each.vno === vno);
+      if (!version) {
+        const numbers = versions.map(each => each.vno).toSorted((one, other) => one - other);
+        throw new BackendError(404, `Its versions are ${numbers.join(", ") || "none yet"}.`);
+      }
+      const { fileNodes } = await read<{ fileNodes: FileNode[] }>(
+        `/${kind}/${rid}/version/${version.dvid ?? version.mvid}/rootFileNodes`,
+        token
+      );
+      return pathsOf(fileNodes).toSorted();
+    },
+    externalResource: (rid, token) => read(`/v1/external-resources/${rid}`, token),
+    async newestVersion(workflowId, token) {
+      const { items } = await read<{ items: { vno: number }[] }>(`/v1/workflows/${workflowId}/versions`, token);
+      return items.at(0)?.vno;
+    },
     async open(workflowId, token) {
       const { content, readonly, publicCopy } = await workflow(workflowId, token);
       // The backend lets anyone look at a public workflow, as its public copy. The room is the working copy.
@@ -180,7 +310,7 @@ export function texeraBackend(url: string): Backend {
     warehouses: token => read("/warehouse/status", token),
     async execute(request, token) {
       try {
-        return (await (await call("/executions", token, request)).json()) as { eid: number };
+        return await read<CreatedExecution>("/executions", token, request);
       } catch (error) {
         const failed = error instanceof BackendError ? notCompiled(error.answer) : undefined;
         if (!failed) throw error;
@@ -190,11 +320,25 @@ export function texeraBackend(url: string): Backend {
     executions: (workflowId, token) => read(`/executions/${workflowId}`, token),
     executionState: (executionId, token) => read(`/executions/${executionId}/state`, token),
     statistics: (workflowId, executionId, token) => read(`/executions/${workflowId}/stats/${executionId}`, token),
+    async errors(executionId, token) {
+      const { entries } = await read<{ entries: { errors?: LoggedError[] }[] }>(
+        `/executions/${executionId}/log`,
+        token
+      );
+      return entries.flatMap(entry => entry.errors ?? []);
+    },
+    async console(executionId, token) {
+      const { messages } = await read<{ messages: ConsoleMessage[] }>(
+        `/executions/${executionId}/console?limit=${mostMessages}`,
+        token
+      );
+      return messages;
+    },
     results: (executionId, token) => read(`/results/executions/${executionId}`, token),
-    resultPage: (executionId, operatorId, page, rows, token) =>
+    resultPage: (executionId, { operatorId, portIndex }, page, rows, token) =>
       read(
         `/results/executions/${executionId}/operators/${encodeURIComponent(operatorId)}/pages` +
-          `?pageIndex=${page}&pageSize=${rows}`,
+          `?port=${portIndex}&pageIndex=${page}&pageSize=${rows}`,
         token
       ),
   };

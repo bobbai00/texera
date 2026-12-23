@@ -21,21 +21,40 @@
 // every input port reads a result, and every column it names arrives at it. The canvas marks the operations that
 // cannot, and an execution is not started while there is one.
 
-import Ajv, { type ValidateFunction } from "ajv";
-import type { PortSchemas } from "./compilation";
+import Ajv, { type ErrorObject, type ValidateFunction } from "ajv";
+import { type Compilation, inputSchemas, type PortSchemas } from "./compilation";
 import { type OperationNode, portSetting, type WorkflowContent } from "./model";
 import type { JsonSchema, OperatorSchema } from "./operator-schema";
 import { missingColumn } from "./property-schema";
 import { keptParameters, kindOfPort, udfParametersProperty } from "./resources";
 
 // The schemas carry keywords of Texera's own, which a strict validator would refuse.
-const ajv = new Ajv({ strict: false });
+const ajv = new Ajv({ strict: false, allErrors: true });
 const validators = new WeakMap<JsonSchema, ValidateFunction>();
 
-/** Why each operation that cannot be executed cannot, by its id. Disabled ones are not executed, so not checked. */
+/**
+ * Why each operation that cannot be executed cannot, by its id: what its settings and its inputs lack first, then a
+ * column it names that does not arrive, then what compiling the workflow found.
+ */
+export function workflowProblems(
+  content: WorkflowContent,
+  schemas: ReadonlyMap<string, OperatorSchema>,
+  { errors, outputSchemas }: Compilation
+): Record<string, string> {
+  return {
+    ...errors,
+    ...columnProblems(content, schemas, inputSchemas(content, outputSchemas)),
+    ...operatorProblems(content, schemas),
+  };
+}
+
+/**
+ * Why each operation is not complete, by its id: a setting that does not fit its type, or an input that reads nothing.
+ * Disabled ones are not executed, so not checked.
+ */
 export function operatorProblems(
   content: WorkflowContent,
-  schemas: Map<string, OperatorSchema>
+  schemas: ReadonlyMap<string, OperatorSchema>
 ): Record<string, string> {
   const problems: Record<string, string> = {};
   for (const operation of content.operations) {
@@ -80,7 +99,7 @@ function withReads(operation: OperationNode, read: Set<string>): Record<string, 
  */
 export function columnProblems(
   content: WorkflowContent,
-  schemas: Map<string, OperatorSchema>,
+  schemas: ReadonlyMap<string, OperatorSchema>,
   inputSchemas: PortSchemas
 ): Record<string, string> {
   const problems: Record<string, string> = {};
@@ -93,17 +112,47 @@ export function columnProblems(
   return problems;
 }
 
-/** What is wrong with the first property that does not fit the schema, named as the form names it. */
-function propertyProblem(schema: JsonSchema, properties: Record<string, unknown>): string | undefined {
+/**
+ * Every setting that does not fit its type's schema, by its place among the settings, such as "predicates.0.condition",
+ * with why: also one that is missing, and one that the type does not have.
+ */
+export function settingProblems(schema: JsonSchema, settings: Record<string, unknown>): Record<string, string> {
+  const problems: Record<string, string> = {};
+  for (const error of settingErrors(schema, settings)) {
+    const [missing, unknown] = [missingIn(error), unknownIn(error)];
+    const place = [...error.instancePath.split("/").slice(1), missing ?? unknown ?? []].flat().join(".");
+    if (missing !== undefined) problems[place] ??= "is not set";
+    else if (unknown !== undefined) problems[place] ??= "is not one of the settings";
+    else problems[place] ??= error.message ?? "is not valid";
+  }
+  return problems;
+}
+
+/** What a schema's validator says of an operation's settings: nothing where they fit. */
+function settingErrors(schema: JsonSchema, settings: Record<string, unknown>): ErrorObject[] {
   let validate = validators.get(schema);
   if (!validate) {
     validate = ajv.compile(schema);
     validators.set(schema, validate);
   }
-  if (validate(properties)) return undefined;
-  const [error] = validate.errors ?? [];
-  const missing =
-    error.keyword === "required" ? (error.params as { missingProperty: string }).missingProperty : undefined;
+  return validate(settings) ? [] : (validate.errors ?? []);
+}
+
+/** The setting an error says is missing, if it says so. */
+const missingIn = (error: ErrorObject): string | undefined =>
+  error.keyword === "required" ? (error.params as { missingProperty: string }).missingProperty : undefined;
+
+/** The setting an error says the type does not have, if it says so. */
+const unknownIn = (error: ErrorObject): string | undefined =>
+  error.keyword === "additionalProperties"
+    ? (error.params as { additionalProperty: string }).additionalProperty
+    : undefined;
+
+/** What is wrong with the first property that does not fit the schema, named as the form names it. */
+function propertyProblem(schema: JsonSchema, properties: Record<string, unknown>): string | undefined {
+  const error = settingErrors(schema, properties).at(0);
+  if (!error) return undefined;
+  const missing = missingIn(error);
   const key = missing ?? error.instancePath.split("/")[1] ?? "";
   const title = schema.properties?.[key]?.title ?? key;
   if (missing) return `${title} is not set.`;

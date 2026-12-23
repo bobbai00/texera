@@ -80,6 +80,11 @@ export type AddExternalResource = {
 };
 
 /**
+ * Whether an agent works on its own. In auto mode it executes a workflow without asking; in manual mode a person approves each execution it asks for before it starts.
+ */
+export type AgentMode = 'auto' | 'manual';
+
+/**
  * Messages to append to a conversation, in their order.
  */
 export type AppendMessages = {
@@ -206,6 +211,69 @@ export type CreateEnvironmentVersion = {
 export type CreateProject = {
     name: string;
     description?: string;
+};
+
+/**
+ * An operation as a batch left it, without its settings, which are as the batch wrote them over what they were.
+ */
+export type EditedOperation = {
+    /**
+     * Its id on the workflow, which is also its operator's id in an execution.
+     */
+    id: string;
+    /**
+     * Its operator type, such as CSVFileScan.
+     */
+    operatorType: string;
+    /**
+     * The name it goes by on the canvas.
+     */
+    name?: string;
+    /**
+     * What it reads, by port: input-0, input-1 and so on, setting:<key>, parameter:<name>, or code.
+     */
+    reads: {
+        [key: string]: Array<OperationRead>;
+    };
+    /**
+     * The results it makes, one for each of its output ports.
+     */
+    results: Array<OperationResult>;
+    /**
+     * True for an operation that executions leave out. Only a person turns that off, on the canvas.
+     */
+    disabled?: boolean;
+    /**
+     * Why it cannot be executed as it is, as the canvas says it.
+     */
+    problem?: string;
+    /**
+     * The name the batch gave it, for an operation the batch added.
+     */
+    writtenAs?: string;
+};
+
+/**
+ * What a batch did, once it is made and saved.
+ */
+export type EditedWorkflow = {
+    workflow: Rid;
+    /**
+     * The version of the workflow it was saved as.
+     */
+    version?: Vno;
+    /**
+     * The operations it wrote, and those that lost what they read as the batch deleted it, each as it now stands.
+     */
+    operations: Array<EditedOperation>;
+    /**
+     * The resources taken off the workflow because nothing reads them any more.
+     */
+    takenOff: Array<WorkflowResource>;
+    /**
+     * Why the columns and the problems that only compiling finds are missing, where the workflow could not be compiled.
+     */
+    notCompiled?: string;
 };
 
 /**
@@ -389,6 +457,10 @@ export type ExecuteWorkflow = {
      */
     computingUnit: Rid;
     /**
+     * The result to execute up to, by its id on the workflow, or by the id of the operation that makes it, for its first result: that operation is executed with every one it is made from, and no other. Left out, the whole workflow is executed.
+     */
+    result?: string;
+    /**
      * How many seconds to wait for the execution to end before answering, from 0 to 50. Left out, 30.
      */
     waitSeconds?: number;
@@ -414,17 +486,29 @@ export type Execution = {
      */
     endedAt?: string;
     /**
-     * Who started it, by name.
+     * Who started it, by name: the person who asked for it, or the person the agent asked for it for.
      */
     startedBy?: string;
+    /**
+     * The agent that asked for it, by name. Absent for a person's own.
+     */
+    agent?: string;
     /**
      * The computing unit it is executed on.
      */
     computingUnit?: Rid;
     /**
+     * The result it executes up to, by its id on the workflow. Absent for an execution of the whole workflow.
+     */
+    target?: string;
+    /**
      * What each operator did so far, for the operators that have started. Where the workflow cannot be executed as it is, the operators that are wrong, each with what is wrong with it.
      */
     operators: Array<ExecutionOperator>;
+    /**
+     * The first rows of the result it executed up to, once it has completed, for a caller who may read them.
+     */
+    result?: ExecutionResult;
 };
 
 /**
@@ -495,32 +579,51 @@ export type ExecutionOperator = {
      */
     outputRows: number;
     /**
-     * What is wrong with the operator, where the workflow cannot be executed as it is because of it.
+     * What it failed with; or, where the workflow cannot be executed as it is because of the operator, what is wrong with it.
      */
     error?: string;
+    /**
+     * What it warned of while it was executed, such as rows of a file it could not read.
+     */
+    warnings?: Array<string>;
 };
 
 /**
- * A page of the result an operator kept in an execution.
+ * Rows of a result that an execution kept.
  */
 export type ExecutionResult = {
+    /**
+     * The result, by its id on the workflow.
+     */
+    result: string;
+    /**
+     * Its columns. None for a chart.
+     */
     columns: Array<ResultColumn>;
     /**
-     * The rows of the page, each with its values by the columns' names. A long value is cut to a preview.
+     * The rows, each with its values by the columns' names. A long value is cut to a preview. None for a chart.
      */
     rows: Array<{
         [key: string]: unknown;
     }>;
     /**
-     * How many rows the whole result has.
+     * How many rows the whole result has. None for a chart.
      */
     totalRows: number;
+    /**
+     * True for a chart: it has no rows to read, and is looked at in Texera.
+     */
+    chart?: boolean;
+    /**
+     * Why a chart could not be drawn, in its own words, such as a column it needs that was not named. An operator whose chart could not be drawn still completes.
+     */
+    notDrawn?: string;
 };
 
 /**
- * How an execution, or an operator in it, stands. It is under way while initializing, running or paused, and it has ended once completed, failed or killed, which is what stopping it does.
+ * How an execution, or an operator in it, stands. An execution that an agent asked for in manual mode is waiting until a person approves it. It is under way while initializing, running or paused, and it has ended once completed, failed or killed, which is what stopping it or declining it does.
  */
-export type ExecutionState = 'initializing' | 'running' | 'paused' | 'completed' | 'failed' | 'killed';
+export type ExecutionState = 'waiting' | 'initializing' | 'running' | 'paused' | 'completed' | 'failed' | 'killed';
 
 /**
  * A file of an external resource at its revision.
@@ -707,15 +810,15 @@ export type LineageExecution = {
      */
     endedAt?: string;
     /**
-     * Who started it, by name: whoever asked for it, or the person the agent asked for it for, in their chat.
+     * Who started it, by name: whoever asked for it, or the person the agent asked for it for.
      */
     startedBy?: string;
     /**
-     * Whether the agent asked for it, in a chat, for whoever started it.
+     * The agent that asked for it, by name. Absent for a person's own.
      */
-    askedByAgent: boolean;
+    agent?: string;
     /**
-     * Who approved it, by name: whoever picked Approve when the agent asked to execute. None for a person's own execution, which needs no approval, nor for one the agent asked for without asking first.
+     * Who approved it, by name, where an agent asked for it in manual mode. None for a person's own execution, which needs no approval, nor for one that an agent asked for in auto mode.
      */
     approvedBy?: string;
     /**
@@ -993,6 +1096,58 @@ export type OperationNode = {
 };
 
 /**
+ * One thing that an operation reads into a port. Into a data port: a result, by `result` alone. Into a setting or a parameter that takes a version: `rid` and `vno`, and `file` where the port reads one file of it. Into the code port: `rid` and `file` of an external resource, and `symbol` where one function or class is meant.
+ */
+export type OperationRead = {
+    /**
+     * For a data port: the result to read, by its id. In a batch, also an operation's id or the name the batch gives a new operation, for its first result; and, for another of a new operation's results, that name with the output port, as new1:output-1. A version of a kept result that the workflow has is read the same way, by its id.
+     */
+    result?: string;
+    /**
+     * For a setting or a parameter: the rid of the dataset or the model whose version is read. For the code port: the rid of the external resource.
+     */
+    rid?: Rid;
+    /**
+     * For a setting or a parameter: which version of the dataset or the model.
+     */
+    vno?: Vno;
+    /**
+     * For a setting that names a file: the file of the version, by its path in it. For the code port: the file of the external resource, such as src/fit.py.
+     */
+    file?: string;
+    /**
+     * For the code port: the function or the class in the file whose work the operation does.
+     */
+    symbol?: string;
+};
+
+/**
+ * A result an operation makes.
+ */
+export type OperationResult = {
+    /**
+     * Its id on the workflow, by which it is read and executed up to.
+     */
+    id: string;
+    /**
+     * Whether the workflow keeps it: each execution that computes it anew adds a version of it.
+     */
+    kept: boolean;
+    /**
+     * Its columns, where the workflow compiles as far as it.
+     */
+    columns?: Array<ResultColumn>;
+    /**
+     * The newest execution of the caller's that has this result as the workflow would make it now: its rows are read with that execution's id. Absent where there is none, as after a change to what it is made from.
+     */
+    execution?: number;
+    /**
+     * How many rows it has in that execution.
+     */
+    rows?: number;
+};
+
+/**
  * What an execution recorded of one operation of a workflow: the operation as it ran, whether the execution computed it or reused a result kept before, how it ended, what it read and made, where it ran, and who asked for the execution and who approved it.
  */
 export type OperatorExecution = {
@@ -1045,9 +1200,13 @@ export type OperatorExecution = {
      */
     endedAt?: string;
     /**
-     * Who asked for the execution: a person in Texera, or the person whose chat message the agent answered (askedIn).
+     * Who asked for the execution: a person in Texera, or the person the agent asked for it for.
      */
     askedBy?: UserRef;
+    /**
+     * The agent that asked for the execution, by name. Absent for a person's own.
+     */
+    agent?: string;
     /**
      * The chat message the execution answers, where the agent asked for it in a chat.
      */
@@ -1178,6 +1337,68 @@ export type OperatorRead = {
      * What made the rows read. Of a result the workflow makes: the operation that makes it, in this execution or in the earlier one whose kept result this one reused. Of a version of a result a workflow keeps: the operation of the execution that made the version, while that execution is there.
      */
     madeBy?: OperatorExecutionRef;
+};
+
+/**
+ * A type an operation can have.
+ */
+export type OperatorType = {
+    /**
+     * The type, as an operation names it.
+     */
+    operatorType: string;
+    /**
+     * What a person calls it.
+     */
+    name: string;
+    /**
+     * What an operation of the type does.
+     */
+    description: string;
+};
+
+/**
+ * Every operator type, by name.
+ */
+export type OperatorTypeList = {
+    items: Array<OperatorType>;
+};
+
+/**
+ * The settings and the ports of an operator type.
+ */
+export type OperatorTypeSchema = {
+    /**
+     * The type, as an operation names it.
+     */
+    operatorType: string;
+    /**
+     * What an operation of the type does.
+     */
+    description: string;
+    /**
+     * Its settings by their keys, each with its JSON schema: its type, its allowed values and its default. A setting that a version is read into is among the ports instead.
+     */
+    settings: {
+        [key: string]: unknown;
+    };
+    /**
+     * The keys of the settings it cannot do without.
+     */
+    required: Array<string>;
+    /**
+     * The ports that reads go into, each with what it reads.
+     */
+    ports: {
+        [key: string]: string;
+    };
+};
+
+/**
+ * The settings and the ports of the operator types that were asked for.
+ */
+export type OperatorTypeSchemaList = {
+    items: Array<OperatorTypeSchema>;
 };
 
 /**
@@ -1499,6 +1720,107 @@ export type WorkflowContent = {
 };
 
 /**
+ * A change to a workflow, as one batch.
+ */
+export type WorkflowEdit = {
+    /**
+     * The operations to write: new ones, and changes to ones the workflow has.
+     */
+    operations?: Array<WrittenOperation>;
+    /**
+     * What to delete, by its id: operations, with their results and the reads of them, and resources, with the reads of them.
+     */
+    delete?: Array<string>;
+};
+
+/**
+ * A workflow as it is being edited: the resources on it, and its operations, each after those it reads from.
+ */
+export type WorkflowGraph = {
+    workflow: Rid;
+    resources: Array<WorkflowResource>;
+    operations: Array<WorkflowOperation>;
+    /**
+     * Why the columns and the problems that only compiling finds are missing, where the workflow could not be compiled.
+     */
+    notCompiled?: string;
+};
+
+/**
+ * An operation of a workflow: an operator with its settings, what it reads, and the results it makes.
+ */
+export type WorkflowOperation = {
+    /**
+     * Its id on the workflow, which is also its operator's id in an execution.
+     */
+    id: string;
+    /**
+     * Its operator type, such as CSVFileScan.
+     */
+    operatorType: string;
+    /**
+     * The name it goes by on the canvas.
+     */
+    name?: string;
+    /**
+     * The values of its settings. A setting that a version is read into is not among them: the read is.
+     */
+    settings: {
+        [key: string]: unknown;
+    };
+    /**
+     * What it reads, by port: input-0, input-1 and so on, setting:<key>, parameter:<name>, or code.
+     */
+    reads: {
+        [key: string]: Array<OperationRead>;
+    };
+    /**
+     * The results it makes, one for each of its output ports.
+     */
+    results: Array<OperationResult>;
+    /**
+     * True for an operation that executions leave out. Only a person turns that off, on the canvas.
+     */
+    disabled?: boolean;
+    /**
+     * Why it cannot be executed as it is, as the canvas says it.
+     */
+    problem?: string;
+};
+
+/**
+ * A resource on a workflow, which operations read. The results the workflow makes are with the operations that make them.
+ */
+export type WorkflowResource = {
+    /**
+     * Its id on the workflow.
+     */
+    id: string;
+    kind: WorkflowResourceKind;
+    /**
+     * The rid of the dataset, the model, the result or the external resource.
+     */
+    rid: Rid;
+    /**
+     * Which version of it. An external resource has none.
+     */
+    vno?: Vno;
+    /**
+     * An external resource's name.
+     */
+    name?: string;
+    /**
+     * The commit an external resource is read at.
+     */
+    revision?: string;
+};
+
+/**
+ * What a resource on a workflow is: a version of a dataset or a model, a version of a result that a workflow keeps, or an external resource at one commit.
+ */
+export type WorkflowResourceKind = 'version' | 'result-version' | 'external-resource';
+
+/**
  * How a workflow is executed.
  */
 export type WorkflowSettings = {
@@ -1511,6 +1833,51 @@ export type WorkflowSettings = {
      */
     executionMode?: ExecutionMode;
 };
+
+/**
+ * An operation to write in a batch: a new one, or a change to one the workflow has.
+ */
+export type WrittenOperation = {
+    /**
+     * An operation the workflow has: its id. A new one: a name for it in this batch that nothing on the workflow has, such as new1. Other operations of the batch read it by that name. The name holds in this batch alone: the answer gives the id that a later batch reads or changes it by.
+     */
+    id: string;
+    /**
+     * The operator type of a new operation, such as CSVFileScan: an entry with one adds an operation. Left out for an operation the workflow has, which keeps its type.
+     */
+    operatorType?: string;
+    /**
+     * What the operation does, in at most five words: its name on the canvas. Give one for a new operation.
+     */
+    name?: string;
+    /**
+     * Its settings, as get_operator_schemas describes them. For an operation the workflow has, only those to change: the others stay as they are, and null clears one. Never a path: a version, or a file of one, is read into a port instead.
+     */
+    settings?: {
+        [key: string]: unknown;
+    };
+    /**
+     * What it reads, by port, in place of what it read there. An empty list reads nothing there, and a port left out keeps its reads. A data port reads results: {"input-0": [{"result": "new1"}]}. `setting:fileName` reads the file that a scan loads: {"setting:fileName": [{"rid": 12, "vno": 3, "file": "sales.csv"}]}. `setting:datasetVersionPath` reads a whole version, and so does `parameter:<name>`, a UDF's parameter that takes one: [{"rid": 12, "vno": 3}]. `code` reads the files of an external resource whose work the operation does: [{"rid": 40, "file": "src/fit.py", "symbol": "fit"}]. A port reads each thing once.
+     */
+    reads?: {
+        [key: string]: Array<OperationRead>;
+    };
+};
+
+/**
+ * The name of the agent, as people see it among those at work on a workflow and beside what it did.
+ */
+export type AgentContextAgent = string;
+
+/**
+ * The mode the agent works in. Left out, manual.
+ */
+export type AgentContextAgentMode = AgentMode;
+
+/**
+ * The message of the conversation that the agent answers, by its place in the conversation, starting at 1.
+ */
+export type AgentContextMessage = number;
 
 /**
  * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
@@ -2555,6 +2922,61 @@ export type ListExternalResourceFilesResponses = {
 
 export type ListExternalResourceFilesResponse = ListExternalResourceFilesResponses[keyof ListExternalResourceFilesResponses];
 
+export type GetOperatorSchemasData = {
+    body?: never;
+    path?: never;
+    query: {
+        /**
+         * The operator types, as list_operator_types names them, such as Aggregate. At most 20.
+         */
+        operatorTypes: Array<string>;
+    };
+    url: '/v1/operator-schemas';
+};
+
+export type GetOperatorSchemasErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type GetOperatorSchemasError = GetOperatorSchemasErrors[keyof GetOperatorSchemasErrors];
+
+export type GetOperatorSchemasResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: OperatorTypeSchemaList;
+};
+
+export type GetOperatorSchemasResponse = GetOperatorSchemasResponses[keyof GetOperatorSchemasResponses];
+
+export type ListOperatorTypesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/v1/operator-types';
+};
+
+export type ListOperatorTypesErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type ListOperatorTypesError = ListOperatorTypesErrors[keyof ListOperatorTypesErrors];
+
+export type ListOperatorTypesResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: OperatorTypeList;
+};
+
+export type ListOperatorTypesResponse = ListOperatorTypesResponses[keyof ListOperatorTypesResponses];
+
 export type ListProjectsData = {
     body?: never;
     path?: never;
@@ -2805,6 +3227,24 @@ export type GetCurrentUserResponse = GetCurrentUserResponses[keyof GetCurrentUse
 
 export type ExecuteWorkflowData = {
     body: ExecuteWorkflow;
+    headers?: {
+        /**
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         */
+        'Texera-Conversation'?: Rid;
+        /**
+         * The name of the agent, as people see it among those at work on a workflow and beside what it did.
+         */
+        'Texera-Agent'?: string;
+        /**
+         * The mode the agent works in. Left out, manual.
+         */
+        'Texera-Agent-Mode'?: AgentMode;
+        /**
+         * The message of the conversation that the agent answers, by its place in the conversation, starting at 1.
+         */
+        'Texera-Message'?: number;
+    };
     path: {
         /**
          * The rid of the workflow.
@@ -2835,6 +3275,24 @@ export type ExecuteWorkflowResponse = ExecuteWorkflowResponses[keyof ExecuteWork
 
 export type GetExecutionData = {
     body?: never;
+    headers?: {
+        /**
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         */
+        'Texera-Conversation'?: Rid;
+        /**
+         * The name of the agent, as people see it among those at work on a workflow and beside what it did.
+         */
+        'Texera-Agent'?: string;
+        /**
+         * The mode the agent works in. Left out, manual.
+         */
+        'Texera-Agent-Mode'?: AgentMode;
+        /**
+         * The message of the conversation that the agent answers, by its place in the conversation, starting at 1.
+         */
+        'Texera-Message'?: number;
+    };
     path: {
         /**
          * The rid of the workflow.
@@ -2912,6 +3370,24 @@ export type GetOperatorExecutionHistoryResponse = GetOperatorExecutionHistoryRes
 
 export type ReadExecutionResultData = {
     body?: never;
+    headers?: {
+        /**
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         */
+        'Texera-Conversation'?: Rid;
+        /**
+         * The name of the agent, as people see it among those at work on a workflow and beside what it did.
+         */
+        'Texera-Agent'?: string;
+        /**
+         * The mode the agent works in. Left out, manual.
+         */
+        'Texera-Agent-Mode'?: AgentMode;
+        /**
+         * The message of the conversation that the agent answers, by its place in the conversation, starting at 1.
+         */
+        'Texera-Message'?: number;
+    };
     path: {
         /**
          * The rid of the workflow.
@@ -2922,9 +3398,9 @@ export type ReadExecutionResultData = {
          */
         eid: number;
         /**
-         * The operator's id in the workflow, as an execution names it.
+         * The result, by its id on the workflow.
          */
-        operatorId: string;
+        result: string;
     };
     query?: {
         /**
@@ -2936,7 +3412,7 @@ export type ReadExecutionResultData = {
          */
         limit?: number;
     };
-    url: '/v1/workflows/{rid}/executions/{eid}/operators/{operatorId}/result';
+    url: '/v1/workflows/{rid}/executions/{eid}/results/{result}';
 };
 
 export type ReadExecutionResultErrors = {
@@ -2956,6 +3432,102 @@ export type ReadExecutionResultResponses = {
 };
 
 export type ReadExecutionResultResponse = ReadExecutionResultResponses[keyof ReadExecutionResultResponses];
+
+export type GetWorkflowGraphData = {
+    body?: never;
+    headers?: {
+        /**
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         */
+        'Texera-Conversation'?: Rid;
+        /**
+         * The name of the agent, as people see it among those at work on a workflow and beside what it did.
+         */
+        'Texera-Agent'?: string;
+        /**
+         * The mode the agent works in. Left out, manual.
+         */
+        'Texera-Agent-Mode'?: AgentMode;
+        /**
+         * The message of the conversation that the agent answers, by its place in the conversation, starting at 1.
+         */
+        'Texera-Message'?: number;
+    };
+    path: {
+        /**
+         * The rid of the workflow.
+         */
+        rid: Rid;
+    };
+    query?: never;
+    url: '/v1/workflows/{rid}/graph';
+};
+
+export type GetWorkflowGraphErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type GetWorkflowGraphError = GetWorkflowGraphErrors[keyof GetWorkflowGraphErrors];
+
+export type GetWorkflowGraphResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: WorkflowGraph;
+};
+
+export type GetWorkflowGraphResponse = GetWorkflowGraphResponses[keyof GetWorkflowGraphResponses];
+
+export type EditWorkflowData = {
+    body: WorkflowEdit;
+    headers?: {
+        /**
+         * The rid of the conversation the request is made for, when it is made for one: a resource the request creates is recorded as made in that conversation, and one it reads as read by it.
+         */
+        'Texera-Conversation'?: Rid;
+        /**
+         * The name of the agent, as people see it among those at work on a workflow and beside what it did.
+         */
+        'Texera-Agent'?: string;
+        /**
+         * The mode the agent works in. Left out, manual.
+         */
+        'Texera-Agent-Mode'?: AgentMode;
+        /**
+         * The message of the conversation that the agent answers, by its place in the conversation, starting at 1.
+         */
+        'Texera-Message'?: number;
+    };
+    path: {
+        /**
+         * The rid of the workflow.
+         */
+        rid: Rid;
+    };
+    query?: never;
+    url: '/v1/workflows/{rid}/graph';
+};
+
+export type EditWorkflowErrors = {
+    /**
+     * An unexpected error response.
+     */
+    default: Error;
+};
+
+export type EditWorkflowError = EditWorkflowErrors[keyof EditWorkflowErrors];
+
+export type EditWorkflowResponses = {
+    /**
+     * The request has succeeded.
+     */
+    200: EditedWorkflow;
+};
+
+export type EditWorkflowResponse = EditWorkflowResponses[keyof EditWorkflowResponses];
 
 export type ListOperatorExecutionsData = {
     body?: never;

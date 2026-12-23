@@ -19,15 +19,10 @@
 
 import { useState } from "react";
 import type { GraphEditing } from "@/lib/resource-graph/canvas";
-import {
-  newOperationPiece,
-  operationPieceAt,
-  type PortToRead,
-  portsToRead,
-  underEverything,
-} from "@/lib/resource-graph/edit";
+import { newOperationPiece, operationPieceAt, type PortToRead, portsToRead } from "@/lib/resource-graph/edit";
 import { resourceGraphOf } from "@/lib/resource-graph/graph";
 import { resourceGraphLayout } from "@/lib/resource-graph/layout";
+import { underEverything } from "@/lib/resource-graph/places";
 import type { WorkflowDocument } from "@/lib/workflow/document";
 import {
   newNodeId,
@@ -39,7 +34,7 @@ import {
 } from "@/lib/workflow/model";
 import { operatorName } from "@/lib/workflow/operator-name";
 import type { OperatorSchema } from "@/lib/workflow/operator-schema";
-import type { Collaborator } from "@/lib/workflow/room";
+import type { Collaborator } from "@/lib/workflow/presence";
 import { cycleProblem } from "@/lib/workflow/rules";
 import type { PutChoice } from "./components/put-resource";
 

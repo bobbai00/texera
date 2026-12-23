@@ -20,7 +20,7 @@ import com.fasterxml.jackson.annotation.JsonTypeName;
 public class NewMessage   {
   private MessageRole role;
   private Object content = null;
-  private Map<String, Object> meta = new HashMap<>();
+  private Map<String, Object> meta;
 
   public NewMessage() {
   }

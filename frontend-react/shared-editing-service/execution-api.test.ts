@@ -19,19 +19,20 @@
 
 import { http } from "msw";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import type { Execution, ExecutionResult } from "@/lib/contract/gen/types.gen";
 import { WorkflowDocument } from "@/lib/workflow/document";
 import type { OperationNode, Read, WorkflowContent } from "@/lib/workflow/model";
 import { WorkflowRoom } from "@/lib/workflow/room";
 import { admin, newcomer, reader, type TestUser } from "@/testing/fixtures";
 import { db } from "@/testing/mock-api";
 import { addDataset } from "@/testing/mock-api/dataset";
-import { addComputingUnit } from "@/testing/mock-api/execution";
-import { askExecutions, startSharedEditing } from "@/testing/mock-api/shared-editing";
+import { addComputingUnit, addExecutionRecord } from "@/testing/mock-api/execution";
+import { askSharedEditing, startSharedEditing } from "@/testing/mock-api/shared-editing";
 import { addWorkflow } from "@/testing/mock-api/workflow";
 import { server } from "@/testing/server";
 import { signedInUserFor, signInAs } from "@/testing/sign-in";
 import { operation, read as readOf, readFile, version, workflowContent } from "@/testing/workflow";
-import type { Execution, ExecutionResult } from "@/lib/contract/gen/types.gen";
+import type { Agent } from "./http";
 
 // A workflow's executions are tested as they are used: the service is asked for someone who is not at the canvas,
 // and works with the fake backend and its fake engine.
@@ -65,16 +66,44 @@ const scanned = (rid: number, readers: OperationNode[], reads: Read[]) =>
 const bearer = (user: TestUser) => `Bearer ${signedInUserFor(user).token}`;
 const executions = (wid: number) => `/rooms/${wid}/executions`;
 
-/** Asks for an execution of a workflow, as a user. */
-const execute = (user: TestUser, wid: number, body: unknown) =>
-  askExecutions({ method: "POST", path: executions(wid), authorization: bearer(user), body: JSON.stringify(body) });
+/** Asks for an execution of a workflow, as a user, or as an agent of theirs. */
+const execute = (user: TestUser, wid: number, body: unknown, agent?: Agent) =>
+  askSharedEditing({
+    method: "POST",
+    path: executions(wid),
+    authorization: bearer(user),
+    agent,
+    body: JSON.stringify(body),
+  });
 
 /** Reads something under a workflow's executions, as a user. */
 const read = (user: TestUser, wid: number, rest: string, query = "") =>
-  askExecutions({ method: "GET", path: `${executions(wid)}/${rest}`, query, authorization: bearer(user) });
+  askSharedEditing({ method: "GET", path: `${executions(wid)}/${rest}`, query, authorization: bearer(user) });
+
+/** Approves or declines an execution that waits for it, as a user does in the app. */
+const answer = (user: TestUser, eid: number, approved: boolean) =>
+  fetch(`/api/executions/${eid}/approval`, {
+    method: "POST",
+    headers: { Authorization: bearer(user), "Content-Type": "application/json" },
+    body: JSON.stringify({ approved }),
+  });
+
+/** Someone who opens a workflow: their document, and their place in its room, which they leave when the test ends. */
+async function open(user: TestUser, workflowId: number) {
+  signInAs(user);
+  const document = new WorkflowDocument();
+  const room = new WorkflowRoom(document, workflowId, user.name);
+  onTestFinished(() => room.leave());
+  room.enter();
+  await vi.waitFor(() => expect(room.state().entry).toBe("entered"));
+  return { document, room };
+}
 
 const workflow = (content: WorkflowContent, grants: { uid: number; privilege: "READ" | "WRITE" }[] = []) =>
   addWorkflow(db, { name: "Heavy penguins", content, grants }).wid;
+
+/** What was sampled of an operator, beside its rows and its state. */
+const sample = { timestamp: 1, dataProcessingTime: 0, controlProcessingTime: 0, idleTime: 0, numWorkers: 1 };
 
 /** The executions of a workflow that the fake backend recorded. */
 const recorded = (wid: number) => db.executionRecords.filter(record => record.wid === wid);
@@ -127,17 +156,53 @@ describe("a workflow's executions", () => {
     // The service saves long after a change: what the person at the canvas did is in the room alone.
     startSharedEditing({ saveDelayMs: 60_000 });
     const wid = workflow(heavy);
-    signInAs(admin);
-    const document = new WorkflowDocument();
-    const room = new WorkflowRoom(document, wid, admin.name);
-    onTestFinished(() => room.leave());
-    room.enter();
-    await vi.waitFor(() => expect(room.state().entry).toBe("entered"));
-    document.remove(["limit"]);
+    const ada = await open(admin, wid);
+    ada.document.remove(["limit"]);
 
     const execution = (await execute(admin, wid, { computingUnit: cuid })).body as Execution;
 
     expect(execution.operators.map(each => each.operatorId)).toEqual(["scan", "filter"]);
+  });
+
+  it("tells the people in the workflow's room that there is a new execution", async () => {
+    const wid = workflow(heavy);
+    const ada = await open(admin, wid);
+    expect(ada.room.state().execution).toBeUndefined();
+
+    const { eid } = (await execute(admin, wid, { computingUnit: cuid })).body as Execution;
+
+    await vi.waitFor(() => expect(ada.room.state().execution).toBe(eid));
+  });
+
+  it("executes up to one result, and answers with that result's first rows", async () => {
+    const wid = workflow(heavy);
+
+    // By its id, or by the operation that makes it.
+    for (const result of ["filter:output-0", "filter"]) {
+      const execution = (await execute(admin, wid, { computingUnit: cuid, result })).body as Execution;
+
+      expect(execution).toMatchObject({ state: "completed", target: "filter:output-0" });
+      expect(execution.operators.map(each => each.operatorId)).toEqual(["scan", "filter"]);
+      expect(execution.result).toEqual({
+        result: "filter:output-0",
+        columns: [
+          { name: "species", type: "string" },
+          { name: "mass", type: "integer" },
+        ],
+        rows: [
+          { species: "Adelie", mass: 3750 },
+          { species: "Gentoo", mass: 5000 },
+        ],
+        totalRows: 2,
+      } satisfies ExecutionResult);
+    }
+    // One of the whole workflow has no result of its own to tell.
+    const whole = (await execute(admin, wid, { computingUnit: cuid })).body as Execution;
+    expect([whole.target, whole.result]).toEqual([undefined, undefined]);
+    expect(await execute(admin, wid, { computingUnit: cuid, result: "sort" })).toEqual({
+      status: 404,
+      body: { code: "not_found", message: "The workflow has no result sort." },
+    });
   });
 
   it("answers with an execution that is still under way once it has waited, and tells how it went when it is read again", async () => {
@@ -209,14 +274,56 @@ describe("a workflow's executions", () => {
     expect(execution.operators[0].error).toBeTruthy();
   });
 
-  it("reads the rows an operation kept, a page at a time", async () => {
+  it("tells which operation an execution failed in and why, and why it failed where none did", async () => {
+    const wid = workflow(heavy);
+    const failed = (errors: { operatorId?: string; message: string }[]) =>
+      addExecutionRecord(db, { wid, uid: admin.uid, cuid, status: 4, reason: errors[0].message, errors }).eid;
+    const sampled = failed([{ operatorId: "filter", message: "Column mass is not a number." }]);
+    db.executionRecords.at(-1)!.statistics = [
+      { ...sample, operatorId: "scan", inputTupleCount: 0, outputTupleCount: 3, status: 3 },
+      { ...sample, operatorId: "filter", inputTupleCount: 1, outputTupleCount: 0, status: 1 },
+    ];
+
+    expect((await read(admin, wid, String(sampled))).body).toMatchObject({
+      state: "failed",
+      error: "Column mass is not a number.",
+      operators: [
+        { operatorId: "scan", state: "completed", inputRows: 0, outputRows: 3 },
+        { operatorId: "filter", state: "failed", error: "Column mass is not a number.", inputRows: 1, outputRows: 0 },
+      ],
+    });
+    // The log leaves out the operator of an error that is no operator's.
+    const lost = failed([{ message: "The unit is gone." }]);
+    expect((await read(admin, wid, String(lost))).body).toMatchObject({ error: "The unit is gone.", operators: [] });
+  });
+
+  it("tells what the engine warned of in an operation, once, and not what else it said", async () => {
+    const wid = workflow(heavy);
+    const { eid } = (await execute(admin, wid, { computingUnit: cuid })).body as Execution;
+    recorded(wid)[0].console = [
+      { operatorId: "filter", title: "3 rows read" },
+      { operatorId: "filter", title: "WARNING: 1 value could not be read as a number." },
+      { operatorId: "filter", title: "WARNING: 1 value could not be read as a number." },
+    ];
+
+    const { operators } = (await read(admin, wid, String(eid))).body as Execution;
+
+    expect(operators.map(each => [each.operatorId, each.warnings])).toEqual([
+      ["scan", undefined],
+      ["filter", ["1 value could not be read as a number."]],
+      ["limit", undefined],
+    ]);
+  });
+
+  it("reads the rows of a result an execution kept, a page at a time", async () => {
     const wid = workflow(heavy);
     const { eid } = (await execute(admin, wid, { computingUnit: cuid })).body as Execution;
 
-    const first = await read(admin, wid, `${eid}/operators/limit/result`, "limit=1");
-    const second = await read(admin, wid, `${eid}/operators/limit/result`, "limit=1&page=2");
+    const first = await read(admin, wid, `${eid}/results/limit:output-0`, "limit=1");
+    const second = await read(admin, wid, `${eid}/results/limit`, "limit=1&page=2");
 
     expect(first.body).toEqual({
+      result: "limit:output-0",
       columns: [
         { name: "species", type: "string" },
         { name: "mass", type: "integer" },
@@ -224,22 +331,39 @@ describe("a workflow's executions", () => {
       rows: [{ species: "Adelie", mass: 3750 }],
       totalRows: 2,
     } satisfies ExecutionResult);
-    expect((second.body as ExecutionResult).rows).toEqual([{ species: "Gentoo", mass: 5000 }]);
+    expect(second.body).toMatchObject({
+      result: "limit:output-0",
+      rows: [{ species: "Gentoo", mass: 5000 }],
+      totalRows: 2,
+    });
   });
 
-  it("has no rows to read of a visualization, nor of an operation that kept nothing", async () => {
+  it("says that a result is a chart, which has no rows to read, and why one could not be drawn", async () => {
     const chart = operation("BarChart", "chart", { fields: "species", value: "mass" });
     const wid = workflow(scanned(dataset, [chart], [readOf("scan", "chart")]));
     const { eid } = (await execute(admin, wid, { computingUnit: cuid })).body as Execution;
+    const drawn = { result: "chart:output-0", columns: [], rows: [], totalRows: 0, chart: true };
 
-    expect(await read(admin, wid, `${eid}/operators/chart/result`)).toMatchObject({
-      status: 409,
-      body: { code: "conflict" },
+    expect((await read(admin, wid, `${eid}/results/chart`)).body).toEqual(drawn);
+    recorded(wid)[0].results.chart.rows = [
+      { "html-content": "<h1>Bar chart is not available.</h1><p>Reason: mass has no values.</p>" },
+    ];
+    expect((await read(admin, wid, `${eid}/results/chart`)).body).toEqual({
+      ...drawn,
+      notDrawn: "Bar chart is not available. Reason: mass has no values.",
     });
-    expect(await read(admin, wid, `${eid}/operators/scan/result`)).toMatchObject({
-      status: 404,
-      body: { code: "not_found" },
-    });
+  });
+
+  it("has no result to read that an execution did not keep, by the name it was asked by", async () => {
+    const wid = workflow(heavy);
+    const { eid } = (await execute(admin, wid, { computingUnit: cuid })).body as Execution;
+
+    for (const name of ["scan", "scan:output-0", "sort"]) {
+      expect(await read(admin, wid, `${eid}/results/${name}`)).toEqual({
+        status: 404,
+        body: { code: "not_found", message: `Execution ${eid} keeps no result ${name}.` },
+      });
+    }
   });
 
   it("passes on why the backend refuses a workflow that reads a version it does not have", async () => {
@@ -257,7 +381,7 @@ describe("a workflow's executions", () => {
     const { eid } = (await execute(admin, wid, { computingUnit: cuid })).body as Execution;
 
     // No token, and someone who may not open the workflow.
-    expect(await askExecutions({ method: "POST", path: executions(wid), body: "{}" })).toMatchObject({
+    expect(await askSharedEditing({ method: "POST", path: executions(wid), body: "{}" })).toMatchObject({
       status: 401,
       body: { code: "unauthorized" },
     });
@@ -278,5 +402,70 @@ describe("a workflow's executions", () => {
     // An execution is read under its own workflow only.
     expect(await read(admin, other, String(eid))).toMatchObject({ status: 404, body: { code: "not_found" } });
     expect(recorded(wid)).toHaveLength(1);
+  });
+});
+
+describe("an execution an agent asks for", () => {
+  const manual: Agent = { name: "Claude", mode: "manual" };
+
+  it("starts at once in auto mode, and is recorded as the agent's, for the message it answers", async () => {
+    const wid = workflow(heavy);
+
+    const execution = (
+      await execute(
+        admin,
+        wid,
+        { computingUnit: cuid },
+        { name: "Texera Agent", mode: "auto", askedIn: { conversation: 9, seq: 4 } }
+      )
+    ).body;
+
+    expect(execution).toMatchObject({ state: "completed", startedBy: admin.name, agent: "Texera Agent" });
+    expect(recorded(wid)[0]).toMatchObject({ agent: "Texera Agent", cid: 9, uid: admin.uid });
+    // A person's own execution names no agent.
+    expect((await execute(admin, wid, { computingUnit: cuid })).body).not.toHaveProperty("agent");
+  });
+
+  it("waits in manual mode until a person approves it, and then starts", async () => {
+    const wid = workflow(heavy);
+
+    const asked = (await execute(admin, wid, { computingUnit: cuid, waitSeconds: 0 }, manual)).body as Execution;
+
+    expect(asked).toMatchObject({ state: "waiting", agent: "Claude", startedBy: admin.name, operators: [] });
+    expect(asked.endedAt).toBeUndefined();
+    // Whoever reads it waits for the person too.
+    const reading = read(admin, wid, String(asked.eid), "waitSeconds=10");
+    await answer(admin, asked.eid, true);
+    expect((await reading).body).toMatchObject({ eid: asked.eid, state: "completed", agent: "Claude" });
+  });
+
+  it("ends where a person declines it, and says who did", async () => {
+    const wid = workflow(heavy);
+    const { eid } = (await execute(admin, wid, { computingUnit: cuid, waitSeconds: 0 }, manual)).body as Execution;
+
+    await answer(admin, eid, false);
+
+    expect((await read(admin, wid, String(eid))).body).toMatchObject({
+      state: "killed",
+      error: `declined by ${admin.name}`,
+      operators: [],
+    });
+  });
+
+  it("takes the place of what the agent asked for before, and keeps nobody else from executing the workflow", async () => {
+    const wid = workflow(heavy);
+    const first = (await execute(admin, wid, { computingUnit: cuid, waitSeconds: 0 }, manual)).body as Execution;
+
+    const second = (await execute(admin, wid, { computingUnit: cuid, waitSeconds: 0 }, manual)).body as Execution;
+
+    expect(second.eid).not.toBe(first.eid);
+    expect((await read(admin, wid, String(first.eid))).body).toMatchObject({
+      state: "killed",
+      error: `replaced by execution ${second.eid}`,
+    });
+    // The person executes it themselves while the agent waits.
+    const own = (await execute(admin, wid, { computingUnit: cuid })).body as Execution;
+    expect([own.state, own.agent]).toEqual(["completed", undefined]);
+    expect((await read(admin, wid, String(second.eid))).body).toMatchObject({ state: "waiting" });
   });
 });

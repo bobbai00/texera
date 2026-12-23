@@ -29,8 +29,8 @@
 //   - saves the workflow a moment after it last changed, and when the last person leaves, in the name of the
 //     person who changed it last, and tells the room how that went;
 //   - lets go of a room only once what it holds is saved, or can never be, as when the workflow was deleted;
-//   - lets someone who is not in a room, such as the agent, read it and change it over HTTP (room-api.ts), and
-//     execute the workflow as the room holds it (execution-api.ts).
+//   - lets someone who is not in a room, such as an agent, read the workflow and change it there over HTTP, and
+//     execute it as the room holds it (api.ts), and shows an agent at work to those in the room (agents.ts).
 // Keeping documents in step and passing presence on is Hocuspocus's work; what is Texera's own is in the hooks.
 
 import {
@@ -41,7 +41,8 @@ import {
   Server,
 } from "@hocuspocus/server";
 import { keepRules, lineageOf, progressOf, readContent, writeContent } from "@/lib/workflow/document";
-import { type Entry, roomRefilled, type SaveNotice, workflowIdOf } from "@/lib/workflow/shared-editing";
+import { type Entry, type RoomNotice, roomRefilled, workflowIdOf } from "@/lib/workflow/shared-editing";
+import { AgentsAtWork } from "./agents";
 import { answerHttpRequest } from "./api";
 import { type Backend, BackendError } from "./backend";
 
@@ -57,11 +58,15 @@ export interface SharedEditingOptions {
   longestUnsavedMs?: number;
   /** How long a room is kept after the last person has left it. */
   roomStaysMs?: number;
+  /** How long an agent is seen in a room after its last request about the workflow. */
+  agentStaysMs?: number;
 }
 
 export interface SharedEditingService {
   server: Server<Member>;
-  /** Closes the rooms that are kept though nobody is in them, as when the service stops. */
+  /** The agents at work in the rooms. */
+  agents: AgentsAtWork;
+  /** Has the agents leave, and closes the rooms that are kept though nobody is in them, as when the service stops. */
   closeEmptyRooms(): Promise<void>;
 }
 
@@ -74,7 +79,12 @@ const takingBack: LocalTransactionOrigin = { source: "local", skipStoreHooks: tr
 
 export function createSharedEditingServer(
   backend: Backend,
-  { saveDelayMs = 1500, longestUnsavedMs = 10_000, roomStaysMs = 5 * 60_000 }: SharedEditingOptions = {}
+  {
+    saveDelayMs = 1500,
+    longestUnsavedMs = 10_000,
+    roomStaysMs = 5 * 60_000,
+    agentStaysMs = 2 * 60_000,
+  }: SharedEditingOptions = {}
 ): SharedEditingService {
   const workflowOf = (room: string): number => {
     const workflowId = workflowIdOf(room);
@@ -119,6 +129,7 @@ export function createSharedEditingServer(
     await (await keeping?.hold)?.disconnect();
   };
 
+  const agents: AgentsAtWork = new AgentsAtWork(room => server.hocuspocus.documents.get(room), agentStaysMs);
   const server = new Server<Member>({
     quiet: true,
     debounce: saveDelayMs,
@@ -127,7 +138,7 @@ export function createSharedEditingServer(
     async onRequest({ request, response, instance }) {
       // A request one of the HTTP APIs answered goes no further: Hocuspocus takes a rejection without a reason to
       // mean so.
-      if (await answerHttpRequest(request, response, instance, backend)) {
+      if (await answerHttpRequest(request, response, { instance, backend, agents, askAgainMs: 1000 })) {
         // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- the way Hocuspocus is told
         return Promise.reject();
       }
@@ -152,6 +163,7 @@ export function createSharedEditingServer(
       // listener goes with the document when the room is let go.
       keepRules(document, takingBack);
       savedUpTo.set(document, progressOf(document));
+      agents.tell(document);
     },
 
     connected({ documentName, instance, context }) {
@@ -172,7 +184,7 @@ export function createSharedEditingServer(
 
     async onStoreDocument({ document, documentName, lastContext, instance }) {
       const writer = lastWriter.get(document) ?? lastContext;
-      const tell = (notice: SaveNotice) => document.broadcastStateless(JSON.stringify(notice));
+      const tell = (notice: RoomNotice) => document.broadcastStateless(JSON.stringify(notice));
       // What is saved is the room as it is now; whatever changes while the backend saves it is for the next save.
       const upTo = progressOf(document);
       if (savedUpTo.get(document) === upTo) return;
@@ -195,7 +207,9 @@ export function createSharedEditingServer(
 
   return {
     server,
+    agents,
     closeEmptyRooms: async () => {
+      agents.leaveAll();
       await Promise.all([...kept.keys()].map(letGo));
     },
   };

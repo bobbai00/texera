@@ -35,19 +35,20 @@ public class OperatorExecution   {
   private String operatorType;
   private String operatorVersion;
   private String name;
-  private Map<String, Object> settings = new HashMap<>();
+  private Map<String, Object> settings;
   private Boolean reused;
   private ExecutionState outcome;
   private String error;
   private OffsetDateTime startedAt;
   private OffsetDateTime endedAt;
   private UserRef askedBy;
+  private String agent;
   private ExecutionMessage askedIn;
   private UserRef approvedBy;
   private ResourceRef computingUnit;
   private ExecutionEnvironment environment;
-  private List<OperatorRead> reads = new ArrayList<>();
-  private List<OperatorOutput> outputs = new ArrayList<>();
+  private List<OperatorRead> reads;
+  private List<OperatorOutput> outputs;
 
   public OperatorExecution() {
   }
@@ -341,7 +342,7 @@ public class OperatorExecution   {
   }
 
   /**
-   * Who asked for the execution: a person in Texera, or the person whose chat message the agent answered (askedIn).
+   * Who asked for the execution: a person in Texera, or the person the agent asked for it for.
    **/
   public OperatorExecution askedBy(UserRef askedBy) {
     this.askedBy = askedBy;
@@ -357,6 +358,25 @@ public class OperatorExecution   {
   @JsonProperty("askedBy")
   public void setAskedBy(UserRef askedBy) {
     this.askedBy = askedBy;
+  }
+
+  /**
+   * The agent that asked for the execution, by name. Absent for a person&#39;s own.
+   **/
+  public OperatorExecution agent(String agent) {
+    this.agent = agent;
+    return this;
+  }
+
+  
+  @JsonProperty("agent")
+  public String getAgent() {
+    return agent;
+  }
+
+  @JsonProperty("agent")
+  public void setAgent(String agent) {
+    this.agent = agent;
   }
 
   /**
@@ -529,6 +549,7 @@ public class OperatorExecution   {
         Objects.equals(this.startedAt, operatorExecution.startedAt) &&
         Objects.equals(this.endedAt, operatorExecution.endedAt) &&
         Objects.equals(this.askedBy, operatorExecution.askedBy) &&
+        Objects.equals(this.agent, operatorExecution.agent) &&
         Objects.equals(this.askedIn, operatorExecution.askedIn) &&
         Objects.equals(this.approvedBy, operatorExecution.approvedBy) &&
         Objects.equals(this.computingUnit, operatorExecution.computingUnit) &&
@@ -539,7 +560,7 @@ public class OperatorExecution   {
 
   @Override
   public int hashCode() {
-    return Objects.hash(workflow, eid, operatorId, vno, operatorType, operatorVersion, name, settings, reused, outcome, error, startedAt, endedAt, askedBy, askedIn, approvedBy, computingUnit, environment, reads, outputs);
+    return Objects.hash(workflow, eid, operatorId, vno, operatorType, operatorVersion, name, settings, reused, outcome, error, startedAt, endedAt, askedBy, agent, askedIn, approvedBy, computingUnit, environment, reads, outputs);
   }
 
   @Override
@@ -561,6 +582,7 @@ public class OperatorExecution   {
     sb.append("    startedAt: ").append(toIndentedString(startedAt)).append("\n");
     sb.append("    endedAt: ").append(toIndentedString(endedAt)).append("\n");
     sb.append("    askedBy: ").append(toIndentedString(askedBy)).append("\n");
+    sb.append("    agent: ").append(toIndentedString(agent)).append("\n");
     sb.append("    askedIn: ").append(toIndentedString(askedIn)).append("\n");
     sb.append("    approvedBy: ").append(toIndentedString(approvedBy)).append("\n");
     sb.append("    computingUnit: ").append(toIndentedString(computingUnit)).append("\n");

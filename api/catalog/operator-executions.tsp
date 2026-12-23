@@ -165,8 +165,11 @@ model OperatorExecution {
   @doc("When the execution ended; absent while it is under way.")
   endedAt?: utcDateTime;
 
-  @doc("Who asked for the execution: a person in Texera, or the person whose chat message the agent answered (askedIn).")
+  @doc("Who asked for the execution: a person in Texera, or the person the agent asked for it for.")
   askedBy?: UserRef;
+
+  @doc("The agent that asked for the execution, by name. Absent for a person's own.")
+  agent?: string;
 
   @doc("The chat message the execution answers, where the agent asked for it in a chat.")
   askedIn?: ExecutionMessage;
@@ -214,6 +217,14 @@ namespace Routes {
     @get
     @route("/operators/{operatorId}/executions")
     @extension("x-texera-permission", "read")
+    @extension(
+      "x-mcp",
+      #{
+        tool: "list_operator_executions",
+        description: "List the executions of an operation of a workflow, newest first, each with what it recorded: the operation as it ran, with its settings and code, what it read and made, whether it was computed or an earlier result was reused, how it ended, where it ran, who asked for the execution, through which agent, and who approved it. Use it to say what an operation did before, or why it failed.",
+        readOnlyHint: true,
+      }
+    )
     list(...OperatorPath, ...Paging): OperatorExecutionPage | Error;
 
     @doc("The history of what an operation made in an execution: its record, then, for each result it read, the record of the operation that made the rows it read, in that execution or in the earlier one whose kept result it reused, and so on, run by run, back to the versions of datasets and models it began from. Each record is there once, before those of what it read. A record the caller may not read, of an execution they did not create of a workflow they were not given access to, is left out, and the read that names it stays. The caller must be able to read the execution asked for.")
@@ -221,6 +232,17 @@ namespace Routes {
     @get
     @route("/executions/{eid}/operators/{operatorId}/history")
     @extension("x-texera-permission", "read")
-    history(...ExecutionPath, @doc("The operation's id in the workflow.") @path operatorId: string): OperatorExecutionHistory | Error;
+    @extension(
+      "x-mcp",
+      #{
+        tool: "get_operator_execution_history",
+        description: "Get how the result an operation made in an execution came to be: the record of the operation, then of each operation whose result it read, run by run, back to the versions of datasets and models it began from. Use it to say where a result comes from, and who asked for and approved each run behind it.",
+        readOnlyHint: true,
+      }
+    )
+    history(
+      ...ExecutionPath,
+      @doc("The operation's id in the workflow.") @path operatorId: string,
+    ): OperatorExecutionHistory | Error;
   }
 }
