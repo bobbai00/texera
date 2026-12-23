@@ -66,7 +66,8 @@ import scala.util.Try
   * the operation as it ran and what it read are its node and its reads in the version of the
   * workflow the execution ran; what it made is what its output ports gave
   * (`operator_port_executions`), with the version of a kept result each became
-  * (`result_version`); where it ran is the execution's unit and what its Python ran in
+  * (`result_version`), whose rows stay when a later execution's port takes the place of the
+  * port's row; where it ran is the execution's unit and what its Python ran in
   * (`execution_environment`); and who asked, who approved and the chat message are the
   * execution's own.
   *
@@ -104,6 +105,9 @@ object OperatorExecutions {
 
   /** What an output port gave in an execution that kept its result. */
   private case class Gave(rows: Option[Long], reusedFrom: Option[Int])
+
+  /** The version of a kept result an output became, and its rows. */
+  private case class KeptAs(version: Version, rows: Long)
 
   /** A version of a workflow as the records read it: its graph, and each operation's node by id. */
   private case class Ran(graph: Graph, operations: Map[String, JsonNode])
@@ -393,15 +397,18 @@ object OperatorExecutions {
       result: ResultNode,
       run: Run,
       gave: Map[(Int, String, Int), Gave],
-      kept: Map[(Int, String), Version]
+      kept: Map[(Int, String), KeptAs]
   ): OperatorOutput = {
     val port = gave.get((run.eid, result.operation, result.port))
+    val keptAs = kept.get((run.eid, result.id))
     new OperatorOutput()
       .node(result.id)
       .port(result.port)
-      .rows(port.flatMap(_.rows).map(Long.box).orNull)
+      // A port's row goes when a later execution's port takes its place, and the version it
+      // became keeps its rows.
+      .rows(port.flatMap(_.rows).orElse(keptAs.map(_.rows)).map(Long.box).orNull)
       .reusedFrom(port.flatMap(_.reusedFrom).map(Int.box).orNull)
-      .version(kept.get((run.eid, result.id)).orNull)
+      .version(keptAs.map(_.version).orNull)
   }
 
   /** Executions `eids`, by eid. */
@@ -510,14 +517,15 @@ object OperatorExecutions {
   }
 
   /** The versions of kept results that executions `eids` made, by eid and the result's node. */
-  private def keptOf(ctx: DSLContext, eids: Seq[Int]): Map[(Int, String), Version] =
+  private def keptOf(ctx: DSLContext, eids: Seq[Int]): Map[(Int, String), KeptAs] =
     ctx
       .select(
         RESULT_VERSION.EID,
         RESULT.NODE,
         RESULT_VERSION.RID,
         RESULT_VERSION.VNO,
-        RESULT_VERSION.CREATION_TIME
+        RESULT_VERSION.CREATION_TIME,
+        RESULT_VERSION.ROW_COUNT
       )
       .from(RESULT_VERSION)
       .join(RESULT)
@@ -526,10 +534,13 @@ object OperatorExecutions {
       .fetch()
       .asScala
       .map(row =>
-        (row.value1().intValue, row.value2()) -> new Version()
-          .rid(row.value3())
-          .vno(row.value4())
-          .creationTime(Views.time(row.value5()))
+        (row.value1().intValue, row.value2()) -> KeptAs(
+          new Version()
+            .rid(row.value3())
+            .vno(row.value4())
+            .creationTime(Views.time(row.value5())),
+          row.value6().longValue
+        )
       )
       .toMap
 

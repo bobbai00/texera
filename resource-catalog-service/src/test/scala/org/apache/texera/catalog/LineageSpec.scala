@@ -899,6 +899,43 @@ class LineageSpec
     )
   }
 
+  "An execution" should "keep among its results the version of a kept result it made, once a later execution's port took its place" in {
+    val w = world()
+    // The first execution made the counts' first version; a later one keeps the count's port now,
+    // and made the second.
+    val (counts, _) = keptResult(w.wid, bob)
+    ctx
+      .update(RESULT_VERSION)
+      .set(RESULT_VERSION.EID, Int.box(w.run))
+      .where(RESULT_VERSION.RID.eq(Int.box(counts)))
+      .execute()
+    val later = execution(w.first, bob, day = 6)
+    recorded(later, completed, Seq("scan", "count", "chart"))
+    keep(later, "count", 4)
+    ctx
+      .insertInto(RESULT_VERSION)
+      .set(RESULT_VERSION.RID, Int.box(counts))
+      .set(RESULT_VERSION.VNO, Int.box(2))
+      .set(RESULT_VERSION.EID, Int.box(later))
+      .set(RESULT_VERSION.CREATOR_UID, bob.getUid)
+      .set(RESULT_VERSION.CREATION_TIME, at(6))
+      .set(RESULT_VERSION.RESULT_URI, s"vfs:///eid/$later/count")
+      .set(RESULT_VERSION.ROW_COUNT, Long.box(4))
+      .set(RESULT_VERSION.COLUMNS, JSONB.jsonb("[]"))
+      .execute()
+
+    val lineage = this.lineage(bob, w.wid)
+
+    items(lineage, "executions").map(execution =>
+      (execution.get("eid").asInt(), execution.get("kept").asInt())
+    ) shouldBe Seq((later, 1), (w.run, 2))
+    // The first keeps the chart's port, and the count's first version with its rows; the later
+    // one's version is of the port it keeps.
+    items(lineage, "results").map(result =>
+      (result.get("eid").asInt(), result.get("operatorId").asText(), result.get("rows").asLong())
+    ) shouldBe Seq((later, "count", 4L), (w.run, "chart", 3L), (w.run, "count", 3L))
+  }
+
   "Another kind of resource" should "have a lineage of itself alone" in {
     val chat = ResourceFixtures.conversation(ctx, bob.getUid, "Penguin chat").intValue
 

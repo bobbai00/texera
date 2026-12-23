@@ -385,6 +385,21 @@ class OperatorExecutionsSpec
       (w.wid, w.second, "scan")
   }
 
+  it should "keep the rows of what it made in the version of a kept result it became, once a later execution's port took its place" in {
+    val w = world()
+    // A later execution that keeps the same port takes the place of the second's row, which goes.
+    ctx
+      .deleteFrom(OPERATOR_PORT_EXECUTIONS)
+      .where(OPERATOR_PORT_EXECUTIONS.WORKFLOW_EXECUTION_ID.eq(Int.box(w.second)))
+      .execute()
+
+    val made = executionsOf(bob, w.wid, "count").head.get("outputs").get(0)
+
+    (made.get("rows").asLong(), made.get("version").get("vno").asInt()) shouldBe (3L, 1)
+    // What the scan made became no version: its rows are not known.
+    Option(executionsOf(bob, w.wid, "scan").head.get("outputs").get(0).get("rows")) shouldBe None
+  }
+
   it should "come a page at a time" in {
     val w = world()
     val path = s"/v1/workflows/${w.wid}/operators/scan/executions"

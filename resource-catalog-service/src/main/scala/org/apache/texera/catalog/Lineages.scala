@@ -41,6 +41,7 @@ import org.apache.texera.dao.jooq.generated.Tables.{
   MODEL_VERSION,
   OPERATOR_EXECUTIONS,
   OPERATOR_PORT_EXECUTIONS,
+  RESULT,
   RESULT_VERSION,
   WORKFLOW_COMPUTING_UNIT,
   WORKFLOW_EXECUTIONS,
@@ -84,7 +85,8 @@ import scala.util.Try
   * way, is not, yet. An execution keeps the results of the operators nothing follows, of those whose
   * results are viewed and of those it reuses (a row of `operator_port_executions` with its row
   * count), and lets go of an older execution's result once a newer one by the same user keeps the
-  * same port: an execution may be on the graph with no result.
+  * same port, but for a version of a kept result it became (`result_version`), which stays among
+  * the execution's results with its rows: an execution may be on the graph with no result.
   *
   * A source the caller may not read stays where a version they may read names it, without its
   * name, its versions' names or who made them. A unit is shown only to whoever may see it
@@ -121,6 +123,9 @@ object Lineages {
       reusedFrom: Option[Int]
   )
 
+  /** A version of a kept result an execution made: of the result of its workflow's `node`. */
+  private case class Made(eid: Int, node: String, rows: Long)
+
   /** A version of a dataset or a model on the graph. */
   private case class SourceVersion(id: Int, name: String, creator: Integer, creationTime: Timestamp)
 
@@ -128,10 +133,15 @@ object Lineages {
   private case class Operator(position: Int, name: String)
 
   /**
-    * A workflow version as the graph reads it: its operators, and the operators that feed each, by
-    * the results each reads, between operators that are not disabled, which an execution executes.
+    * A workflow version as the graph reads it: its operators, the operators that feed each, by the
+    * results each reads, between operators that are not disabled, which an execution executes, and
+    * the operator and port of each of its results, by the result's node.
     */
-  private case class Flow(operators: Map[String, Operator], feeding: Map[String, Set[String]]) {
+  private case class Flow(
+      operators: Map[String, Operator],
+      feeding: Map[String, Set[String]],
+      results: Map[String, (String, Int)]
+  ) {
 
     /** The operators of `kept`, and every operator whose data flowed into one of them. */
     def upstreamOf(kept: Set[String]): Set[String] = {
@@ -224,13 +234,24 @@ object Lineages {
         )
 
     val (runs, counts) = executionsOf(ctx, shown)
-    // The results on the graph, by the execution that kept them.
-    val allKept = resultsOf(ctx, runs.map(_.eid)).groupBy(_.eid).withDefaultValue(Seq.empty)
+    // The results on the graph, by the execution that kept them: what its ports still give, and
+    // each version of a kept result it made whose port gave way to a later execution's since.
+    val eids = runs.map(_.eid)
+    val given = resultsOf(ctx, eids).groupBy(_.eid).withDefaultValue(Seq.empty)
+    val made = versionsMadeBy(ctx, eids).groupBy(_.eid).withDefaultValue(Seq.empty)
     val keptBy = runs.map { run =>
+      val ports = given(run.eid).map(result => (result.operatorId, result.port)).toSet
+      val versions = for {
+        version <- made(run.eid)
+        (operatorId, port) <- flows.get(run.version.vid).flatMap(_.results.get(version.node))
+        if !ports((operatorId, port))
+      } yield Kept(run.eid, operatorId, port, version.rows, None)
       val naming = namedBy(run.version).map(_.operatorId).toSet
       def cameOfSubject(result: Kept): Boolean =
         upstreamOf(run.version, Set(result.operatorId)).exists(naming)
-      run.eid -> allKept(run.eid).filter(result => ofWorkflow || cameOfSubject(result))
+      run.eid -> (given(run.eid) ++ versions)
+        .filter(result => ofWorkflow || cameOfSubject(result))
+        .sortBy(result => (result.operatorId, result.port))
     }.toMap
     // What each version's executions on the graph executed, as they recorded it.
     val executed = executedOf(ctx, runs)
@@ -549,6 +570,21 @@ object Lineages {
         .sortBy(result => (result.operatorId, result.port))
     }
 
+  /** The versions of kept results that executions `eids` made, with their rows. */
+  private def versionsMadeBy(ctx: DSLContext, eids: Seq[Int]): Seq[Made] =
+    if (eids.isEmpty) Seq.empty
+    else
+      ctx
+        .select(RESULT_VERSION.EID, RESULT.NODE, RESULT_VERSION.ROW_COUNT)
+        .from(RESULT_VERSION)
+        .join(RESULT)
+        .on(RESULT.RID.eq(RESULT_VERSION.RID))
+        .where(RESULT_VERSION.EID.in(eids.map(Int.box).asJava))
+        .fetch()
+        .asScala
+        .toSeq
+        .map(row => Made(row.value1().intValue, row.value2(), row.value3().longValue))
+
   /**
     * The operators each of `runs` executed, by the version it executed: those it recorded as
     * completed, computed or reused, or as failed.
@@ -618,7 +654,8 @@ object Lineages {
             operation.name.orElse(operation.operatorType).getOrElse(operation.id)
           )
       }.toMap,
-      feeding
+      feeding,
+      graph.results.map(result => result.id -> (result.operation, result.port)).toMap
     )
   }
 
