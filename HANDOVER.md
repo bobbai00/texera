@@ -1567,7 +1567,7 @@ and the compiler refuses a setting or UDF parameter that holds a path (`heldValu
 `rid` and `vno`, found with its tools; rules 4 and 5 hold in the room for the agent and for other people, and the canvas
 shows the room's refusal; the operator canvas, the Operators/Resources switch, `plan.ts`, the agent's `toWorkflow` and
 the old model are gone, and nothing converts the old shape; and the stack was made new, the demos loaded again, and the
-pictures taken. Its commits, oldest first; none after `8ae867f9a` is pushed:
+pictures taken. Its commits, oldest first:
 
 | Commit | What |
 |---|---|
@@ -1674,8 +1674,7 @@ Next: steps 3 to 5 of `design/workflow-graph.md`.
 
 On December 22, 2026, at the user's word ("Start step 3"), this session built step 3 of `design/workflow-graph.md`: a
 result a workflow keeps is a resource of the catalog, with versions. The note's "What Step 3 Has Built" says where each
-piece is. Its commits run from `f8c25a251` to `801b77d69`, with the commit of this note after them, signed and not
-pushed: the fork's branch is still at `8ae867f9a`.
+piece is. Its commits run from `f8c25a251` to `801b77d69`, with the commit of this note after them, signed.
 
 What it does, as the design says:
 
@@ -1746,8 +1745,7 @@ Next: step 4, below.
 
 On December 22, 2026, at the user's word ("Start step 4"), this session built step 4 of `design/workflow-graph.md`: an
 operation is a record. The note's "What Step 4 Has Built" says where each piece is. Its commits run from `c71f27d82`
-to `0c0b3037e`, with the commit of this note after them, signed and not pushed: the fork's branch is still at
-`8ae867f9a`.
+to `0c0b3037e`, with the commit of this note after them, signed.
 
 What it does, as the design says:
 
@@ -1850,8 +1848,8 @@ passed again alone (2 tests, 45.4 seconds), and the pictures were taken again of
 
 On December 22 and 23, 2026, at the user's word ("Start step 5"), this session built step 5 of
 `design/workflow-graph.md`: agents work through the contract. The note's "What Step 5 Has Built" says where each piece
-is. Its commits run from `42dc7a969` to `5b98c914a`, with the commit of this note after them, signed and not pushed: the
-fork's branch is still at `8ae867f9a`.
+is. Its commits run from `42dc7a969` to `5b98c914a`, with the commit of this note after them, signed. The branch, with
+steps 2 to 5, was pushed to the fork on December 23, 2026, at the user's word.
 
 What it does, as the design says:
 
