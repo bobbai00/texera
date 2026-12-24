@@ -69,7 +69,11 @@ lazy val bouncyCastleOverrides = Seq(
 )
 
 lazy val commonDependencyOverrides = Seq(
-  dependencyOverrides ++= bouncyCastleOverrides
+  dependencyOverrides ++= bouncyCastleOverrides,
+  // Dropwizard 4 brings Blackbird 2.16.1, which calls a method that jackson-databind has changed
+  // since. Keep both at the same version: otherwise an invalid value in a request body or in a
+  // service's YAML can end in a NoSuchMethodError instead of a Jackson error that names it.
+  dependencyOverrides += "com.fasterxml.jackson.module" % "jackson-module-blackbird" % jacksonVersion
 )
 
 // Aggregate of the settings every module shares. These are independent

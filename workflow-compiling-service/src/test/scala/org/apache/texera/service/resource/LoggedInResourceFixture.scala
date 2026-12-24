@@ -20,8 +20,9 @@
 package org.apache.texera.service.resource
 
 import io.dropwizard.auth.AuthValueFactoryProvider
+import io.dropwizard.jackson.Jackson
 import io.dropwizard.testing.junit5.ResourceExtension
-import org.apache.texera.amber.util.JSONUtils.objectMapper
+import org.apache.texera.amber.util.JSONUtils
 import org.apache.texera.auth.{JwtAuth, JwtAuthFilter, SessionUser, UnauthorizedExceptionMapper}
 import org.apache.texera.dao.MockTexeraDB
 import org.apache.texera.dao.jooq.generated.enums.UserRoleEnum
@@ -58,7 +59,8 @@ trait LoggedInResourceFixture extends MockTexeraDB { this: TestSuite =>
   protected def resourcesFor(resource: AnyRef): ResourceExtension =
     ResourceExtension
       .builder()
-      .setMapper(objectMapper)
+      // Mirror production's mapper: the service registers the workflow modules on Dropwizard's.
+      .setMapper(JSONUtils.registerWorkflowModules(Jackson.newObjectMapper()))
       .addProvider(classOf[JwtAuthFilter])
       .addProvider(classOf[UnauthorizedExceptionMapper])
       .addProvider(classOf[RolesAllowedDynamicFeature])

@@ -118,11 +118,14 @@ class WorkflowCompilationResourceSpec
   }
 
   private def postCompile(pojo: LogicalPlanPojo, as: User = owner): Response =
+    postCompileJson(encodePojoAsFrontendJson(pojo), as)
+
+  private def postCompileJson(plan: String, as: User = owner): Response =
     resources
       .target("/compile")
       .request(MediaType.APPLICATION_JSON)
       .header("Authorization", bearerTokenOf(as))
-      .post(Entity.json(encodePojoAsFrontendJson(pojo)))
+      .post(Entity.json(plan))
 
   "POST /compile" should "return HTTP 200 for a well-formed plan" in {
     val text = textOp("north\nsouth")
@@ -201,6 +204,24 @@ class WorkflowCompilationResourceSpec
     val rootNode = objectMapper.readTree(responseBody)
     assertThat(rootNode.get("type").asText()).isEqualTo("failure")
     assertThat(rootNode.has("operatorErrors")).isTrue
+  }
+
+  it should "answer 400 to an invalid value in a nested operator setting" in {
+    def statusWith(aggFunction: String): Int = {
+      val aggregation =
+        s"""{"aggFunction":"$aggFunction","attribute":"age","result attribute":"result"}"""
+      val operator =
+        s"""{"operatorID":"op","operatorType":"Aggregate","aggregations":[$aggregation]}"""
+      postCompileJson(
+        s"""{"operators":[$operator],"links":[],"opsToViewResult":[],"opsToReuseResult":[]}"""
+      ).getStatus
+    }
+
+    assertThat(statusWith("max")).isEqualTo(200)
+    // Dropwizard's Blackbird module reads an aggregation whose fields come in their declared order,
+    // and so has to report the invalid value itself. When its version does not match
+    // jackson-databind's, it ends in a NoSuchMethodError instead.
+    assertThat(statusWith("median")).isEqualTo(400)
   }
 
   it should "answer 401 to a request that carries no logged-in user" in {
