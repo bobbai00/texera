@@ -1961,8 +1961,10 @@ Not done, left as they are:
    reads its log, and knows at once.
 7. A file attached to a chat is a dataset of whoever attached it, also in a shared chat: the others on the workflow read
    "A version you may not read" until its owner shares it.
-8. The other services on Dropwizard 4 have the two versions that do not fit, as apache main has, and still answer a
-   request with a wrong type in it with a bare 500.
+8. The other services on Dropwizard 4 have the two versions that do not fit, as apache main has. There, the compiling
+   service answers some invalid operator settings with a bare 500, and any of these services may stop at a mistake in
+   its YAML without naming it. The fix for apache main is on the fork, in `fix/jackson-blackbird-version`, and is not
+   merged here.
 9. The search and the charts are as they were (11 and 12 above): only the tests were changed.
 
 Checked on December 22 and 23, 2026. At `33419b4d3`, from `frontend-react/`: `tsc -b --force`, `lint` and
